@@ -363,6 +363,10 @@ class Raid extends ChangeNotifier {
   }
 
   Future<void> setHands(bool on) async {
+    if (on && Hub.I.overSsh) {
+      hands = false; // o reconhecimento de voz mora no hub do PC
+      return notifyListeners();
+    }
     final problem = Hub.I.problem;
     if (on && problem != null) {
       // Ainda sem o PC (app acabou de abrir, Wi-Fi voltando): liga sozinho quando a ligação chegar.
@@ -387,6 +391,7 @@ class Raid extends ChangeNotifier {
 
   /// Toque no microfone: grava até o próximo toque (ou 60 s). Em mãos livres o microfone continua ouvindo depois.
   Future<void> tapMic() async {
+    if (Hub.I.overSsh) return _set('por SSH, dite pelo microfone do teclado');
     if (recording) return stopRec();
     if (sttBusy) return;
     final problem = Hub.I.problem;

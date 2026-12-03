@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'ssh_link.dart';
 
 const hubPort = 8114;
 
@@ -73,10 +74,15 @@ class Hub {
   bool _started = false, _busy = false;
   int _n = 0;
 
-  bool get ready => token.isNotEmpty && _peers.values.any((p) => p.ok);
+  /// Com SSH configurado, tudo vai pelo servidor; senão, pelo serviço `hub` na rede local.
+  bool get overSsh => SshLink.I.configured;
+  bool get configured => overSsh || token.isNotEmpty;
+
+  bool get ready => overSsh ? state.value.ok : token.isNotEmpty && _peers.values.any((p) => p.ok);
 
   /// Por que não dá para falar com o PC agora (null = dá). Separa "falta o token no tablet" de "PC fora da rede".
   String? get problem {
+    if (overSsh) return state.value.ok ? null : (_problem.isNotEmpty ? _problem : 'conectando ao servidor…');
     if (token.isEmpty) return 'falta o token do PC';
     if (_peers.isEmpty) return 'nenhum PC encontrado na rede';
     if (!_peers.values.any((p) => p.ok)) return _problem.isNotEmpty ? _problem : 'PC fora da rede: procurando…';
@@ -90,6 +96,7 @@ class Hub {
       _dir = (await getExternalStorageDirectory())?.path;
     } catch (_) {}
     _dir ??= (await getApplicationSupportDirectory()).path;
+    await SshLink.I.load((await getApplicationSupportDirectory()).path);   // a chave fica na pasta privada
     await _loadToken();
     await _loadPeers();
     await refresh();
@@ -153,6 +160,7 @@ class Hub {
 
   /// Confere cada PC conhecido e varre a rede quando falta algum (chamado a cada 6 s e pelo toque na barra).
   Future<void> refresh({bool scan = false}) async {
+    if (overSsh) return _refreshSsh();
     if (_busy) return;
     _busy = true;
     try {
@@ -166,6 +174,33 @@ class Hub {
     } finally {
       _busy = false;
     }
+  }
+
+  Future<void> _refreshSsh() async {
+    if (_busy) return;
+    _busy = true;
+    final host = SshLink.I.host;
+    try {
+      final r = await SshLink.I.rpc('/status', null, 20);
+      if (r.code == 200) {
+        _problem = '';
+        final name = '${(r.json['pc'] as Map?)?['nome'] ?? host}';
+        state.value = HubState(true, 'conectado · $name', [HubPeer(name, host, ['raid'], ok: true, status: r.json)]);
+      } else {
+        _problem = '${r.json['erro'] ?? 'o servidor respondeu ${r.code}'}';
+        state.value = HubState(false, _problem);
+      }
+    } catch (e) {
+      _problem = e is SocketException ? e.message : 'o servidor demorou para responder';
+      state.value = HubState(false, _problem);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<HubResp> _ssh(String path, Map<String, dynamic>? body, int seconds) async {
+    final r = await SshLink.I.rpc(path, body, seconds);
+    return HubResp(r.code, utf8.encode(jsonEncode(r.json)), 'application/json');
   }
 
   Future<void> _check(HubPeer p) async {
@@ -271,12 +306,13 @@ class Hub {
     return any.first;
   }
 
-  Future<HubResp> get(String path, {int seconds = 8}) async => _request(_peerFor(path).ip, 'GET', path, null, '', seconds);
+  Future<HubResp> get(String path, {int seconds = 8}) async => overSsh ? _ssh(path, null, seconds + 8) : _request(_peerFor(path).ip, 'GET', path, null, '', seconds);
 
-  Future<HubResp> post(String path, List<int> body, String ctype, {int seconds = 60}) async => _request(_peerFor(path).ip, 'POST', path, body, ctype, seconds);
+  Future<HubResp> post(String path, List<int> body, String ctype, {int seconds = 60}) async => overSsh ? _ssh(path, null, seconds) : _request(_peerFor(path).ip, 'POST', path, body, ctype, seconds);
 
-  Future<HubResp> postJson(String path, Map<String, dynamic> body, {int seconds = 8}) async =>
-      _request(_peerFor(path).ip, 'POST', path, utf8.encode(jsonEncode(body)), 'application/json', seconds);
+  Future<HubResp> postJson(String path, Map<String, dynamic> body, {int seconds = 8}) async => overSsh
+      ? _ssh(path, body, seconds + 8)
+      : _request(_peerFor(path).ip, 'POST', path, utf8.encode(jsonEncode(body)), 'application/json', seconds);
 
   Future<HubResp> _request(String ip, String method, String path, List<int>? body, String ctype, int seconds) async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 4);
