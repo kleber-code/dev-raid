@@ -10,11 +10,14 @@ teclas para os menus dele e mensagens digitadas ou por voz (com ou sem as mãos,
 - **Voz**: o ícone do ouvido liga as mãos livres ("computador, projeto SCM, roda os testes"; "computador, novo agente"; "computador, opção
   dois"; "cancela"). O microfone grava uma mensagem pelo toque. O alto-falante liga a resposta falada.
 
-## Servidor
+## Ligação
 
-Por enquanto o app fala com o serviço `hub` (porta 8114, só rede local, token em `~/.config/wt-copilot/hub.token`), que hoje mora no
-repositório `wt-copilot` (`tools/hub_server.py`, `tools/raid_hub.py`). O token é colado na primeira tela do app ou enviado por ADB para
-`/sdcard/Android/data/br.com.satela.devraid/files/hub.token`. Trazer esse serviço para dentro do `raidpoint` é o próximo passo.
+**Por SSH (servidor):** na primeira tela, informe servidor, porta e usuário e copie a chave pública do celular para o
+`~/.ssh/authorized_keys` desse usuário. A chave é gerada no aparelho; a identidade do servidor é fixada no primeiro acesso. Os pedidos
+viram `raidpoint rpc` e o botão de terminal anexa na sessão tmux do projeto. O servidor precisa do /dev/raid com `rpc`. Voz e
+orquestrador ainda só existem pela rede local. Toque longo no indicador de ligação para trocar de servidor.
+
+**Pela rede local (PC):** serviço `hub` (porta 8114, token em `~/.config/wt-copilot/hub.token`), que mora no repositório `wt-copilot`.
 
 ## Compilar
 
