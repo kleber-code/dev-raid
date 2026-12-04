@@ -403,6 +403,8 @@ class App(Gtk.Application):
                              ("pane-border-format", f"#{{?pane_synchronized,#[fg={ui['yellow']}] ⇄ ,}}#[fg={ui['accent']},bold] "
                                                     "#{?#{==:#{pane_title},#{host}},Shell,#{pane_title}} ")):
                 subprocess.run(T + ["set-option", "-g", opt, val], capture_output=True)
+            for b in core.SHIFT_SELECT_BINDS:
+                subprocess.run(T + b, capture_output=True)
         threading.Thread(target=tmux_work, daemon=True).start()
 
     def apply_term_opts(self, term):
@@ -720,6 +722,49 @@ class App(Gtk.Application):
         def right(g, n, x, y):
             g.set_state(Gtk.EventSequenceState.CLAIMED); self.show_ctx(name, term, x, y)
         gr.connect("pressed", right); term.add_controller(gr)
+        self.setup_shift_select(term, name)
+
+    def setup_shift_select(self, term, name):
+        """Shift+drag: instead of VTE's own selection (which spans every tmux pane on screen), forward the drag to
+        tmux as shift-modified SGR mouse events; tmux.conf binds S-MouseDrag1Pane to a copy-mode selection inside the
+        pane under the pointer (and copies on release), even over TUIs that grab the mouse. The drag is clamped to
+        the pane it started in, so it never leaks into the neighbouring one."""
+        gd = Gtk.GestureDrag(button=1); gd.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        st = {}
+        def cell(x, y):
+            cw, ch = term.get_char_width(), term.get_char_height()
+            c, r = int((x - 12) // cw), int((y - 10) // ch)
+            box = st.get("box")
+            if box:
+                _, l_, t_, r_, b_, off = box
+                c = max(l_, min(r_, c)); r = max(t_ + off, min(b_ + off, r))
+            c = max(0, min(term.get_column_count() - 1, c)); r = max(0, min(term.get_row_count() - 1, r))
+            return c + 1, r + 1                                     # SGR mouse is 1-based
+        def send(btn, c, r, release=False):
+            term.feed_child(f"\x1b[<{btn};{c};{r}{'m' if release else 'M'}".encode())
+        def begin(g, x, y):
+            stt = g.get_current_event_state()
+            st.clear()
+            if not (stt & Gdk.ModifierType.SHIFT_MASK) or (stt & Gdk.ModifierType.CONTROL_MASK): return
+            if load().get(name, {}).get("host"): return             # remote tmux has no such bindings: keep VTE's
+            if term.get_char_width() <= 0 or term.get_char_height() <= 0: return
+            g.set_state(Gtk.EventSequenceState.CLAIMED)
+            try: st["box"] = self.pane_at(name, term, x, y, rect=True)
+            except Exception: st["box"] = None
+            st["x0"], st["y0"] = x, y
+            st["last"] = cell(x, y); st["on"] = True
+            send(4, *st["last"])                                    # 4 = button 1 + shift
+        def update(g, dx, dy):
+            if not st.get("on"): return
+            c = cell(st["x0"] + dx, st["y0"] + dy)
+            if c != st["last"]:
+                st["last"] = c; send(36, *c)                        # 32 (motion) + 4 (shift)
+        def end(g, dx, dy):
+            if not st.get("on"): return
+            update(g, dx, dy); st["on"] = False
+            send(4, *st["last"], release=True)
+        gd.connect("drag-begin", begin); gd.connect("drag-update", update); gd.connect("drag-end", end)
+        term.add_controller(gd)
 
     def file_at(self, name, term, x, y):
         """Returns (full_path, root_dir, wt_label, line_no) if a local project file is under (x, y), else None."""
@@ -1182,20 +1227,22 @@ class App(Gtk.Application):
         try: subprocess.Popen(["xdg-open", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception: pass
 
-    def pane_at(self, name, term, x, y):
-        """id of the tmux pane under the pointer (None if not found)"""
+    def pane_at(self, name, term, x, y, rect=False):
+        """id of the tmux pane under the pointer (None if not found); rect=True returns
+        (pane_id, left, top, right, bottom, status_rows) in 0-based terminal cells"""
         cw, ch = term.get_char_width(), term.get_char_height()
         if cw <= 0 or ch <= 0: return None
         col, row = int((x - 12) // cw), int((y - 10) // ch)      # 12/10 = terminal CSS padding
         info = core.run_tmux(name, "display-message", "-p", "-t", core.tgt(name), "#{status}|#{status-position}", timeout=5).stdout.strip().split("|")
-        if len(info) == 2 and info[0] not in ("off", "0") and info[1] == "top": row -= 1   # tab bar line
+        off = 1 if len(info) == 2 and info[0] not in ("off", "0") and info[1] == "top" else 0
+        row -= off                                                 # tab bar line
         r = core.run_tmux(name, "list-panes", "-t", core.tgt(name), "-F",
                           "#{pane_id} #{pane_left} #{pane_top} #{pane_right} #{pane_bottom}", timeout=5)
         for l in r.stdout.splitlines():
             try: pid, l_, t_, r_, b_ = l.split(); l_, t_, r_, b_ = int(l_), int(t_), int(r_), int(b_)
             except ValueError: continue
             if l_ <= col <= r_ and t_ - 1 <= row <= b_:          # t_-1: the border with the title sits above
-                return pid
+                return (pid, l_, t_, r_, b_, off) if rect else pid
         return None
 
     def pane_action(self, name, fut, *cmd, cwd=False):

@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Shift+drag copies from one pane only:** holding Shift to select (needed over Claude Code and other TUIs that grab
+  the mouse) used the terminal's own selection, which ran across every pane side by side. The app now hands Shift+drag to tmux,
+  which selects inside the pane under the pointer and copies on release (clamped to that pane).
 - **Runs on a server, without the app:** `install.sh --headless` installs only the CLI, hooks and MCP (python3, tmux and git; no GTK).
   `raidpoint startup <project> <agent|command>…` says what should run in a project, `raidpoint up` starts those sessions detached,
   and `raidpoint service install` brings them back after a reboot (systemd user unit + linger). Requests from agents are answered

@@ -19,6 +19,17 @@ for _f in ("tmux.conf", "agents.json"):
 SOCKET = os.environ.get("RAIDPOINT_SOCKET", "tp")   # tmux socket name (dedicated server, separate from your own tmux)
 TMUX = ["tmux", "-L", SOCKET, "-f", str(CFG / "tmux.conf")]
 
+# Shift+drag selection inside one pane (see config/tmux.conf); applied at runtime too, because an existing
+# ~/.raid_point/tmux.conf is never overwritten by updates
+SHIFT_SELECT_BINDS = [
+    ["bind", "-n", "S-MouseDown1Pane", "select-pane", "-t", "="],
+    ["bind", "-n", "S-MouseDrag1Pane", "if", "-F", "#{pane_in_mode}", "select-pane ; send -X begin-selection",
+     "select-pane -t = ; copy-mode -M"],
+] + [b for t in ("copy-mode", "copy-mode-vi") for b in (
+    ["bind", "-T", t, "S-MouseDown1Pane", "select-pane", "\\;", "send", "-X", "clear-selection"],
+    ["bind", "-T", t, "S-MouseDrag1Pane", "select-pane", "\\;", "send", "-X", "begin-selection"],
+    ["bind", "-T", t, "S-MouseDragEnd1Pane", "send", "-X", "copy-pipe-and-cancel"])]
+
 # ---------------------------------------------------------------- projects
 PROJ = CFG / "projects.json"
 
