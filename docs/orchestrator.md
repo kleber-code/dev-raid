@@ -29,19 +29,18 @@ gives the model the same tools the `raidpoint` MCP server exposes (`spawn_agent`
 ```toml
 [orchestrator]
 provider = "openrouter"
-model = "anthropic/claude-opus-5.5"      # or anthropic/claude-sonnet-5.5, deepseek/deepseek-v4.1-flash, z-ai/glm-5.4 ...
-token_env = "OPENROUTER_API_KEY"         # default; or token_secret = "project/NAME" (keyring) or token_file (chmod 600)
+model = "deepseek/deepseek-v4.1-flash"   # default; or qwen/qwen3.7-plus, moonshotai/kimi-k3.1-pro, anthropic/claude-opus-5.5 ...
+# the key: OPENROUTER_API_KEY or the keyring entry from `raidpoint openrouter key`; token_secret/token_file override it
 ```
 
-- **Key:** create one at <https://openrouter.ai/keys>. It is read from `OPENROUTER_API_KEY` by default. The keyring is
-  safer: add it in *Project secrets* and set `token_secret = "<project>/OPENROUTER_API_KEY"`. It never goes in `config.toml`
-  or in git.
+- **Key:** create one at <https://openrouter.ai/keys> and run `raidpoint openrouter key` (system keyring), or export
+  `OPENROUTER_API_KEY`. The same key serves `raidpoint agent`. It never goes in `config.toml` or in git.
 - **The loop:** up to 16 model-and-tools rounds per message. A tool result is capped at 20k characters. The conversation
   lives in memory, per project.
 - **Errors:** 408/429/5xx and network errors are retried 3 times with exponential backoff (honouring `Retry-After`). 401
   (bad key, with the link to create one), 402 (no credits), 502/503 (provider down), and errors sent mid-stream are shown
   as plain messages. A failed message is rolled back, so the next one starts clean.
-- **From the terminal:** `raidpoint ask --model anthropic/claude-opus-5.5 "what are my agents doing?"` sends one message
+- **From the terminal:** `raidpoint ask --model deepseek/deepseek-v4.1-flash "what are my agents doing?"` sends one message
   and streams the answer. Without `--model` it uses the configured provider. `--no-tools` makes it a plain chat, and
   `--project <p>` sets the project (default: the one the current folder belongs to).
 

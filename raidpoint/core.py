@@ -48,6 +48,9 @@ CONFIG_DEFAULT = {
     # the AI you chat with: "claude-code" (headless Claude Code), "openrouter" (any model by slug; key in
     # OPENROUTER_API_KEY) or "http" (see docs/orchestrator.md)
     "orchestrator": {"provider": "claude-code", "url": "", "model": "", "token_secret": "", "token_file": "", "token_env": ""},
+    # `raidpoint agent` (docs/agent.md): any OpenRouter model by slug (default: DeepSeek, cheap and good with tools); mode "ask" | "auto" | "yolo". The key comes from
+    # OPENROUTER_API_KEY or the keyring (`raidpoint openrouter key`); token_* override it like in [orchestrator]
+    "agent": {"model": "deepseek/deepseek-v4.1-flash", "mode": "ask", "token_secret": "", "token_file": "", "token_env": ""},
     # GTK format: "<Alt>d", "<Control><Shift>p"...  ("" disables)
     "keys": {
         "palette": "<Alt>d", "settings": "<Alt>comma", "changes": "<Alt>g",
@@ -222,11 +225,32 @@ def unique_name(base, taken_dir=None):
 def write_json_atomic(path, obj):
     tmp = Path(str(path) + ".tmp"); tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False)); os.replace(tmp, path)
 
+AGENT_PRESETS = [
+    {"name": "Raid", "cmd": "raidpoint agent"},
+    {"name": "Raid DeepSeek Pro", "cmd": "raidpoint agent --model deepseek/deepseek-v4-pro"},
+    {"name": "Raid Qwen", "cmd": "raidpoint agent --model qwen/qwen3.7-plus"},
+    {"name": "Raid Kimi", "cmd": "raidpoint agent --model moonshotai/kimi-k3.1-pro"},
+    {"name": "Raid GLM", "cmd": "raidpoint agent --model z-ai/glm-5.3"},
+    {"name": "Raid MiniMax", "cmd": "raidpoint agent --model minimax/minimax-m3"},
+]
+
 def agents_cfg():
     try:
-        return json.loads((CFG / "agents.json").read_text())
+        lst = json.loads((CFG / "agents.json").read_text())
     except Exception:
         return [{"name": "Shell", "cmd": ""}]
+    flag = CFG / ".raid-presets-added"           # add the /dev/raid agent presets once (deleting them later sticks)
+    if isinstance(lst, list) and not flag.exists():
+        have = {a.get("name", "").lower() for a in lst if isinstance(a, dict)}
+        new = [p for p in AGENT_PRESETS if p["name"].lower() not in have]
+        if new:
+            at = 1 if lst and isinstance(lst[0], dict) and lst[0].get("cmd", "").startswith("claude") else 0
+            lst[at:at] = new
+            try: write_json_atomic(CFG / "agents.json", lst)
+            except OSError: return lst
+        try: flag.touch()
+        except OSError: pass
+    return lst
 
 def project_for_cwd(cwd):
     """project whose directory contains cwd (the most specific one)"""
@@ -534,7 +558,7 @@ def open_in_tmux_fm(project, cwd=None, layout="tiled", cfg=None, wt_label=None):
     return spawn_pane(project, title, cmd, worktree=False, layout=layout, cwd=d)
 
 # ---------------------------------------------------------------- orchestration
-PROMPT_ARG = {"claude", "agy", "codex", "gemini", "cursor-agent", "opencode"}   # CLIs that accept the task as an initial argument
+PROMPT_ARG = {"claude", "agy", "codex", "gemini", "cursor-agent", "opencode", "raidpoint"}   # CLIs that accept the task as an initial argument
 
 def _agy_has_hooks():
     """True when ~/.gemini/config/hooks.json has an enabled raidpoint hook"""
@@ -556,7 +580,7 @@ def agent_launch_cmd(ag, prompt="", project=None):
     try: first = os.path.basename(shlex.split(cmd)[0])
     except (ValueError, IndexError): first = ""
     takes_arg = mode == "arg" or (mode is None and first in PROMPT_ARG)
-    has_hook = first == "claude" or (first == "agy" and _agy_has_hooks())
+    has_hook = first in ("claude", "raidpoint") or (first == "agy" and _agy_has_hooks())   # raidpoint agent loads the briefing itself
     if project and not has_hook and not load_projects().get(project, {}).get("host"):
         try:
             f = write_briefing(project)
@@ -595,7 +619,7 @@ ORCHESTRATOR_PROMPT = (
     "You are the ORCHESTRATOR of this project in /dev/raid. When I give you a task: "
     "1) split it into independent parts (that do not edit the same files); "
     "2) for each part, use the `spawn_agent` MCP tool from the `raidpoint` server with worktree=true and the part's "
-    "instructions in `prompt`; pick the agent (Claude, Antigravity, Codex, or Aider) by the kind of work and check `usage` so you don't exceed the quota; "
+    "instructions in `prompt`; pick the agent (Claude, Raid — the /dev/raid agent on any OpenRouter model —, Antigravity, Codex, or Aider) by the kind of work and check `usage` so you don't exceed the quota; "
     "3) follow along with `list_agents` and `read_output`, and use `send_message` only to course-correct; "
     "4) when they all finish, summarize what each one did and list the agent/* branches for me to review in Ctrl+G. "
     "The agents commit on their own agent/* branches; do NOT merge into the main branch on your own. For now, just confirm you understood and wait for my task."

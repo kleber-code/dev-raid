@@ -1,5 +1,11 @@
 [
   {"name": "Claude",      "cmd": "claude"},
+  {"name": "Raid", "cmd": "raidpoint agent"},
+  {"name": "Raid DeepSeek Pro", "cmd": "raidpoint agent --model deepseek/deepseek-v4-pro"},
+  {"name": "Raid Qwen", "cmd": "raidpoint agent --model qwen/qwen3.7-plus"},
+  {"name": "Raid Kimi", "cmd": "raidpoint agent --model moonshotai/kimi-k3.1-pro"},
+  {"name": "Raid GLM", "cmd": "raidpoint agent --model z-ai/glm-5.3"},
+  {"name": "Raid MiniMax", "cmd": "raidpoint agent --model minimax/minimax-m3"},
   {"name": "Antigravity", "cmd": "agy"},
   {"name": "Codex",       "cmd": "codex"},
   {"name": "Aider",       "cmd": "aider"},

@@ -45,25 +45,8 @@ def _clean(s, n=200):
     return re.sub(r"[\x00-\x1f\x7f]+", " ", str(s))[:n].strip()
 
 def resolve_token(token_secret="", token_file="", token_env="", missing=None):
-    """bearer token from a Project secret ("<project>/<NAME>", system keyring), a chmod-600 file or an env variable"""
-    if token_secret:
-        proj, _, name = token_secret.rpartition("/")
-        tok = (core.secret_get(proj, name) or "").strip() if proj and name else ""
-        if not tok:
-            raise ProviderError(f"secret '{name}' of project '{proj}' was not found in the keyring (token_secret = \"project/NAME\")")
-    elif token_file:
-        path = Path(token_file).expanduser()
-        try:
-            if path.stat().st_mode & 0o077:
-                raise ProviderError(f"{path} is readable by other users: run chmod 600 on it")
-            tok = path.read_text().strip()
-        except OSError as e:
-            raise ProviderError(f"cannot read token_file: {e.strerror}")
-    else:
-        tok = os.environ.get(token_env, "").strip() if token_env else ""
-    if not tok or re.search(r"[\x00-\x20\x7f]", tok):
-        raise ProviderError(missing or "no usable token: set orchestrator.token_secret, token_file (chmod 600) or token_env")
-    return tok
+    from . import llm
+    return llm.resolve_token(token_secret, token_file, token_env, missing=missing, err=ProviderError)
 
 class HttpProvider(Provider):
     def __init__(self, cfg, chat_timeout=600, timeout=20):
@@ -217,57 +200,28 @@ class AgyProvider(Provider):
 
 
 # ---------------------------------------------------------------- OpenRouter (any model, with the raidpoint tools)
-OPENROUTER_URL = "https://openrouter.ai/api/v1"
-OPENROUTER_MODEL = "anthropic/claude-opus-5.5"
-OPENROUTER_KEYS = "https://openrouter.ai/keys"
-
-def _or_error(obj, code=None):
-    """OpenRouter error body {"error": {"code", "message", "metadata"}} -> readable text"""
-    err = obj.get("error") if isinstance(obj, dict) else None
-    msg = _clean((err or {}).get("message") if isinstance(err, dict) else (err or ""), 300)
-    meta = (err or {}).get("metadata") if isinstance(err, dict) else None
-    if isinstance(meta, dict) and meta.get("raw"):
-        msg += f" ({_clean(meta['raw'], 200)})"
-    code = code or ((err or {}).get("code") if isinstance(err, dict) else None)
-    hint = {401: f"invalid or revoked API key: create one at {OPENROUTER_KEYS}",
-            402: "out of OpenRouter credits: add credits at https://openrouter.ai/settings/credits",
-            403: "request blocked by moderation", 408: "the request timed out",
-            429: "rate limited: wait a little and try again",
-            502: "the model provider is down or returned an invalid answer: try again or pick another model",
-            503: "no provider available for this model right now: try another model"}.get(code, "")
-    return "OpenRouter" + (f" {code}" if code else "") + ": " + (msg or hint or "request failed") + \
-           (f" — {hint}" if hint and msg and code in (401, 402) else "")
-
 class OpenRouterProvider(Provider):
-    """Chats with any model on OpenRouter (OpenAI-compatible /chat/completions, streamed) and lets it act on /dev/raid
-    through the same tools the `raidpoint` MCP server exposes (and the same human approvals). The key comes from
-    OPENROUTER_API_KEY by default (or token_secret / token_file / token_env), never from config.toml."""
+    """Chats with any model on OpenRouter (raidpoint.llm) and lets it act on /dev/raid through the same tools the
+    `raidpoint` MCP server exposes (and the same human approvals). Key: OPENROUTER_API_KEY, the machine keyring
+    (`raidpoint openrouter key`), or token_secret / token_file / token_env; never config.toml."""
     MAX_ROUNDS = 16              # model <-> tools round trips per message
     MAX_TOOL_OUT = 20_000        # chars of one tool result sent back to the model
-    RETRIES, BACKOFF = 3, 1.0    # retries on 408/429/5xx/network errors (exponential backoff, honours Retry-After)
 
     def __init__(self, cfg, project=None, chat_timeout=600, use_tools=True):
-        u = urllib.parse.urlsplit((cfg.get("url") or OPENROUTER_URL).strip())
-        if u.scheme not in ("https", "http") or not u.hostname or u.username or u.password or u.query or u.fragment:
-            raise ProviderError("orchestrator.url must be like https://openrouter.ai/api/v1")
-        if u.scheme == "http" and u.hostname not in LOOPBACK:
-            raise ProviderError("orchestrator.url must use https (plain http only for localhost)")
-        self.base = (u.scheme + "://" + u.netloc + u.path).rstrip("/")
-        self.model = (cfg.get("model") or OPENROUTER_MODEL).strip()
-        if not re.match(r"^~?[\w.-]+/[\w.:-]+$", self.model):
-            raise ProviderError(f"orchestrator.model must be an OpenRouter slug like {OPENROUTER_MODEL!r} (see https://openrouter.ai/models)")
+        from . import llm
+        try: self.client = llm.OpenRouter.from_cfg(cfg, timeout=chat_timeout)
+        except llm.LLMError as e: raise ProviderError(str(e))
+        self.model = self.client.model
         self.name = f"OpenRouter · {self.model}"
-        self.project, self.chat_timeout, self.use_tools = project, chat_timeout, use_tools
-        self._tok = ((cfg.get("token_secret") or "").strip(), (cfg.get("token_file") or "").strip(),
-                     (cfg.get("token_env") or "OPENROUTER_API_KEY").strip())
+        self.project, self.use_tools = project, use_tools
         self.messages = [{"role": "system", "content": core.ORCHESTRATOR_PROMPT +
                           (f"\nThe current /dev/raid project is '{project}'." if project else "")}]
         self.log = []
-        self._token()                                    # fail early, with the link to create a key
 
-    def _token(self):
-        return resolve_token(*self._tok, missing=f"OpenRouter API key not found: create one at {OPENROUTER_KEYS} and "
-                             f"export {self._tok[2] or 'OPENROUTER_API_KEY'}=... (or set orchestrator.token_secret)")
+    @property
+    def BACKOFF(self): return self.client.BACKOFF
+    @BACKOFF.setter
+    def BACKOFF(self, v): self.client.BACKOFF = v
 
     def _tools(self):
         from . import tools
@@ -282,79 +236,18 @@ class OpenRouterProvider(Provider):
         txt = "".join(c.get("text", "") for c in r.get("content", []) if isinstance(c, dict)) or json.dumps(res.get("error") if res else None)
         return txt[:self.MAX_TOOL_OUT] + ("\n…(truncated)" if len(txt) > self.MAX_TOOL_OUT else "")
 
-    def _complete(self, on_delta):
-        """one streamed /chat/completions call -> (content, tool_calls, finish_reason)"""
-        body = {"model": self.model, "messages": self.messages, "stream": True}
-        if self.use_tools: body["tools"] = self._tools()
-        req = urllib.request.Request(self.base + "/chat/completions", data=json.dumps(body, ensure_ascii=False).encode(),
-                                     method="POST", headers={
-            "Authorization": f"Bearer {self._token()}", "Content-Type": "application/json", "Accept": "text/event-stream",
-            "User-Agent": f"devraid/{core.VERSION}", "HTTP-Referer": "https://github.com/kleber-code/dev-raid",
-            "X-OpenRouter-Title": "/dev/raid", "X-Title": "/dev/raid"})
-        for attempt in range(self.RETRIES + 1):          # 408/429/5xx and network errors: retry with backoff
-            try:
-                r = _OPENER.open(req, timeout=self.chat_timeout); break
-            except urllib.error.HTTPError as e:
-                try: obj = json.loads(e.read(20000))
-                except Exception: obj = {}
-                finally: e.close()
-                if e.code in (408, 429, 500, 502, 503, 504) and attempt < self.RETRIES:
-                    try: wait = float(e.headers.get("Retry-After") or 0)
-                    except (TypeError, ValueError): wait = 0
-                    time.sleep(min(max(wait, self.BACKOFF * 2 ** attempt), 30)); continue
-                raise ProviderError(_or_error(obj, e.code))
-            except (urllib.error.URLError, OSError, TimeoutError) as e:
-                if attempt < self.RETRIES: time.sleep(self.BACKOFF * 2 ** attempt); continue
-                raise ProviderError(f"cannot reach OpenRouter: {_clean(getattr(e, 'reason', e))}")
-        content, calls, finish, size = [], {}, None, 0
-        with r:
-            if r.headers.get_content_type() != "text/event-stream":       # a provider may answer without streaming
-                raw = r.read(MAX_BODY + 1)
-                try: obj = json.loads(raw)
-                except ValueError: raise ProviderError("OpenRouter: response is not JSON")
-                if obj.get("error"): raise ProviderError(_or_error(obj))
-                ch = (obj.get("choices") or [{}])[0]; m = ch.get("message") or {}
-                if m.get("content") and on_delta: on_delta(m["content"])
-                return m.get("content") or "", m.get("tool_calls") or [], ch.get("finish_reason")
-            for raw in r:                                # SSE; ": OPENROUTER PROCESSING" keep-alive comments are skipped
-                size += len(raw)
-                if size > MAX_BODY: raise ProviderError("OpenRouter: response too large")
-                line = raw.decode("utf-8", "replace").strip()
-                if not line.startswith("data:"): continue
-                data = line[5:].strip()
-                if data == "[DONE]": break
-                try: ev = json.loads(data)
-                except ValueError: continue
-                if not isinstance(ev, dict): continue
-                if ev.get("error"): raise ProviderError(_or_error(ev))       # error after the stream started
-                for ch in ev.get("choices") or []:
-                    d = ch.get("delta") or {}
-                    if isinstance(d.get("content"), str) and d["content"]:
-                        content.append(d["content"])
-                        if on_delta: on_delta(d["content"])
-                    for tc in d.get("tool_calls") or []:
-                        slot = calls.setdefault(tc.get("index", 0), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                        if tc.get("id"): slot["id"] = tc["id"]
-                        f = tc.get("function") or {}
-                        slot["function"]["name"] += f.get("name") or ""
-                        slot["function"]["arguments"] += f.get("arguments") or ""
-                    if ch.get("finish_reason"): finish = ch["finish_reason"]
-                    if finish == "error": raise ProviderError("OpenRouter: the model stopped with an error")
-        return "".join(content), [calls[i] for i in sorted(calls)], finish
-
     def send(self, text, on_delta=None):
+        from . import llm
         self.messages.append({"role": "user", "content": text})
         start, answer = len(self.messages) - 1, []
         try:
             for _ in range(self.MAX_ROUNDS):
-                content, calls, finish = self._complete(on_delta)
-                if content: answer.append(content)
-                msg = {"role": "assistant", "content": content or None}
-                if calls: msg["tool_calls"] = calls
-                self.messages.append(msg)
-                if not calls:
+                rep = self.client.chat(self.messages, self._tools() if self.use_tools else None, on_text=on_delta)
+                if rep.content: answer.append(rep.content)
+                self.messages.append(rep.message())
+                if not rep.tool_calls:
                     break
-                for c in calls:
+                for c in rep.tool_calls:
                     name = c["function"]["name"]
                     try: args = json.loads(c["function"]["arguments"] or "{}")
                     except ValueError: args = None
@@ -363,9 +256,9 @@ class OpenRouterProvider(Provider):
                     self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": out})
             else:
                 answer.append(f"\n(stopped after {self.MAX_ROUNDS} tool rounds)")
-        except ProviderError:
+        except (ProviderError, llm.LLMError) as e:
             del self.messages[start:]                    # keep the conversation consistent for the next try
-            raise
+            raise ProviderError(str(e))
         out = "\n".join(a.strip() for a in answer if a.strip())
         now = time.time()
         self.log += [{"role": "user", "text": text, "ts": now}, {"role": "assistant", "text": out, "ts": now}]

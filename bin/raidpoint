@@ -31,6 +31,10 @@
   raidpoint approve|deny <id>           answer one
   raidpoint config [section.key [value]]   read or change ~/.raid_point/config.toml (e.g. secrets.backend file)
   raidpoint plugin ls | info|enable|disable|tools <name>   manage MCP plugins (~/.raid_point/plugins)
+ coding agent and OpenRouter (see docs/agent.md):
+  raidpoint agent [prompt] [-p] [-c|--resume <id>] [--model <slug>] [--mode ask|auto|yolo]   the /dev/raid coding agent
+  raidpoint openrouter key [file]  store the OpenRouter API key in the system keyring (prompted, or read from a file)
+  raidpoint openrouter status | models [filter]   is a key configured / models with tool support
  orchestrator (see docs/orchestrator.md):
   raidpoint ask [--model <slug>] [--project <p>] [--no-tools] <text>   one message to the orchestrator, streamed;
                                   --model uses OpenRouter (key in OPENROUTER_API_KEY), e.g. anthropic/claude-opus-5.5
@@ -257,6 +261,42 @@ def cmd_ask(a):
         sys.exit(f"error: {e}")
     except KeyboardInterrupt:
         sys.exit(130)
+
+def cmd_openrouter(a):
+    from raidpoint import llm
+    sub = a[0] if a else "status"
+    if sub == "key":
+        if len(a) > 1:
+            try: key = open(os.path.expanduser(a[1])).read().strip()
+            except OSError as e: sys.exit(f"error: {e.strerror}")
+        elif not sys.stdin.isatty(): key = sys.stdin.read().strip()
+        else:
+            import getpass; key = getpass.getpass(f"OpenRouter API key (create one at {llm.KEYS_URL}): ").strip()
+        if not key or any(c.isspace() for c in key): sys.exit("error: empty or invalid key")
+        if not core.secret_set(llm.GLOBAL, llm.KEY_NAME, key): sys.exit("error: could not store the key (keyring unavailable? see `raidpoint config secrets.backend file`)")
+        print(f"ok: key stored in the {core.secrets_backend()} as {llm.GLOBAL}/{llm.KEY_NAME}")
+        if len(a) > 1: print(f"you can now delete {a[1]}")
+    elif sub == "status":
+        src = "env " + llm.KEY_NAME if os.environ.get(llm.KEY_NAME, "").strip() else ("keyring" if llm.has_global_key() else None)
+        print(f"key: {src or 'missing — create one at ' + llm.KEYS_URL + ' and run `raidpoint openrouter key`'}")
+        ag = core.load_config().get("agent", {})
+        print(f"agent model: {ag.get('model') or llm.DEFAULT_MODEL} · mode {ag.get('mode') or 'ask'}")
+        if src:
+            try:
+                cli = llm.OpenRouter.from_cfg(ag)
+                with cli._open("GET", "/key", timeout=20) as r: d = json.loads(r.read(100000)).get("data") or {}
+                lim = d.get("limit"); used = d.get("usage")
+                print(f"credits used: ${float(used or 0):.4f}" + (f" of ${float(lim):.2f}" if lim else "") + (" · free tier" if d.get("is_free_tier") else ""))
+            except Exception as e:
+                print(f"key check failed: {e}")
+    elif sub == "models":
+        try: ms = llm.OpenRouter.from_cfg(core.load_config().get("agent", {})).models()
+        except llm.LLMError as e: sys.exit(f"error: {e}")
+        f = (a[1] if len(a) > 1 else "").lower()
+        for m in sorted((m for m in ms if m["tools"] and f in m["id"].lower()), key=lambda m: m["id"]):
+            print(f"{m['id']:<50} {m['context_length'] // 1000:>5}k  ${m['prompt_price']:.2f}/${m['completion_price']:.2f} per M")
+    else:
+        sys.exit("usage: raidpoint openrouter key [file] | status | models [filter]")
 
 def cmd_plugin(a):
     sub, name = (a + ["", ""])[:2]
@@ -576,6 +616,13 @@ def doctor_checks():
     mode = core.install_mode(); ic = core.installed_commit()
     add("ok" if (ic or mode == "package") else "warn", f"update tracking ({mode})",
         f"installed commit {ic[:7]}" if ic else ("managed by the package manager" if mode == "package" else "unknown version: run install.sh once"))
+    try:                                              # /dev/raid agent: an OpenRouter key (warning only: Claude works without it)
+        from raidpoint import llm
+        k = "env" if os.environ.get(llm.KEY_NAME, "").strip() else ("keyring" if llm.has_global_key() else "")
+        add("ok" if k else "warn", "OpenRouter key (raidpoint agent / Raid presets)",
+            f"from {k}" if k else f"missing: create one at {llm.KEYS_URL} and run `raidpoint openrouter key`")
+    except Exception as e:
+        add("warn", "OpenRouter key", str(e)[:120])
     return out
 
 def _doctor_fix():
@@ -781,6 +828,9 @@ def main():
         for p, n in sorted(S["7d"]["by_project"].items(), key=lambda x: -x[1])[:8]: print(f"  {p:<24} {f(n):>7}")
     elif c == "plugin": cmd_plugin(a[1:])
     elif c == "ask": cmd_ask(a[1:])
+    elif c == "agent":
+        from raidpoint import agent; sys.exit(agent.main(a[1:]))
+    elif c == "openrouter": cmd_openrouter(a[1:])
     elif c == "events":
         for e in core.read_events()[-30:]: print(time.strftime("%H:%M:%S", time.localtime(e["ts"])), e.get("event"), e.get("project"), e.get("agent_type") or "", e.get("session_id", "")[:8])
     elif c in ("-h", "--help", "help", ""): print(__doc__)

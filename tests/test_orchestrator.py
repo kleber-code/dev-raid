@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 os.environ.setdefault("RAIDPOINT_HOME", tempfile.mkdtemp(prefix="devraid-test-"))
+os.environ["RAIDPOINT_SECRETS"] = "file"          # never read the real keyring (it may hold a real OpenRouter key)
 sys.path.insert(0, str(ROOT))
 from raidpoint import orchestrator as orch   # noqa: E402
 from raidpoint.orchestrator import ProviderError   # noqa: E402
@@ -175,7 +176,10 @@ class ORH(BaseHTTPRequestHandler):
         if self.path != "/api/v1/chat/completions": return self._send(404, {"error": {"code": 404, "message": "no"}})
         if self.headers.get("Authorization") != "Bearer or-key":
             return self._send(401, {"error": {"code": 401, "message": "No auth credentials found"}})
-        last = body["messages"][-1]
+        last = dict(body["messages"][-1])
+        if isinstance(last.get("content"), list):        # anthropic/* prompt-cache marks: [{"type": "text", "text", "cache_control"}]
+            OR_STATE["cached"] = last["content"][0].get("cache_control")
+            last["content"] = "".join(c.get("text", "") for c in last["content"])
         if last["role"] == "tool":                       # second round: answer using the tool result
             return self._sse([{"choices": [{"delta": {"content": "projects: " + last["content"][:20]}, "finish_reason": "stop"}]}])
         t = last["content"]
@@ -211,6 +215,7 @@ class OpenRouterTests(unittest.TestCase):
         self.assertEqual(body["messages"][0]["role"], "system")
         self.assertIn("list_projects", [t["function"]["name"] for t in body["tools"]])
         self.assertEqual(h.get("x-openrouter-title"), "/dev/raid")
+        self.assertEqual(OR_STATE.get("cached"), {"type": "ephemeral"})                 # anthropic prompt caching marks
 
     def test_tool_call_loop(self):
         p = self.prov()

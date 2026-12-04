@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **The /dev/raid agent:** `raidpoint agent` is a coding agent for the terminal and panes, on any OpenRouter model
+  (DeepSeek by default). It has file, edit, search, shell, web and task-list tools, plus every raidpoint MCP tool. It comes
+  with ask/auto/yolo permissions, saved and resumable sessions, automatic compaction, cost tracking, project briefing and
+  AGENTS.md/CLAUDE.md instructions, and a status in the sidebar. New *Raid* presets: DeepSeek, DeepSeek Pro, Qwen, Kimi,
+  GLM, MiniMax. `raidpoint openrouter key|status|models` manages the key (system keyring) and lists models. See `docs/agent.md`.
 - **OpenRouter orchestrator:** `[orchestrator] provider = "openrouter"` with a model slug (`anthropic/claude-opus-5.5`, ...)
   runs any OpenRouter model as the orchestrator, streamed, with the raidpoint tools and their approvals, retries on 429/5xx
   and clear 401/402 errors. The key comes from `OPENROUTER_API_KEY` or a Project secret. `raidpoint ask` sends one message

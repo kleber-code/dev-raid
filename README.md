@@ -27,8 +27,11 @@ in parallel, one set of terminals per project, that **survives** when you close 
 - **Parallel tasks and orchestrator:** the same task across several agents, each in its own worktree, or a Claude
   that splits the work and opens subagents over MCP. You review in **Changes** (`Ctrl+G`); nothing is merged on its own.
 - **Credits:** plan usage (5-hour and weekly) for **Claude** and **Codex**, credit balance and tokens per project.
-- **Orchestrator chat** (`Ctrl+Shift+K`): talk to the AI of your choice (headless Claude Code, or any service that speaks
-  a small REST contract), approve or reject what it asks for. See `docs/orchestrator.md`.
+- **Its own coding agent, on any model** (`raidpoint agent`, the *Raid* presets): files, shell, search, web, task list and
+  every /dev/raid tool, with approvals, sessions and automatic compaction. It runs on OpenRouter (DeepSeek by default, plus
+  Qwen, Kimi, GLM, MiniMax, Claude, GPT...). Set it up with `raidpoint openrouter key`. See `docs/agent.md`.
+- **Orchestrator chat** (`Ctrl+Shift+K`): talk to the AI of your choice (headless Claude Code, any OpenRouter model, or any
+  service that speaks a small REST contract), approve or reject what it asks for. See `docs/orchestrator.md`.
 - **Agents panel** (`Ctrl+J`): panes, AI sessions and **subagents** (via Claude Code hooks),
   with status; click to open the transcript.
 - **MCP (`raidpoint mcp`)**: agents list/spawn/message other agents, read output, and use project **memory** and
