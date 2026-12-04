@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **OpenRouter orchestrator:** `[orchestrator] provider = "openrouter"` with a model slug (`anthropic/claude-opus-5.5`, ...)
+  runs any OpenRouter model as the orchestrator, streamed, with the raidpoint tools and their approvals, retries on 429/5xx
+  and clear 401/402 errors. The key comes from `OPENROUTER_API_KEY` or a Project secret. `raidpoint ask` sends one message
+  from the terminal. See `docs/orchestrator.md`.
 - **Shift+drag copies from one pane only:** holding Shift to select (needed over Claude Code and other TUIs that grab
   the mouse) used the terminal's own selection, which ran across every pane side by side. The app now hands Shift+drag to tmux,
   which selects inside the pane under the pointer and copies on release (clamped to that pane).

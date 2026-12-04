@@ -74,12 +74,12 @@ class ChatPanel(Gtk.Box):
 
     def _key(self):
         c = self._cfg(); kind = c.get("provider") or "claude-code"
-        return (kind, c.get("url", ""), self.get_project() if kind == "claude-code" else None)
+        return (kind, c.get("url", ""), c.get("model", ""), self.get_project() if kind != "http" else None)
 
     def _provider(self):
         k = self._key()
         if k not in self._providers:
-            self._providers[k] = self._factory(self._cfg(), k[2])
+            self._providers[k] = self._factory(self._cfg(), k[3])
         return self._providers[k]
 
     def _say(self, text):

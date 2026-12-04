@@ -155,5 +155,95 @@ class ClaudeCodeTests(unittest.TestCase):
         os.environ["PATH"] = "/nonexistent"
         with self.assertRaisesRegex(ProviderError, "not found"): orch.ClaudeCodeProvider().send("x")
 
+# ---------------------------------------------------------------- OpenRouter (fake server)
+OR_SEEN = []         # request bodies
+OR_STATE = {"fail429": 0}
+
+class ORH(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, code, obj=None, ctype="application/json", raw=None):
+        body = raw if raw is not None else json.dumps(obj).encode()
+        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
+        if code == 429: self.send_header("Retry-After", "0")
+        self.end_headers(); self.wfile.write(body)
+    def _sse(self, events):
+        raw = ": OPENROUTER PROCESSING\n\n" + "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+        self._send(200, ctype="text/event-stream", raw=raw.encode())
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0); body = json.loads(self.rfile.read(n))
+        OR_SEEN.append(({k.lower(): v for k, v in self.headers.items()}, body))
+        if self.path != "/api/v1/chat/completions": return self._send(404, {"error": {"code": 404, "message": "no"}})
+        if self.headers.get("Authorization") != "Bearer or-key":
+            return self._send(401, {"error": {"code": 401, "message": "No auth credentials found"}})
+        last = body["messages"][-1]
+        if last["role"] == "tool":                       # second round: answer using the tool result
+            return self._sse([{"choices": [{"delta": {"content": "projects: " + last["content"][:20]}, "finish_reason": "stop"}]}])
+        t = last["content"]
+        if t == "busy" and OR_STATE["fail429"] > 0:
+            OR_STATE["fail429"] -= 1; return self._send(429, {"error": {"code": 429, "message": "Rate limit exceeded"}})
+        if t == "credits": return self._send(402, {"error": {"code": 402, "message": "Insufficient credits"}})
+        if t == "midstream":
+            return self._sse([{"choices": [{"delta": {"content": "par"}}]}, {"error": {"code": 502, "message": "provider died"}}])
+        if t == "tools":
+            return self._sse([
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_1", "type": "function",
+                                                        "function": {"name": "list_projects", "arguments": ""}}]}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}, "finish_reason": "tool_calls"}]}])
+        self._sse([{"choices": [{"delta": {"content": "he"}}]}, {"choices": [{"delta": {"content": "llo"}, "finish_reason": "stop"}]}])
+
+class OpenRouterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), ORH); threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.srv.server_port}/api/v1"
+        os.environ["OR_TEST_KEY"] = "or-key"
+    @classmethod
+    def tearDownClass(cls): cls.srv.shutdown(); cls.srv.server_close()
+    def prov(self, **kw):
+        p = orch.OpenRouterProvider({"url": self.url, "token_env": "OR_TEST_KEY", "model": "anthropic/claude-opus-5.5", **kw}, chat_timeout=5)
+        p.BACKOFF = 0.01; return p
+
+    def test_streamed_answer_headers_and_model(self):
+        got = []
+        self.assertEqual(self.prov().send("hi", on_delta=got.append), "hello"); self.assertEqual(got, ["he", "llo"])
+        h, body = OR_SEEN[-1]
+        self.assertEqual(body["model"], "anthropic/claude-opus-5.5"); self.assertTrue(body["stream"])
+        self.assertEqual(body["messages"][0]["role"], "system")
+        self.assertIn("list_projects", [t["function"]["name"] for t in body["tools"]])
+        self.assertEqual(h.get("x-openrouter-title"), "/dev/raid")
+
+    def test_tool_call_loop(self):
+        p = self.prov()
+        out = p.send("tools")
+        self.assertTrue(out.startswith("projects: "), out)
+        roles = [m["role"] for m in p.messages]
+        self.assertEqual(roles, ["system", "user", "assistant", "tool", "assistant"])
+        self.assertEqual(p.messages[2]["tool_calls"][0]["function"], {"name": "list_projects", "arguments": "{}"})
+        self.assertEqual(p.messages[3]["tool_call_id"], "call_1")
+
+    def test_errors_are_clear_and_conversation_stays_consistent(self):
+        p = self.prov()
+        with self.assertRaisesRegex(ProviderError, "402.*credits"): p.send("credits")
+        with self.assertRaisesRegex(ProviderError, "provider died"): p.send("midstream")
+        self.assertEqual([m["role"] for m in p.messages], ["system"])
+        with self.assertRaisesRegex(ProviderError, "401.*openrouter.ai/keys"):
+            os.environ["OR_BAD"] = "wrong"; self.prov(token_env="OR_BAD").send("hi")
+
+    def test_retries_on_429(self):
+        OR_STATE["fail429"] = 2
+        self.assertEqual(self.prov().send("busy"), "hello")
+        OR_STATE["fail429"] = 9
+        with self.assertRaisesRegex(ProviderError, "429"): self.prov().send("busy")
+        OR_STATE["fail429"] = 0
+
+    def test_missing_key_and_bad_config(self):
+        os.environ.pop("OR_NOPE", None)
+        with self.assertRaisesRegex(ProviderError, "openrouter.ai/keys"): self.prov(token_env="OR_NOPE")
+        with self.assertRaisesRegex(ProviderError, "slug"): self.prov(model="not a slug")
+        with self.assertRaisesRegex(ProviderError, "https"): self.prov(url="http://example.com/api/v1")
+        self.assertIsInstance(orch.get_provider({"provider": "openrouter", "url": self.url, "token_env": "OR_TEST_KEY"}),
+                              orch.OpenRouterProvider)
+
+
 if __name__ == "__main__":
     unittest.main()

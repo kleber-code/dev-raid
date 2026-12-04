@@ -31,6 +31,9 @@
   raidpoint approve|deny <id>           answer one
   raidpoint config [section.key [value]]   read or change ~/.raid_point/config.toml (e.g. secrets.backend file)
   raidpoint plugin ls | info|enable|disable|tools <name>   manage MCP plugins (~/.raid_point/plugins)
+ orchestrator (see docs/orchestrator.md):
+  raidpoint ask [--model <slug>] [--project <p>] [--no-tools] <text>   one message to the orchestrator, streamed;
+                                  --model uses OpenRouter (key in OPENROUTER_API_KEY), e.g. anthropic/claude-opus-5.5
 """
 import atexit, json, os, sys, time, shutil, subprocess
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
@@ -230,6 +233,31 @@ def cmd_answer(rid, ok):
     print(f"{'approved' if ok else 'denied'}: [{r.get('kind')}] project {r.get('project')}")
 
 # ------------------------------------------------------------------ plugins
+def cmd_ask(a):
+    from raidpoint import orchestrator as orch
+    cfg = dict(core.load_config().get("orchestrator", {}) or {})
+    proj, tools_on, words = core.project_for_cwd(os.getcwd()), True, []
+    it = iter(a)
+    for x in it:
+        if x == "--model":                              # OpenRouter; keep the url/key settings only if they are its own
+            cfg = {**(cfg if cfg.get("provider") == "openrouter" else {}), "provider": "openrouter", "model": next(it, "")}
+        elif x == "--project": proj = next(it, None)
+        elif x == "--no-tools": tools_on = False
+        else: words.append(x)
+    text = " ".join(words).strip() or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")
+    if not text: sys.exit("usage: raidpoint ask [--model <slug>] [--project <p>] [--no-tools] <text>")
+    try:
+        p = orch.get_provider(cfg, proj)
+        if not tools_on and hasattr(p, "use_tools"): p.use_tools = False
+        streamed = []
+        def delta(d): streamed.append(d); sys.stdout.write(d); sys.stdout.flush()
+        out = p.send(text, on_delta=delta)
+        print("" if streamed else out)
+    except orch.ProviderError as e:
+        sys.exit(f"error: {e}")
+    except KeyboardInterrupt:
+        sys.exit(130)
+
 def cmd_plugin(a):
     sub, name = (a + ["", ""])[:2]
     if sub in ("ls", "list", ""):
@@ -752,6 +780,7 @@ def main():
         print("\nper project (7d):")
         for p, n in sorted(S["7d"]["by_project"].items(), key=lambda x: -x[1])[:8]: print(f"  {p:<24} {f(n):>7}")
     elif c == "plugin": cmd_plugin(a[1:])
+    elif c == "ask": cmd_ask(a[1:])
     elif c == "events":
         for e in core.read_events()[-30:]: print(time.strftime("%H:%M:%S", time.localtime(e["ts"])), e.get("event"), e.get("project"), e.get("agent_type") or "", e.get("session_id", "")[:8])
     elif c in ("-h", "--help", "help", ""): print(__doc__)

@@ -45,8 +45,9 @@ CONFIG_DEFAULT = {
     # where project secrets live: "keyring" (Secret Service) or "file" (0600 files in ~/.raid_point/secrets, for servers
     # without a keyring). RAIDPOINT_SECRETS overrides it.
     "secrets": {"backend": "keyring"},
-    # the AI you chat with: "claude-code" (headless Claude Code) or "http" (see docs/orchestrator.md)
-    "orchestrator": {"provider": "claude-code", "url": "", "token_secret": "", "token_file": "", "token_env": ""},
+    # the AI you chat with: "claude-code" (headless Claude Code), "openrouter" (any model by slug; key in
+    # OPENROUTER_API_KEY) or "http" (see docs/orchestrator.md)
+    "orchestrator": {"provider": "claude-code", "url": "", "model": "", "token_secret": "", "token_file": "", "token_env": ""},
     # GTK format: "<Alt>d", "<Control><Shift>p"...  ("" disables)
     "keys": {
         "palette": "<Alt>d", "settings": "<Alt>comma", "changes": "<Alt>g",
