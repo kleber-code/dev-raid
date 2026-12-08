@@ -40,7 +40,8 @@ def api_key(project=None):
         try: v = (core.secret_get(proj, name) or "").strip()
         except Exception: v = ""
         if v: return v
-    raise SatelaError(f"no Satela API key: add {KEY_NAME} in the Project secrets of '{project or 'satela'}' "
+    where = " or ".join(f"'{p}'" for p, _ in cands)
+    raise SatelaError(f"no Satela API key: add {cands[-1][1]} to the Project secrets of {where} "
                       "(a PaaS key with the 'Configurar pela API' permission)")
 
 
