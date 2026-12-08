@@ -19,7 +19,7 @@ Recommends:     mosh
 Recommends:     gnome-keyring
 
 %description
-/dev/raid runs Claude Code, Codex, Aider and other AI coding agents side by side:
+/dev/raid runs Claude Code, Codex, OpenCode and other AI coding agents side by side:
 one persistent terminal workspace per project (tmux), each agent optionally in its
 own git worktree, with a diff review window, usage tracking and an MCP server so
 agents can orchestrate each other. GTK4 + VTE.

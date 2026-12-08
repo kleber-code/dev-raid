@@ -2,7 +2,7 @@
 pkgname=devraid
 pkgver=0.2.0
 pkgrel=1
-pkgdesc='Orchestrate many AI coding agents (Claude Code, Codex, Aider) in persistent terminals, one workspace per project'
+pkgdesc='Orchestrate many AI coding agents (Claude Code, Codex, OpenCode) in persistent terminals, one workspace per project'
 arch=('any')
 url='https://github.com/kleber-code/dev-raid'
 license=('MIT')

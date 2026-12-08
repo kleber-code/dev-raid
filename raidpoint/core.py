@@ -256,6 +256,17 @@ def agents_cfg():
             except OSError: return lst
         try: flag.touch()
         except OSError: pass
+    flag2 = CFG / ".opencode-replaces-aider"     # once: the stock Aider preset becomes OpenCode (a renamed/edited one stays)
+    if isinstance(lst, list) and not flag2.exists():
+        names = {a.get("name", "").lower() for a in lst if isinstance(a, dict)}
+        for i, a in enumerate(lst):
+            if isinstance(a, dict) and a.get("name") == "Aider" and a.get("cmd", "").strip() == "aider" and "opencode" not in names:
+                lst[i] = {"name": "OpenCode", "cmd": "opencode"}
+                try: write_json_atomic(CFG / "agents.json", lst)
+                except OSError: return lst
+                break
+        try: flag2.touch()
+        except OSError: pass
     return lst
 
 def project_for_cwd(cwd):
@@ -565,6 +576,7 @@ def open_in_tmux_fm(project, cwd=None, layout="tiled", cfg=None, wt_label=None):
 
 # ---------------------------------------------------------------- orchestration
 PROMPT_ARG = {"claude", "agy", "codex", "gemini", "cursor-agent", "opencode", "raidpoint"}   # CLIs that accept the task as an initial argument
+PROMPT_FLAG = {"agy": "-i", "opencode": "--prompt"}      # ...through a flag (opencode's positional argument is a folder)
 
 def _agy_has_hooks():
     """True when ~/.gemini/config/hooks.json has an enabled raidpoint hook"""
@@ -578,7 +590,7 @@ def _agy_has_hooks():
 def agent_launch_cmd(ag, prompt="", project=None):
     """(command, needs_send_keys). Claude/Agy/Codex & co. get the task as an argument (reliable);
     the others start empty and the task is sent via send-keys afterwards. A preset can force it with "prompt": "arg"|"keys".
-    With `project`, an agent WITHOUT hooks (Codex, Gemini, Aider, or agy without hooks) is pointed at the project briefing;
+    With `project`, an agent WITHOUT hooks (Codex, OpenCode, Gemini, Aider, or agy without hooks) is pointed at the project briefing;
     Claude Code (and agy with hooks) get it through the SessionStart hook instead."""
     cmd = (ag.get("cmd") or "").strip()
     if not cmd: return cmd, False
@@ -599,8 +611,8 @@ def agent_launch_cmd(ag, prompt="", project=None):
             pass                                                  # a briefing problem must never block opening the agent
     if not prompt: return cmd, False
     if takes_arg:
-        if first == "agy":
-            return f"{cmd} -i {shlex.quote(prompt)}", False
+        if first in PROMPT_FLAG:
+            return f"{cmd} {PROMPT_FLAG[first]} {shlex.quote(prompt)}", False
         return f"{cmd} {shlex.quote(prompt)}", False
     return cmd, True
 
@@ -625,7 +637,7 @@ ORCHESTRATOR_PROMPT = (
     "You are the ORCHESTRATOR of this project in /dev/raid. When I give you a task: "
     "1) split it into independent parts (that do not edit the same files); "
     "2) for each part, use the `spawn_agent` MCP tool from the `raidpoint` server with worktree=true and the part's "
-    "instructions in `prompt`; pick the agent (Claude, Raid — the /dev/raid agent on any OpenRouter model —, Antigravity, Codex, or Aider) by the kind of work and check `usage` so you don't exceed the quota; "
+    "instructions in `prompt`; pick the agent (Claude, Raid — the /dev/raid agent on any OpenRouter model —, Antigravity, Codex, or OpenCode) by the kind of work and check `usage` so you don't exceed the quota; "
     "3) follow along with `list_agents` and `read_output`, and use `send_message` only to course-correct; "
     "4) when they all finish, summarize what each one did and list the agent/* branches for me to review in Ctrl+G. "
     "The agents commit on their own agent/* branches; do NOT merge into the main branch on your own. For now, just confirm you understood and wait for my task."

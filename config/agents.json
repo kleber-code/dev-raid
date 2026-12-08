@@ -8,7 +8,7 @@
   {"name": "Raid MiniMax", "cmd": "raidpoint agent --model minimax/minimax-m3"},
   {"name": "Antigravity", "cmd": "agy"},
   {"name": "Codex",       "cmd": "codex"},
-  {"name": "Aider",       "cmd": "aider"},
+  {"name": "OpenCode",    "cmd": "opencode"},
   {"name": "Ollama",      "cmd": "ollama run llama3"},
   {"name": "Shell",       "cmd": ""}
 ]

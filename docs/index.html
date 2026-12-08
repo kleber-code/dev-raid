@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>/dev/raid — orchestrate AI coding agents in terminals, per project</title>
-<meta name="description" content="/dev/raid is a desktop app (GTK4 + VTE + tmux) for running several AI coding agents — Claude Code, Codex, Aider — in parallel, one set of terminals per project, that keeps running when you close the window.">
+<meta name="description" content="/dev/raid is a desktop app (GTK4 + VTE + tmux) for running several AI coding agents — Claude Code, Codex, OpenCode — in parallel, one set of terminals per project, that keeps running when you close the window.">
 <meta property="og:title" content="/dev/raid">
 <meta property="og:description" content="Orchestrate many AI coding agents in persistent terminals, one workspace per project. Open source, for Linux.">
 <meta property="og:image" content="https://kleber-code.github.io/dev-raid/img/og.png">
@@ -45,7 +45,7 @@
   <p class="sub">Running three agents at once turns into a mess of tabs and windows. /dev/raid gives each project its own place and lets you watch, approve and control everything from the keyboard.</p>
   <div class="grid">
     <div class="card"><h3><i>01</i>Terminals that survive</h3><p>Each project is a tmux session. Close the app, come back hours later: your agents are still running exactly where you left them.</p></div>
-    <div class="card"><h3><i>02</i>Many agents, no conflicts</h3><p>Open Claude Code, Codex, Aider or Ollama side by side. Each one can get an <strong>isolated git worktree</strong> on its own branch, so they don't step on each other's work.</p></div>
+    <div class="card"><h3><i>02</i>Many agents, no conflicts</h3><p>Open Claude Code, Codex, OpenCode or Ollama side by side. Each one can get an <strong>isolated git worktree</strong> on its own branch, so they don't step on each other's work.</p></div>
     <div class="card"><h3><i>03</i>Review what the agent did</h3><p>The <strong>Changes</strong> window shows a colored diff of every file, lets you revert a single file and commit — agent worktrees included.</p></div>
     <div class="card"><h3><i>04</i>Keyboard-driven</h3><p><kbd>Ctrl</kbd>+<kbd>D</kbd> opens the actions: open an agent, split a pane, switch layout, change theme. Tiling-WM shortcuts (<kbd>Alt</kbd>+arrows, <kbd>Alt</kbd>+1…9), all of them remappable.</p></div>
     <div class="card"><h3><i>05</i>Subagents and live status</h3><p>The agents panel shows who is working, waiting or done — including Claude Code subagents (via hooks) — plus recent commits and GitHub CI.</p></div>

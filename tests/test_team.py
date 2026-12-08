@@ -69,6 +69,16 @@ class Team(unittest.TestCase):
         self.assertFalse(any(a["name"] == "Evil" for a in core.agents_cfg()))
         self.assertIn("next", r)
 
+    def test_stock_aider_preset_becomes_opencode_once(self):
+        (self.tmp / ".opencode-replaces-aider").unlink(missing_ok=True)
+        core.save_agents([{"name": "Claude", "cmd": "claude"}, {"name": "Aider", "cmd": "aider"}])
+        self.assertEqual([a["name"] for a in core.agents_cfg()], ["Claude", "OpenCode"])
+        core.save_agents([{"name": "Aider", "cmd": "aider"}])                     # added back by hand: it stays
+        self.assertEqual([a["name"] for a in core.agents_cfg()], ["Aider"])
+        (self.tmp / ".opencode-replaces-aider").unlink()
+        core.save_agents([{"name": "Aider", "cmd": "aider --model x"}])           # an edited preset is the user's choice
+        self.assertEqual(core.agents_cfg()[0]["cmd"], "aider --model x")
+
     def test_task_board(self):
         a = self.call("task_add", title="fix the login bug"); b = self.call("task_add", title="write docs")
         self.assertEqual([t["status"] for t in self.call("task_list")], ["todo", "todo"])

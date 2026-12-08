@@ -6,7 +6,7 @@
 
 ![/dev/raid with four panes and the agents panel](docs/img/main.webp)
 
-A "VS Code for terminals" to **orchestrate many AI coding agents** (Claude Code, Codex, Aider…)
+A "VS Code for terminals" to **orchestrate many AI coding agents** (Claude Code, Codex, OpenCode…)
 in parallel, one set of terminals per project, that **survives** when you close the window
 (tmux under the hood). GTK4 + VTE, written in Python, made for Linux (sway/Wayland or X11).
 
@@ -19,7 +19,7 @@ in parallel, one set of terminals per project, that **survives** when you close 
   something is still running), **Clean up…** kills the idle ones you pick, and an *orphan* session (no project) can be adopted
   with a click. Projects opened from the app must be git repositories; `devraid here` terminals do not need git.
 - **Persistent terminals.** Each project is a tmux session. Close the app, come back, everything is still there.
-- **Simple layouts:** columns, rows, grid, main+side. The **＋ Agent** button opens Claude/Codex/Aider/…
+- **Simple layouts:** columns, rows, grid, main+side. The **＋ Agent** button opens Claude/Codex/OpenCode/…
   in a new pane, optionally in an **isolated git worktree** per agent. Agents start in an interactive login shell,
   so CLIs in `~/.local/bin`, nvm, etc. are found even when the app is launched from the desktop menu; when an agent
   exits, the pane drops to a shell instead of closing.
@@ -68,7 +68,7 @@ reading), the **tools** it has in /dev/raid (the MCP server `raidpoint`: project
 the project **memory**, and the rule for recording new memories.
 
 - **Claude Code** gets it through the `SessionStart` hook (not on `resume`, where the conversation already has it).
-- **Codex, Gemini, opencode** opened from /dev/raid get a first prompt pointing at the briefing file
+- **Codex, OpenCode, Gemini** opened from /dev/raid get a first prompt pointing at the briefing file
   (`~/.raid_point/data/briefing/<project>.md`); **Aider** gets it with `--read`. Remote projects and plain shells are left alone.
 - See exactly what an agent will be told: palette → *Project: show what agents are told at start*.
 - `raidpoint agents-md [project]` (palette: *Project: write AGENTS.md…*) adds a managed block to `<project>/AGENTS.md`, for any

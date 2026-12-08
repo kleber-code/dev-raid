@@ -157,7 +157,7 @@ make uninstall PREFIX=/usr/local</code></pre>
 <p>The <strong>right mouse button</strong> opens an app menu (not tmux's, nor the one from the program inside the terminal), so it works in any pane: copy, paste, open link, split, zoom, move to new tab and close pane.</p>
 
 <h2 id="agents">Agents and worktrees</h2>
-<p>Open an agent with the <strong>＋ Agent</strong> button or from the palette. The built-in presets are Claude, Codex, Aider, Ollama and Shell (see <a href="#settings">Settings</a> to edit them).</p>
+<p>Open an agent with the <strong>＋ Agent</strong> button or from the palette. The built-in presets are Claude, the Raid agents, Antigravity, Codex, OpenCode, Ollama and Shell (see <a href="#settings">Settings</a> to edit them).</p>
 <p>Agents start inside an <strong>interactive login shell</strong>, so CLIs installed in <code>~/.local/bin</code>, through nvm and the like are found even when /dev/raid is launched from the desktop menu. When the agent exits, the pane drops to a shell instead of closing.</p>
 <h3>Isolated worktree</h3>
 <p>Every preset with a command also has an <em>“in isolated worktree”</em> variant. It creates a working copy of the repository and opens the agent there:</p>
@@ -227,7 +227,7 @@ make uninstall PREFIX=/usr/local</code></pre>
 <li>GitHub <strong>CI / Actions</strong> for the branch.</li>
 <li>Recent project <strong>memory</strong>.</li>
 </ul>
-<p>Sessions and subagents come from Claude Code <em>hooks</em> (installed by <code>devraid install</code>). Codex and Aider don't emit these events, so they only show up as panes.</p>
+<p>Sessions and subagents come from Claude Code <em>hooks</em> (installed by <code>devraid install</code>). Codex and OpenCode don't emit these events, so they only show up as panes.</p>
 <p>When an agent is waiting for you, the sidebar shows the <code>!</code> badge and the app sends a desktop notification; clicking it opens the project.</p>
 
 <h2 id="remote">Remote servers</h2>
@@ -273,7 +273,7 @@ make uninstall PREFIX=/usr/local</code></pre>
 <h3>Shortcuts</h3>
 <p>Click a shortcut and press the new combination. <kbd>Backspace</kbd> removes the shortcut, <kbd>Esc</kbd> cancels. If the combination already belongs to another action, the app warns you instead of overwriting it. The fixed tmux shortcuts are listed below, for reference only.</p>
 <h3>Agents</h3>
-<p>Add, rename or remove presets. Each one is a <strong>name</strong> and a <strong>command</strong> (empty = just a shell). Any CLI works: <code>claude</code>, <code>codex</code>, <code>aider</code>, <code>ollama run llama3</code>, <code>gemini</code>… The list feeds the ＋ Agent button and the palette.</p>
+<p>Add, rename or remove presets. Each one is a <strong>name</strong> and a <strong>command</strong> (empty = just a shell). Any CLI works: <code>claude</code>, <code>codex</code>, <code>opencode</code>, <code>ollama run llama3</code>, <code>gemini</code>… The list feeds the ＋ Agent button and the palette.</p>
 <h3>Advanced</h3>
 <p>The <strong>Automatic updates</strong> switch (see <a href="#updates">Updates</a>) and where the app's files live, with a button to open each one.</p>
 <h3>Editing by hand</h3>
@@ -426,7 +426,7 @@ devraid mem reindex</code></pre>
 <h3>The mouse doesn't select text</h3>
 <p>Inside tmux (with mouse mode on), dragging copies through tmux. For the terminal's native selection, hold <kbd>Shift</kbd> while dragging.</p>
 <h3>An agent doesn't show up in the agents panel</h3>
-<p>Sessions and subagents come from Claude Code hooks. Run <code>devraid install</code> and restart Claude Code. Codex and Aider only show up as panes.</p>
+<p>Sessions and subagents come from Claude Code hooks. Run <code>devraid install</code> and restart Claude Code. Codex and OpenCode only show up as panes.</p>
 <h3>An agent says “command not found”</h3>
 <p>Agents start in an interactive login shell, so anything on the <code>PATH</code> of your normal terminal should be found. If it still isn't, make sure the CLI's folder is added to <code>PATH</code> in your shell's login files (for example <code>~/.profile</code> or <code>~/.zprofile</code>), or put the full path in the preset's command.</p>
 <h3>I can't type Ctrl+D in the shell</h3>

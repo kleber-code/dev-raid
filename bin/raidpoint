@@ -22,7 +22,7 @@
   raidpoint install-statusline   enable the statusLine in Claude Code (only if you don't have one)
   raidpoint events               recent events
   raidpoint transcript <file> [-f]
-  raidpoint install              register hooks + MCP in Claude Code, Antigravity (agy) and Codex
+  raidpoint install              register hooks + MCP in Claude Code, Antigravity (agy), Codex and OpenCode
   raidpoint update [--check]     update /dev/raid (--check: only report whether an update exists)
   raidpoint agents-md [project] [--remove]   add/refresh a managed /dev/raid block in <project>/AGENTS.md (opt-in: edits the repo)
   raidpoint doctor [--fix]       health check (tools, config, keyring, Claude/Agy/Codex hooks & MCP paths); --fix repairs what it can
@@ -44,7 +44,8 @@
   raidpoint ask [--model <slug>] [--project <p>] [--no-tools] <text>   one message to the orchestrator, streamed;
                                   --model uses OpenRouter (key in OPENROUTER_API_KEY), e.g. anthropic/claude-opus-5.5
 """
-import atexit, json, os, sys, time, shutil, subprocess
+import atexit, json, os, re, sys, time, shutil, subprocess
+from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 from raidpoint import core, plugins, bridge
 from raidpoint.tools import TOOLS, CATALOG_VERSION, MCP_INSTRUCTIONS, mcp_dispatch
@@ -550,7 +551,17 @@ def cmd_install():
         open(cp, "w").write(t); print("MCP Codex: ok")
     else:
         print("MCP Codex: skipped (codex not found)")
-    # 5) Aider
+    # 5) MCP in OpenCode (its own CLI writes the config; running it again just replaces the entry)
+    if shutil.which("opencode"):
+        try:
+            r = subprocess.run(["opencode", "mcp", "add", "--global", "raidpoint", "--", SELF, "mcp"], text=True,
+                               capture_output=True, timeout=60, cwd=os.path.expanduser("~"))
+            print("MCP OpenCode:", "ok" if r.returncode == 0 else (r.stdout + r.stderr).strip()[-160:])
+        except Exception as e:
+            print("MCP OpenCode: failed:", e)
+    else:
+        print("MCP OpenCode: skipped (opencode not found)")
+    # 6) Aider
     if shutil.which("aider"):
         print("Aider: ok (automatically receives --read <briefing> and CLI fallback when launched in /dev/raid)")
 
@@ -605,6 +616,21 @@ def _codex_integration():
         return tomllib.loads(open(cp).read()).get("mcp_servers", {}).get("raidpoint", {}).get("command")
     except Exception:
         return None
+
+def _opencode_integration():
+    """mcp command path or None for OpenCode (global config; both the old mcp.<name> and the new mcp.servers.<name> shapes)"""
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) / "opencode"
+    for f in ("opencode.json", "opencode.jsonc"):
+        try: t = (base / f).read_text()
+        except OSError: continue
+        try: d = json.loads(re.sub(r"(?m)^\s*//.*$", "", t))
+        except Exception: continue
+        m = d.get("mcp") or {}
+        e = (m.get("servers") or {}).get("raidpoint") or m.get("raidpoint") or {}
+        cmd = e.get("command")
+        if isinstance(cmd, list) and cmd: return cmd[0]
+        if isinstance(cmd, str): return cmd
+    return None
 
 def doctor_checks():
     out = []
@@ -675,6 +701,11 @@ def doctor_checks():
         if cmcp is None: add("warn", "MCP not registered in Codex", "run: raidpoint doctor --fix")
         elif cmcp != SELF: add("fail", "MCP in Codex points to another path", cmcp)
         else: add("ok", "MCP in Codex")
+    if shutil.which("opencode"):
+        omcp = _opencode_integration()
+        if omcp is None: add("warn", "MCP not registered in OpenCode", "run: raidpoint doctor --fix")
+        elif omcp != SELF: add("fail", "MCP in OpenCode points to another path", omcp)
+        else: add("ok", "MCP in OpenCode")
     if headless and shutil.which("systemctl"):
         if os.path.exists(UNIT):
             add("ok" if _linger() else "warn", "sessions at boot (systemd unit)", "" if _linger() else
@@ -733,6 +764,12 @@ def _doctor_fix():
         with contextlib.redirect_stdout(io.StringIO()):
             try: cmd_install(); did.append("updated Codex MCP")
             except Exception as e: did.append(f"Codex MCP fix failed: {e}")
+    if shutil.which("opencode") and _opencode_integration() != SELF:
+        try:
+            r = subprocess.run(["opencode", "mcp", "add", "--global", "raidpoint", "--", SELF, "mcp"], text=True,
+                               capture_output=True, timeout=60, cwd=os.path.expanduser("~"))
+            did.append("registered the MCP in OpenCode" if r.returncode == 0 else f"OpenCode MCP fix failed: {(r.stderr or r.stdout).strip()[-120:]}")
+        except Exception as e: did.append(f"OpenCode MCP fix failed: {e}")
     return did
 
 def cmd_doctor(a):

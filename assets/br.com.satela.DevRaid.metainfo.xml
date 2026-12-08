@@ -7,7 +7,7 @@
   <project_license>MIT</project_license>
   <developer id="io.github.kleber-code"><name>kleber-code</name></developer>
   <description>
-    <p>/dev/raid runs Claude Code, Codex, Aider and other AI coding agents side by side: one persistent terminal workspace per project, powered by tmux, that keeps running when you close the window.</p>
+    <p>/dev/raid runs Claude Code, Codex, OpenCode and other AI coding agents side by side: one persistent terminal workspace per project, powered by tmux, that keeps running when you close the window.</p>
     <p>Each agent can work in its own git worktree, you review the diff before accepting, and everything is keyboard driven.</p>
   </description>
   <launchable type="desktop-id">br.com.satela.DevRaid.desktop</launchable>

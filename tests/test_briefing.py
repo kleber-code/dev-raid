@@ -76,6 +76,10 @@ class T(unittest.TestCase):
         c, _ = core.agent_launch_cmd(codex, "faz X", "p"); self.assertIn("then do this task", c); self.assertIn("faz X", c)
         self.assertTrue((core.BRIEFING_DIR / "p.md").exists())
         c, _ = core.agent_launch_cmd({"name": "Aider", "cmd": "aider"}, "", "p"); self.assertIn("--read", c); self.assertIn("briefing/p.md", c)
+        oc = {"name": "OpenCode", "cmd": "opencode"}                  # opencode's positional argument is a FOLDER: --prompt
+        c, keys = core.agent_launch_cmd(oc, "do X", "p")
+        self.assertTrue(c.startswith("opencode --prompt '")); self.assertIn("briefing/p.md", c); self.assertIn("do X", c); self.assertFalse(keys)
+        self.assertEqual(core.agent_launch_cmd(oc, "do X"), ("opencode --prompt 'do X'", False))
         self.assertEqual(core.agent_launch_cmd({"name": "Claude", "cmd": "claude"}, "", "p"), ("claude", False))   # claude: via hook
         self.assertEqual(core.agent_launch_cmd(codex, "", "srv"), ("codex", False))      # remote: file is not there
         self.assertEqual(core.agent_launch_cmd(codex, ""), ("codex", False))              # no project: untouched
