@@ -175,6 +175,13 @@ def handle(raid, req):
             return 200, {"ok": True}
         if url.path == "/raid/spawn":
             return 200, {"ok": True, "painel": raid.spawn(str(b.get("projeto", "")), str(b.get("agente", "")), str(b.get("text", "")))}
+        if url.path == "/raid/team":                     # canal do time: GET lê, com body.text posta como o humano
+            proj = str(b.get("projeto") or q.get("projeto", ""))
+            if proj not in raid.core.load_projects():
+                raise RaidError("projeto desconhecido")
+            if b.get("text"):
+                raid.core.team_post(proj, raid.core.HUMAN, str(b.get("para") or "all"), str(b["text"])[:MAX_SEND])
+            return 200, {"ok": True, "mensagens": raid.core.team_read(proj, float(q.get("desde") or 0), 50)}
         return 404, {"ok": False, "erro": "o servidor não faz isso por SSH (voz e orquestrador só no PC)"}
     except (RaidError, ValueError) as e:
         return 400, {"ok": False, "erro": str(e)}

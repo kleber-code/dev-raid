@@ -11,6 +11,8 @@
   raidpoint hook                 (harness JSON on stdin; logs an event)
   raidpoint mcp                  stdio MCP server (list_agents, spawn_agent, send_message, ...)
   raidpoint mem add|search|recent|reindex|backfill ...
+  raidpoint team [project] [-f] [@agent] [message]   the team channel: read it, follow it (-f), or post as the human
+                                 (@name also types the message into that agent's pane)
   raidpoint secret set|list|rm <project> [NAME]
   raidpoint secret sync <host>   copy every secret to another machine's keyring (ssh; values never printed)
   raidpoint usage                Claude Code token usage (5h / 24h / 7d, per project)
@@ -350,6 +352,35 @@ def cmd_mem(a):
     elif sub == "recent":
         for m in core.mem_recent(proj): print(f"[{m['kind']}] {m['ts']}  {m['text'][:200]}")
     else: print(__doc__)
+
+def _team_line(m):
+    t = time.strftime("%m-%d %H:%M", time.localtime(m["ts"]))
+    return f"{t}  {m['from']} → {m['to']}: {m['text']}"
+
+def cmd_team(a):
+    follow = "-f" in a; a = [x for x in a if x != "-f"]
+    projs = core.load_projects()
+    proj = a[0] if a and a[0] in projs else core.project_for_cwd(os.getcwd())
+    if a and a[0] == proj: a = a[1:]
+    if not proj: sys.exit("no project: run inside a project folder or pass its name (raidpoint team <project> [message])")
+    if a:
+        to = a[0][1:] if a[0].startswith("@") and len(a) > 1 else "all"
+        text = " ".join(a[1:] if to != "all" else a)
+        m = core.team_post(proj, core.HUMAN, to, text)
+        if to != "all":
+            pid = core.resolve_pane(proj, to)
+            if pid and pid in core.live_agents(proj) or (pid and any(
+                    x["id"] == pid and x["cmd"] not in core.SHELLS for x in core.list_panes(proj))):
+                core.type_into(proj, pid, " ".join(f"[team message from human] {text}".split()))
+                print(f"sent to {to} ({pid})")
+            else: print(f"posted; no agent pane named {to!r} to type it into")
+        else: print("posted", m["id"])
+        return
+    last = 0.0
+    for m in core.team_read(proj, limit=40): print(_team_line(m)); last = m["ts"]
+    while follow:
+        time.sleep(2)
+        for m in core.team_read(proj, since=last, limit=200): print(_team_line(m), flush=True); last = m["ts"]
 
 def cmd_agents_md(a):
     remove = "--remove" in a; rest = [x for x in a if not x.startswith("--")]
@@ -778,6 +809,7 @@ def main():
     elif c == "config": cmd_config(a[1:])
     elif c in ("approve", "deny") and len(a) == 2: cmd_answer(a[1], c == "approve")
     elif c == "mem": cmd_mem(a[1:])
+    elif c == "team": cmd_team(a[1:])
     elif c == "secret": cmd_secret(a[1:])
     elif c == "transcript": cmd_transcript(a[1:])
     elif c == "install": cmd_install()

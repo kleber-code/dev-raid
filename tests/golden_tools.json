@@ -89,10 +89,16 @@
   "name": "list_agents"
  },
  {
-  "description": "Open an agent (preset from agents.json) in a new pane; worktree=true isolates it in a git worktree",
+  "description": "Open an agent (preset from agents.json) in a new pane; worktree=true isolates it in a git worktree. name= gives it a team name, role= its job, model= any OpenRouter model (Raid agents)",
   "inputSchema": {
    "properties": {
     "agent": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string"
+    },
+    "name": {
      "type": "string"
     },
     "project": {
@@ -102,16 +108,122 @@
     "prompt": {
      "type": "string"
     },
+    "role": {
+     "type": "string"
+    },
     "worktree": {
      "type": "boolean"
     }
    },
-   "required": [
-    "agent"
-   ],
+   "required": [],
    "type": "object"
   },
   "name": "spawn_agent"
+ },
+ {
+  "description": "Save a new agent type (preset): name, model (OpenRouter slug, runs the Raid agent) or cmd, and role (its standing instructions). Then open it with spawn_agent",
+  "inputSchema": {
+   "properties": {
+    "cmd": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "role": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "type": "object"
+  },
+  "name": "create_agent"
+ },
+ {
+  "description": "Ask another agent a question and wait for its answer (returns what it replied)",
+  "inputSchema": {
+   "properties": {
+    "lines": {
+     "type": "integer"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "question": {
+     "type": "string"
+    },
+    "target": {
+     "type": "string"
+    },
+    "timeout": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "target",
+    "question"
+   ],
+   "type": "object"
+  },
+  "name": "ask_agent"
+ },
+ {
+  "description": "Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into its pane) or 'all'",
+  "inputSchema": {
+   "properties": {
+    "deliver": {
+     "type": "boolean"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "to": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "type": "object"
+  },
+  "name": "team_post"
+ },
+ {
+  "description": "Read the project's team channel (messages between agents and the human); since= unix time for new ones only",
+  "inputSchema": {
+   "properties": {
+    "all": {
+     "type": "boolean"
+    },
+    "limit": {
+     "type": "integer"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "since": {
+     "type": "number"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "team_read"
  },
  {
   "description": "Send text to a pane/agent (a plain shell requires human approval)",

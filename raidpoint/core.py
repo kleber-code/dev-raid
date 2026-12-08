@@ -9,8 +9,9 @@ WS = HOME / "workspaces"        # GitHub repository clones: ~/.raid_point/worksp
 EVENTS = DATA / "events.jsonl"
 MEMDIR = DATA / "memory"
 REQDIR = DATA / "req"
+TEAMDIR = DATA / "team"          # the team channel: one jsonl per project (agents <-> agents <-> human)
 CM = HOME / "cache"
-for _d in (DATA, MEMDIR, REQDIR, CM, WS):
+for _d in (DATA, MEMDIR, REQDIR, TEAMDIR, CM, WS):
     _d.mkdir(parents=True, exist_ok=True)
 _defaults = Path(__file__).resolve().parent.parent / "config"
 for _f in ("tmux.conf", "agents.json"):
@@ -625,6 +626,111 @@ ORCHESTRATOR_PROMPT = (
     "The agents commit on their own agent/* branches; do NOT merge into the main branch on your own. For now, just confirm you understood and wait for my task."
 )
 
+# ---------------------------------------------------------------- team: agents talking to each other and to the human
+HUMAN = "human"
+LIVE = DATA / "live-agents.json"   # {project: {pane_id: {"name", "role", "by", "ts"}}}: agent panes opened by /dev/raid
+TEAM_MAX = 8000                    # longest message kept on the channel
+
+def type_into(project, pid, text, enter=True):
+    """type text into a pane like a person would (literal) and press Enter. The short pause matters: agent TUIs treat
+    pasted text immediately followed by Enter as a newline inside the box instead of a submit."""
+    r = run_tmux(project, "send-keys", "-t", pid, "-l", "--", text)
+    if r.returncode != 0: return False
+    if enter:
+        time.sleep(0.25); run_tmux(project, "send-keys", "-t", pid, "Enter")
+    return True
+
+def pane_text(project, pid, lines=200):
+    return run_tmux(project, "capture-pane", "-p", "-t", pid, "-S", f"-{int(lines)}").stdout
+
+def wait_settled(project, pid, quiet=6.0, timeout=300.0, min_wait=3.0):
+    """wait until a pane stops changing for `quiet` seconds (an agent finished its answer). Agent TUIs animate a
+    spinner/timer while they work, so a screen that holds still means it is done or waiting for someone.
+    Returns (settled, seconds waited)."""
+    t0 = time.time(); last = None; still = t0
+    while True:
+        now = time.time()
+        cur = pane_text(project, pid, 60)
+        if cur != last: last, still = cur, now
+        elif now - t0 >= min_wait and now - still >= quiet: return True, round(now - t0, 1)
+        if now - t0 >= timeout: return False, round(now - t0, 1)
+        time.sleep(1)
+
+def new_output(before, after, keep=120):
+    """the part of `after` that was not on screen in `before` (best effort: TUIs redraw), at most `keep` lines"""
+    a = after.rstrip("\n").splitlines(); b = set(l for l in before.splitlines() if l.strip())
+    i = 0
+    for j, l in enumerate(a):                     # skip the leading lines that were already there
+        if l.strip() and l not in b: i = j; break
+    else:
+        i = max(0, len(a) - keep)
+    return "\n".join(a[i:][-keep:])
+
+def live_agents(project=None):
+    d = {}
+    try: d = json.loads(LIVE.read_text())
+    except Exception: pass
+    if not isinstance(d, dict): d = {}
+    return d.get(project, {}) if project else d
+
+def register_agent(project, pid, name, role="", by=""):
+    with open(LIVE.with_suffix(".lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = live_agents()
+        if project in d:                      # forget panes that no longer exist
+            alive_ids = {x["id"] for x in list_panes(project)}
+            d[project] = {k: v for k, v in d[project].items() if k in alive_ids}
+        d.setdefault(project, {})[pid] = {"name": name, "role": role[:ROLE_MAX], "by": by, "ts": time.time()}
+        write_json_atomic(LIVE, d)
+
+def whoami(project=None):
+    """the name of the agent calling a tool: MCP servers and `raidpoint agent` run inside the agent's tmux pane, so
+    $TMUX_PANE says which pane it is. Outside a pane (the human's CLI, the app) it is the human."""
+    pid = os.environ.get("TMUX_PANE")
+    if not pid: return HUMAN
+    if project:
+        live = live_agents(project).get(pid)
+        if live: return live["name"]
+        for p in list_panes(project):
+            if p["id"] == pid: return p["title"]
+    return f"agent {pid}"
+
+def team_post(project, frm, to, text, kind="msg"):
+    """append a message to the project's team channel. to: 'human', 'all' or an agent name. Returns the message."""
+    text = (text or "").strip()[:TEAM_MAX]
+    if not text: raise ValueError("empty message")
+    m = {"id": uuid.uuid4().hex[:8], "ts": time.time(), "from": frm or HUMAN, "to": to or "all", "text": text, "kind": kind}
+    with open(TEAMDIR / f"{safe_name(project)}.jsonl", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(json.dumps(m, ensure_ascii=False) + "\n")
+    log_event({"event": "TeamMessage", "project": project, "from": m["from"], "to": m["to"], "message": text[:300]})
+    return m
+
+def team_read(project, since=0.0, limit=30, who=None):
+    """last messages of the channel (oldest first). who: only those to/from this name (plus the ones to 'all')"""
+    try: lines = (TEAMDIR / f"{safe_name(project)}.jsonl").read_text().splitlines()[-2000:]
+    except FileNotFoundError: return []
+    out = []
+    for l in lines:
+        try: m = json.loads(l)
+        except Exception: continue
+        if m.get("ts", 0) <= since: continue
+        if who and who.lower() not in (m.get("from", "").lower(), m.get("to", "").lower()) and m.get("to") != "all": continue
+        out.append(m)
+    return out[-max(1, min(int(limit), 500)):]
+
+ROLE_MAX = 4000
+def role_prompt(name, role, prompt="", project=None):
+    """first message of a named agent: who it is in the team, how to talk to the others, its own memory, then the task"""
+    head = [f"Your name in this /dev/raid team is \"{name}\"" + (f". Your role: {role.strip()}" if role else ".")]
+    head.append("Talk to the human and the other agents with the raidpoint tools: `team_post` (to='human' to report or "
+                "ask me something, or to an agent name), `team_read` for replies, `ask_agent` to ask another agent and get "
+                "its answer, `spawn_agent`/`create_agent` to bring in helpers.")
+    if project:
+        head.append(f"Your own memory: `memory_search` for \"{name}\" before starting, and record lessons with "
+                    f"`memory_add` tags=\"{name}\".")
+    return "\n".join(head) + "\n\n" + (prompt.strip() or "Then wait for instructions.")
+
 # ---------------------------------------------------------------- events
 def log_event(ev):
     ev.setdefault("ts", time.time())
@@ -729,6 +835,13 @@ MEM_PROTOCOL = (
     "the root cause of a bug, a project convention, a gotcha), record ONE short entry with `memory_add` "
     "(kind: decision | bug | convention | note). Do not record trivia, progress chatter or secrets. "
     "Before starting something non-trivial, `memory_search` for what is already known.")
+TEAM_PROTOCOL = (
+    "Every agent pane has a name (its title). The project has a team channel shared by the agents and the human: "
+    "`team_post` sends a message (to='human' when you finish something important, are blocked or need a decision; "
+    "to=<agent name> to hand work over; to='all' for news), `team_read` shows the replies. `ask_agent` asks another agent "
+    "directly and returns its answer. Need a specialist? `create_agent` saves a new agent type (name, model, role) and "
+    "`spawn_agent` (with name/role) opens it. The human may be away (the server runs 24/7): leave decisions and results on "
+    "the channel instead of waiting at a prompt.")
 CLI_FALLBACK = ("If the `raidpoint` MCP tools are not available in your harness, use the CLI: "
                 "`raidpoint mem search|add|recent <project> ...`, `raidpoint secret list <project>`.")
 
@@ -809,6 +922,7 @@ def briefing(project, secrets=False):
            "", "## Your tools (MCP server `raidpoint`)", _tool_lines(), CLI_FALLBACK,
            "Use `spawn_agent` with worktree=true for parallel work so agents never edit the same checkout. You only ever see secret "
            "NAMES, never values; `run_with_secrets` injects them into one command after the human approves.",
+           "", "## Your team", TEAM_PROTOCOL,
            "", "## Project memory", _memory_section(project)]
     if secrets:
         names = secret_names(project)

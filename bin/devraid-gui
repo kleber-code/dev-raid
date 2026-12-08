@@ -1406,6 +1406,8 @@ class App(Gtk.Application):
                 if watching: self.attn.pop(p, None)
                 else:
                     self.attn[p] = "done"; self.notify(p, f"{p}: finished", "The agent (Claude Code) finished responding.")
+            elif ev == "TeamMessage" and e.get("to") in ("human", "all") and e.get("from") != "human" and not watching:
+                self.notify(p, f"{p}: {e.get('from')}", e.get("message") or "")
             elif ev == "Notification" and not watching:
                 self.attn[p] = "waiting"; self.notify(p, f"{p}: needs you", e.get("message") or "The agent is waiting for a reply.")
         self.update_badges()

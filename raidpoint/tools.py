@@ -2,7 +2,7 @@
 
 Shared by the MCP server (``raidpoint mcp``) and anything else that needs the same tools with the same rules
 (approval for plain shells, secrets never returned, output redaction)."""
-import contextvars, json, os, time
+import contextvars, json, os, shlex, time
 from . import core
 
 # project to use when a tool call omits 'project' (the bridge sets it per remote host; None = look at the cwd)
@@ -13,7 +13,9 @@ MCP_INSTRUCTIONS = (
     "/dev/raid is the operational center for this machine's projects and AI agents. "
     "PROJECTS: list_projects, list_repos, open_repo (clones a GitHub repo into a workspace). "
     "AGENTS: list_agents shows panes and AI sessions; read_output reads a pane (secrets masked); send_message types into an agent pane; "
-    "spawn_agent opens an agent (use worktree=true so parallel agents never edit the same checkout). "
+    "spawn_agent opens an agent (use worktree=true so parallel agents never edit the same checkout; name/role/model shape it); "
+    "create_agent saves a new agent type with its role. TEAM: team_post/team_read is the channel between agents and the human "
+    "(to='human' to report or ask), ask_agent asks another agent and returns its answer. "
     "A plain shell always needs the human's approval. "
     "MEMORY: read memory_search/memory_recent before starting and record decisions and fixed bugs with memory_add. "
     "STATUS: usage (plan limits) and ci_status (branch and CI runs). "
@@ -72,20 +74,63 @@ def t_list_agents(a):
     return {"project": p, "panes": panes,
             "ai_sessions": [{**s, "subagents": list(s.pop("subs").values())} for s in S.values()]}
 
+KNOWN_CLIS = {"claude", "codex", "agy", "gemini", "aider", "cursor-agent", "opencode", "raidpoint", "ollama"}
+
+def _agent_names():
+    return {x["name"].lower() for x in core.agents_cfg() if x.get("cmd")}
+
 def t_spawn_agent(a):
     p = _proj(a)
     presets = {x["name"].lower(): x for x in core.agents_cfg()}
-    ag = presets.get(a.get("agent", "").lower())
+    base = a.get("agent") or ("Raid" if a.get("model") else "")
+    ag = presets.get(base.lower())
     if not ag: raise ValueError(f"unknown agent; options: {[x['name'] for x in core.agents_cfg()]}")
     if not ag["cmd"] and not core.ask_approval("spawn", p, "Open a plain SHELL pane"):
         return {"error": "denied by the user"}
-    cmd, keys = core.agent_launch_cmd(ag, a.get("prompt") or "", p)
-    pid, d, err = core.spawn_pane(p, ag["name"], cmd, bool(a.get("worktree")))
+    ag = dict(ag)
+    if a.get("model"):
+        if not ag["cmd"].startswith("raidpoint agent"): raise ValueError("model= only works with Raid agents (raidpoint agent)")
+        ag["cmd"] = f"raidpoint agent --model {shlex.quote(a['model'])}"
+    name = (a.get("name") or "").strip()[:40] or ag["name"]
+    role = (a.get("role") or ag.get("role") or "").strip()
+    prompt = a.get("prompt") or ""
+    if ag["cmd"] and (role or a.get("name")):
+        prompt = core.role_prompt(name, role, prompt, p)
+    cmd, keys = core.agent_launch_cmd(ag, prompt, p)
+    pid, d, err = core.spawn_pane(p, name, cmd, bool(a.get("worktree")))
     if not pid: return {"error": err or "could not create the pane (is the project session open in /dev/raid?)"}
+    if ag["cmd"]: core.register_agent(p, pid, name, role, core.whoami(p))
     if keys:
         time.sleep(4)
-        core.run_tmux(p, "send-keys", "-t", pid, "-l", a["prompt"]); core.run_tmux(p, "send-keys", "-t", pid, "Enter")
-    return {"pane": pid, "dir": d, "agent": ag["name"]}
+        core.type_into(p, pid, prompt)
+    return {"pane": pid, "name": name, "dir": d, "agent": ag["name"]}
+
+def t_create_agent(a):
+    """save a new agent type (preset) in agents.json: a name, what runs it (a model or a CLI) and its role"""
+    name = " ".join((a.get("name") or "").split())[:40]
+    if not name: raise ValueError("name is required")
+    if name.lower() in {x["name"].lower() for x in core.agents_cfg()}:
+        raise ValueError(f"an agent named {name!r} already exists (pick another name or spawn it)")
+    if a.get("model"):
+        cmd = f"raidpoint agent --model {shlex.quote(a['model'])}"
+    else:
+        cmd = (a.get("cmd") or "raidpoint agent").strip()
+    role = (a.get("role") or "").strip()[:core.ROLE_MAX]
+    try: first = os.path.basename(shlex.split(cmd)[0])
+    except (ValueError, IndexError): raise ValueError("invalid cmd")
+    if first not in KNOWN_CLIS or any(c in cmd for c in ";|&`$<>\n"):
+        p = a.get("project") or DEFAULT_PROJECT.get() or core.project_for_cwd(os.getcwd()) or ""
+        if not core.ask_approval("agent", p, f"Create agent '{name}' running: {cmd}"):
+            return {"error": "denied by the user"}
+    lst = core.agents_cfg()
+    lst.append({"name": name, "cmd": cmd, **({"role": role} if role else {}), "by": core.whoami()})
+    core.save_agents(lst)
+    return {"created": name, "cmd": cmd, "role": role, "next": "spawn_agent(agent=name) to open it"}
+
+def _deliverable(p, pane):
+    """agent panes take text straight; anything else (a shell, ssh, python...) would run it as a command"""
+    if pane["cmd"] in SHELLS: return False
+    return pane["id"] in core.live_agents(p) or pane["title"].lower() in _agent_names()
 
 def t_send_message(a):
     p = _proj(a)
@@ -93,15 +138,50 @@ def t_send_message(a):
     if not pid: raise ValueError("pane not found (use an id or title from list_agents)")
     pane = next((x for x in core.list_panes(p) if x["id"] == pid), None)
     if not pane: raise ValueError("pane not found")
-    # goes straight only to AGENT panes (opened by /dev/raid, named after a preset other than Shell);
-    # anything else (shell, ssh, python, node...) asks for approval, since it would take the text as a command
-    agent_names = {x["name"].lower() for x in core.agents_cfg() if x.get("cmd")}
-    if not (pane["title"].lower() in agent_names and pane["cmd"] not in SHELLS) and not core.ask_approval(
+    if not _deliverable(p, pane) and not core.ask_approval(
             "send", p, f"Send text to pane '{pane['title']}' (running {pane['cmd']}):\n{a['text'][:300]}"):
         return {"error": "denied by the user"}
-    core.run_tmux(p, "send-keys", "-t", pid, "-l", a["text"])
-    if a.get("enter", True): core.run_tmux(p, "send-keys", "-t", pid, "Enter")
+    core.type_into(p, pid, a["text"], a.get("enter", True))
     return {"sent": True, "pane": pid}
+
+def t_ask_agent(a):
+    """send a question to another agent and wait for its answer (the pane holding still = it answered)"""
+    p = _proj(a)
+    pid = core.resolve_pane(p, a.get("target", ""))
+    if not pid: raise ValueError("agent not found (use a name or id from list_agents)")
+    pane = next((x for x in core.list_panes(p) if x["id"] == pid), None)
+    if not pane or not _deliverable(p, pane): raise ValueError("that pane is not an agent (ask_agent only talks to agents)")
+    if pid == os.environ.get("TMUX_PANE"): raise ValueError("that is your own pane")
+    me = core.whoami(p)
+    before = core.pane_text(p, pid, 300)
+    text = f"[message from {me} via /dev/raid — answer here, it will be read back to them] {a['question']}"
+    core.type_into(p, pid, " ".join(text.split()))
+    core.team_post(p, me, pane["title"], a["question"], kind="ask")
+    timeout = max(10, min(int(a.get("timeout", 300)), 1800))
+    done, waited = core.wait_settled(p, pid, timeout=timeout)
+    vals = [core.secret_get(p, s) or "" for s in core.secret_names(p)]
+    ans = core.redact(core.new_output(before, core.pane_text(p, pid, 300), int(a.get("lines", 120))), vals)
+    return {"agent": pane["title"], "answered": done, "waited_s": waited, "answer": ans,
+            **({} if done else {"note": "still working when the timeout ran out; read_output later"})}
+
+def t_team_post(a):
+    p = _proj(a)
+    to = (a.get("to") or core.HUMAN).strip()
+    m = core.team_post(p, core.whoami(p), to, a.get("text", ""))
+    res = {"posted": m["id"], "to": to}
+    if to.lower() not in (core.HUMAN, "all") and a.get("deliver", True):     # also type it into that agent's pane
+        pid = core.resolve_pane(p, to)
+        pane = next((x for x in core.list_panes(p) if x["id"] == pid), None) if pid else None
+        if pane and _deliverable(p, pane):
+            core.type_into(p, pid, " ".join(f"[team message from {m['from']}] {m['text']}".split()))
+            res["delivered_to_pane"] = pid
+    return res
+
+def t_team_read(a):
+    p = _proj(a)
+    who = None if a.get("all", True) else core.whoami(p)
+    msgs = core.team_read(p, float(a.get("since", 0) or 0), int(a.get("limit", 30)), who)
+    return {"you": core.whoami(p), "messages": [{**m, "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(m["ts"]))} for m in msgs]}
 
 def t_read_output(a):
     p = _proj(a)
@@ -139,8 +219,22 @@ TOOLS = {
     "usage": ("Claude Code token usage over the last 5h/24h/7d (from local transcripts)", _s({}), t_usage),
     "ci_status": ("Branch, recent commits and GitHub Actions (CI) runs of the project", _s({}), t_ci_status),
     "list_agents": ("List panes/agents, AI sessions and subagents of a project", _s({}), t_list_agents),
-    "spawn_agent": ("Open an agent (preset from agents.json) in a new pane; worktree=true isolates it in a git worktree",
-                    _s({"agent": {"type": "string"}, "worktree": {"type": "boolean"}, "prompt": {"type": "string"}}, ["agent"]), t_spawn_agent),
+    "spawn_agent": ("Open an agent (preset from agents.json) in a new pane; worktree=true isolates it in a git worktree. "
+                    "name= gives it a team name, role= its job, model= any OpenRouter model (Raid agents)",
+                    _s({"agent": {"type": "string"}, "worktree": {"type": "boolean"}, "prompt": {"type": "string"},
+                        "name": {"type": "string"}, "role": {"type": "string"}, "model": {"type": "string"}}), t_spawn_agent),
+    "create_agent": ("Save a new agent type (preset): name, model (OpenRouter slug, runs the Raid agent) or cmd, and role "
+                     "(its standing instructions). Then open it with spawn_agent",
+                     _s({"name": {"type": "string"}, "model": {"type": "string"}, "cmd": {"type": "string"},
+                         "role": {"type": "string"}}, ["name"]), t_create_agent),
+    "ask_agent": ("Ask another agent a question and wait for its answer (returns what it replied)",
+                  _s({"target": {"type": "string"}, "question": {"type": "string"}, "timeout": {"type": "integer"},
+                      "lines": {"type": "integer"}}, ["target", "question"]), t_ask_agent),
+    "team_post": ("Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into "
+                  "its pane) or 'all'",
+                  _s({"text": {"type": "string"}, "to": {"type": "string"}, "deliver": {"type": "boolean"}}, ["text"]), t_team_post),
+    "team_read": ("Read the project's team channel (messages between agents and the human); since= unix time for new ones only",
+                  _s({"since": {"type": "number"}, "limit": {"type": "integer"}, "all": {"type": "boolean"}}), t_team_read),
     "send_message": ("Send text to a pane/agent (a plain shell requires human approval)",
                      _s({"target": {"type": "string"}, "text": {"type": "string"}, "enter": {"type": "boolean"}}, ["target", "text"]), t_send_message),
     "read_output": ("Read the last lines of a pane (secrets masked)",
