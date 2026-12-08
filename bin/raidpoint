@@ -13,6 +13,8 @@
   raidpoint mem add|search|recent|reindex|backfill ...
   raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
   raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
+  raidpoint satela apps | status <app> | link <project> [app] | watch [--once]   Satela PaaS: apps, linking an app to a
+                                 project, and turning failed deploys into tasks (`work` also does it for linked projects)
   raidpoint team [project] [-f] [@agent] [message]   the team channel: read it, follow it (-f), or post as the human
                                  (@name also types the message into that agent's pane)
   raidpoint secret set|list|rm <project> [NAME]
@@ -413,10 +415,38 @@ def cmd_work(a):
     once = "--once" in a; a = [x for x in a if x != "--once"]
     proj, a = _proj_arg(a, "raidpoint work <project>")
     print(f"worker on {proj}: agent {agent}, up to {parallel} at a time" + ("" if once else f", every {every}s (Ctrl+C stops)"), flush=True)
+    from raidpoint import satela
+    n = 0
     while True:
+        if satela.linked_app(proj) and n % max(1, 60 // max(every, 1)) == 0:     # failed deploys -> tasks (about once a minute)
+            try:
+                for line in satela.watch_tick(): print(time.strftime("%H:%M:%S"), "satela:", line, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "satela:", e, flush=True)
         for line in core.work_tick(proj, agent, parallel): print(time.strftime("%H:%M:%S"), line, flush=True)
         if once: return
-        time.sleep(every)
+        n += 1; time.sleep(every)
+
+def cmd_satela(a):
+    from raidpoint import satela
+    sub = a[0] if a else ""
+    try:
+        if sub == "apps":
+            for x in satela.t_apps({}, core.project_for_cwd(os.getcwd())):
+                print(f"{x.get('slug', '?'):<24} {str(x.get('estado') or x.get('status') or ''):<12} "
+                      f"{('→ ' + x['devraid_project']) if x.get('devraid_project') else ''}")
+        elif sub == "status" and len(a) == 2:
+            print(json.dumps(satela.call("GET", f"/apps/{a[1]}/status")[1], ensure_ascii=False, indent=1))
+        elif sub == "link" and len(a) in (2, 3):
+            satela.link(a[1], a[2] if len(a) == 3 else ""); print("linked" if len(a) == 3 else "unlinked")
+        elif sub == "watch":
+            every = 60
+            while True:
+                for line in satela.watch_tick(): print(time.strftime("%H:%M:%S"), line, flush=True)
+                if "--once" in a: return
+                time.sleep(every)
+        else: print(__doc__)
+    except satela.SatelaError as e:
+        sys.exit(f"satela: {e}")
 
 def cmd_agents_md(a):
     remove = "--remove" in a; rest = [x for x in a if not x.startswith("--")]
@@ -882,6 +912,9 @@ def main():
     elif c in ("approve", "deny") and len(a) == 2: cmd_answer(a[1], c == "approve")
     elif c == "mem": cmd_mem(a[1:])
     elif c == "team": cmd_team(a[1:])
+    elif c == "satela":
+        try: cmd_satela(a[1:])
+        except KeyboardInterrupt: pass
     elif c == "task": cmd_task(a[1:])
     elif c == "work":
         try: cmd_work(a[1:])

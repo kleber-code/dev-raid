@@ -53,6 +53,9 @@ CONFIG_DEFAULT = {
     # `raidpoint agent` (docs/agent.md): any OpenRouter model by slug (default: DeepSeek, cheap and good with tools); mode "ask" | "auto" | "yolo". The key comes from
     # OPENROUTER_API_KEY or the keyring (`raidpoint openrouter key`); token_* override it like in [orchestrator]
     "agent": {"model": "deepseek/deepseek-v4.1-flash", "mode": "ask", "token_secret": "", "token_file": "", "token_env": ""},
+    # Satela PaaS bridge (raidpoint/satela.py): the /manage/v1 base and the API key as a Project secret "<project>/<NAME>"
+    # (empty = the calling project's SATELA_API_KEY, else the 'satela' project's)
+    "satela": {"url": "https://api.satela.com.br/manage/v1", "key": ""},
     # GTK format: "<Alt>d", "<Control><Shift>p"...  ("" disables)
     "keys": {
         "palette": "<Alt>d", "settings": "<Alt>comma", "changes": "<Alt>g",

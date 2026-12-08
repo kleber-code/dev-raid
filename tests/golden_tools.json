@@ -463,5 +463,148 @@
    "type": "object"
   },
   "name": "run_with_secrets"
+ },
+ {
+  "description": "Satela PaaS: your apps (state, addresses, branch, live version) and which /dev/raid project each is linked to",
+  "inputSchema": {
+   "properties": {
+    "app": {
+     "description": "Satela app slug (optional when the project is linked to one)",
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "satela_apps"
+ },
+ {
+  "description": "Satela PaaS: full state of an app (live/building version, container, pending requests, limits, CPU/memory)",
+  "inputSchema": {
+   "properties": {
+    "app": {
+     "description": "Satela app slug (optional when the project is linked to one)",
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "satela_status"
+ },
+ {
+  "description": "Satela PaaS: the last 10 releases of an app (id, version, state: construindo/ativa/substituida/falhou)",
+  "inputSchema": {
+   "properties": {
+    "app": {
+     "description": "Satela app slug (optional when the project is linked to one)",
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "satela_releases"
+ },
+ {
+  "description": "Satela PaaS: the deploy (build) log of a release, its END (where a failure is explained); default: the latest release",
+  "inputSchema": {
+   "properties": {
+    "app": {
+     "description": "Satela app slug (optional when the project is linked to one)",
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "release": {
+     "type": "string"
+    },
+    "tail": {
+     "type": "integer"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "satela_deploy_log"
+ },
+ {
+  "description": "Satela PaaS: runtime logs of the app (up to 400 lines; after=<ultimo_id> for newer ones)",
+  "inputSchema": {
+   "properties": {
+    "after": {
+     "type": "integer"
+    },
+    "app": {
+     "description": "Satela app slug (optional when the project is linked to one)",
+     "type": "string"
+    },
+    "limit": {
+     "type": "integer"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "satela_logs"
+ },
+ {
+  "description": "Satela PaaS: build and publish the current version again (asks the human)",
+  "inputSchema": {
+   "properties": {
+    "app": {
+     "description": "Satela app slug (optional when the project is linked to one)",
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "satela_redeploy"
+ },
+ {
+  "description": "Satela PaaS: go back to a stored release without rebuilding (asks the human)",
+  "inputSchema": {
+   "properties": {
+    "app": {
+     "description": "Satela app slug (optional when the project is linked to one)",
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "release": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "release"
+   ],
+   "type": "object"
+  },
+  "name": "satela_rollback"
  }
 ]
