@@ -17,13 +17,18 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def _load_cli(home_dir):
     os.environ["RAIDPOINT_HOME"] = str(home_dir)
-    for m in list(sys.modules):
-        if m == "raidpoint" or m.startswith("raidpoint."):
+    # a fresh copy of the package (its paths depend on RAIDPOINT_HOME), then the original modules go back:
+    # other test modules hold references to them and patch them, and a half-swapped package breaks those patches
+    saved = {m: sys.modules.pop(m) for m in list(sys.modules) if m == "raidpoint" or m.startswith("raidpoint.")}
+    try:
+        loader = SourceFileLoader("raidpoint_cli_test", str(ROOT / "bin" / "raidpoint"))
+        spec = importlib.util.spec_from_loader("raidpoint_cli_test", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+    finally:
+        for m in [m for m in sys.modules if m == "raidpoint" or m.startswith("raidpoint.")]:
             del sys.modules[m]
-    loader = SourceFileLoader("raidpoint_cli_test", str(ROOT / "bin" / "raidpoint"))
-    spec = importlib.util.spec_from_loader("raidpoint_cli_test", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
+        sys.modules.update(saved)
     return mod
 
 
