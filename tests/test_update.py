@@ -6,15 +6,16 @@ from raidpoint import core
 A, B = "a" * 40, "b" * 40
 
 class FakeGH:
-    def __init__(self, head, cmp=None, fail_cmp=False):
-        self.head, self.cmp, self.fail_cmp, self.calls = head, cmp, fail_cmp, []
+    def __init__(self, head, cmp=None, fail_cmp=False, date="2026-12-08T12:00:00Z"):
+        self.head, self.cmp, self.fail_cmp, self.calls, self.date = head, cmp, fail_cmp, [], date
     def __call__(self, path, accept="application/vnd.github+json"):
         self.calls.append(path)
         if path.startswith("commits/main"): return self.head + "\n"
         if path.startswith("compare/"):
             if self.fail_cmp: raise OSError("404")
             return json.dumps(self.cmp)
-        if path.startswith("commits/"): return json.dumps({"commit": {"message": "msg do head\ncorpo"}})
+        if path.startswith("commits/"):
+            return json.dumps({"commit": {"message": "msg do head\ncorpo", "committer": {"date": self.date}}})
         raise AssertionError(path)
 
 class T(unittest.TestCase):
@@ -42,9 +43,23 @@ class T(unittest.TestCase):
         core._gh_api = FakeGH(B, {"status": "behind", "ahead_by": 0, "commits": []})     # main is BEHIND the install
         self.assertEqual(core.check_update()["status"], "current")
 
-    def test_unknown_base_still_offers_update(self):
-        core.installed_commit = lambda: A; core._gh_api = FakeGH(B, fail_cmp=True)
+    def test_local_build_unknown_to_github_only_updates_to_a_newer_main(self):
+        orig = core.installed_time; self.addCleanup(setattr, core, "installed_time", orig)
+        core.installed_commit = lambda: A
+        core.installed_time = lambda: 1796731200 + 3600                       # built an hour AFTER main's head
+        core._gh_api = FakeGH(B, fail_cmp=True, date="2026-12-08T12:00:00Z")
+        self.assertEqual(core.check_update()["status"], "current")
+        self.assertEqual(core.check_update(apply=True)["status"], "current")   # and never installs it
+        core.installed_time = lambda: 1796731200 - 3600                       # main is newer: offered
         r = core.check_update(); self.assertEqual((r["status"], r["subject"]), ("available", "msg do head"))
+        core.installed_time = lambda: None                                    # unknown date: hands off
+        self.assertEqual(core.check_update(apply=True)["status"], "skipped")
+
+    def test_branch_build_is_not_replaced_by_main(self):
+        core.installed_commit = lambda: A
+        core._gh_api = FakeGH(B, {"status": "diverged", "ahead_by": 2, "behind_by": 5, "commits": []})
+        r = core.check_update(apply=True)
+        self.assertEqual(r["status"], "diverged"); self.assertIn("5 commit(s)", r["msg"])
 
     def test_unpushed_local_dev_commit_never_downgrades(self):
         orig = core._is_local_dev_ahead

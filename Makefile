@@ -8,6 +8,8 @@ ICONS = 512 256 128 64 48 32 16
 # GitHub commit this install corresponds to (the app compares it with main to offer updates).
 # Empty (unknown) when not a clean git checkout: update tracking stays off instead of lying.
 COMMIT ?= $(shell git diff --quiet HEAD 2>/dev/null && git rev-parse HEAD 2>/dev/null)
+# when that commit was made (unix time): the updater never "updates" to a main that is older than this build
+COMMIT_TIME ?= $(shell [ -n "$(COMMIT)" ] && git log -1 --format=%ct $(COMMIT) 2>/dev/null)
 
 install:
 	install -d $(LIBDIR)/bin $(LIBDIR)/raidpoint $(LIBDIR)/config $(BINDIR) $(SHAREDIR)/applications
@@ -24,6 +26,7 @@ install:
 	install -Dm644 assets/devraid.svg $(SHAREDIR)/icons/hicolor/scalable/apps/devraid.svg
 	install -Dm644 assets/br.com.satela.DevRaid.metainfo.xml $(SHAREDIR)/metainfo/br.com.satela.DevRaid.metainfo.xml
 	@if [ -n "$(COMMIT)" ]; then echo "$(COMMIT)" > $(LIBDIR)/COMMIT; else rm -f $(LIBDIR)/COMMIT; fi
+	@if [ -n "$(COMMIT_TIME)" ]; then echo "$(COMMIT_TIME)" > $(LIBDIR)/COMMIT_TIME; else rm -f $(LIBDIR)/COMMIT_TIME; fi
 	@echo "ok: $(PREFIX)/bin/devraid"
 
 # server install: the CLI, hooks and MCP only (no GTK app, no desktop files)
@@ -36,6 +39,7 @@ install-headless:
 	ln -sf ../lib/devraid/bin/devraid   $(BINDIR)/devraid
 	ln -sf ../lib/devraid/bin/raidpoint $(BINDIR)/raidpoint
 	@if [ -n "$(COMMIT)" ]; then echo "$(COMMIT)" > $(LIBDIR)/COMMIT; else rm -f $(LIBDIR)/COMMIT; fi
+	@if [ -n "$(COMMIT_TIME)" ]; then echo "$(COMMIT_TIME)" > $(LIBDIR)/COMMIT_TIME; else rm -f $(LIBDIR)/COMMIT_TIME; fi
 	@echo "ok: $(PREFIX)/bin/devraid (server install)"
 
 uninstall:

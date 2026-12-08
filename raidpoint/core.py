@@ -1702,6 +1702,19 @@ def installed_commit():
     try: return COMMIT_FILE.read_text().strip() or None
     except Exception: return None
 
+def installed_time():
+    """unix time of the installed commit (COMMIT_TIME written by make, or the checkout's HEAD); None if unknown"""
+    try:
+        if (APP_ROOT / ".git").exists(): return int(_app_git("log", "-1", "--format=%ct").stdout.strip())
+        return int((APP_ROOT / "COMMIT_TIME").read_text().strip())
+    except Exception:
+        return None
+
+def _gh_commit_time(sha):
+    from datetime import datetime
+    d = json.loads(_gh_api(f"commits/{sha}"))["commit"]["committer"]["date"]
+    return int(datetime.fromisoformat(d.replace("Z", "+00:00")).timestamp())
+
 def _gh_api(path, accept="application/vnd.github+json"):
     import urllib.request
     req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/{path}",
@@ -1760,15 +1773,31 @@ def check_update(apply=False):
             return _res("current", "already up to date", cur[:7], head[:7])
         if _is_local_dev_ahead(cur, head):
             return _res("current", "this install is ahead of main (local dev commit)", cur[:7], head[:7])
+        # never a downgrade: only offer main when it is strictly AHEAD of this build
         count = subj = None
         try:
             cmp = json.loads(_gh_api(f"compare/{cur}...{head}"))
-            if cmp.get("status") in ("behind", "identical"):       # you are ahead of main (dev build): nothing to install
+        except Exception:
+            cmp = None                                             # this build's commit is not on GitHub (local build)
+        if cmp is not None:
+            st = cmp.get("status")
+            if st in ("behind", "identical"):                      # you are ahead of main (dev build): nothing to install
                 return _res("current", "this install is not behind main", cur[:7], head[:7])
+            if st == "diverged":                                   # built from a branch / local commits main does not have
+                return _res("diverged", f"this build has {cmp.get('behind_by', '?')} commit(s) that are not on main (a branch "
+                            "or local build); installing main would remove them, so it is not offered. Merge them into main, "
+                            "or reinstall main by hand (install.sh).", cur[:7], head[:7])
             count = cmp.get("ahead_by"); cs = cmp.get("commits") or []
             if cs: subj = (cs[-1]["commit"]["message"] or "").splitlines()[0]
-        except Exception:
-            pass                                                   # unknown base commit: still offer the update
+        else:
+            mine = installed_time()
+            try: theirs = _gh_commit_time(head)
+            except Exception: theirs = None
+            if mine is None or theirs is None:
+                return _res("skipped", "this build is not on GitHub and its date is unknown; not replacing it automatically "
+                            "(reinstall with install.sh to track updates)", cur[:7], head[:7])
+            if theirs <= mine:
+                return _res("current", "this local build is newer than main", cur[:7], head[:7])
         if not subj:
             subj = (json.loads(_gh_api(f"commits/{head}"))["commit"]["message"] or "").splitlines()[0]
         if not apply:
@@ -1795,7 +1824,7 @@ def update_check_due():
     res = check_update(apply=False)
     try: st = json.loads(UPDATE_STATE.read_text())
     except Exception: st = {}
-    try: write_json_atomic(UPDATE_STATE, {**st, "last": time.time(), "status": res["status"], "to": res.get("to")})
+    try: write_json_atomic(UPDATE_STATE, {**st, "last": time.time(), "status": res["status"], "to": res.get("to"), "msg": res.get("msg")})
     except Exception: pass
     if res["status"] == "available" and res.get("to") and res["to"] == st.get("skip"):
         return None

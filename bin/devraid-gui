@@ -1346,7 +1346,7 @@ class App(Gtk.Application):
             if r.get("to") in self._upd_asked and not manual: return False      # already asked in this session
             self._upd_asked.add(r.get("to")); self.prompt_update(r)
         elif manual:
-            n = Gio.Notification.new("/dev/raid: " + {"current": "up to date", "error": "update check failed"}.get(r["status"], "update skipped"))
+            n = Gio.Notification.new("/dev/raid: " + {"current": "up to date", "error": "update check failed", "diverged": "not offered (would remove commits)"}.get(r["status"], "update skipped"))
             n.set_body(r["msg"]); self.send_notification("update", n)
         return False
 
