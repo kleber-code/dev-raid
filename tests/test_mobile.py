@@ -19,6 +19,14 @@ def rpc(path, body=None, raw=None):
 
 class Rpc(unittest.TestCase):
     def setUp(self):
+        # When the whole suite runs, another test module imports core first, so the env vars above come too late:
+        # core.TMUX would still point at the user's real "tp" server and kill-server below would close every pane.
+        # Point core at a private socket and projects file explicitly.
+        saved = core.TMUX, core.PROJ
+        tmp = Path(tempfile.mkdtemp(prefix="devraid-test-mob-"))
+        core.TMUX = ["tmux", "-L", f"rp-test-mobile-{os.getpid()}", "-f", "/dev/null"]
+        core.PROJ = tmp / "projects.json"
+        self.addCleanup(lambda: (setattr(core, "TMUX", saved[0]), setattr(core, "PROJ", saved[1])))
         self.dir = tempfile.mkdtemp(prefix="devraid-mob-")
         core.update_projects(lambda db: db.__setitem__("demo", {"dir": self.dir, "startup": []}))
         self.addCleanup(lambda: subprocess.run(core.TMUX + ["kill-server"], capture_output=True))
