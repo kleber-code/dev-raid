@@ -16,6 +16,7 @@ MCP_INSTRUCTIONS = (
     "spawn_agent opens an agent (use worktree=true so parallel agents never edit the same checkout; name/role/model shape it); "
     "create_agent saves a new agent type with its role. TEAM: team_post/team_read is the channel between agents and the human "
     "(to='human' to report or ask), ask_agent asks another agent and returns its answer. "
+    "TASKS: task_add/task_list/task_take/task_finish is the project's queue of work (the human fills it, e.g. before sleeping). "
     "A plain shell always needs the human's approval. "
     "MEMORY: read memory_search/memory_recent before starting and record decisions and fixed bugs with memory_add. "
     "STATUS: usage (plan limits) and ci_status (branch and CI runs). "
@@ -209,6 +210,26 @@ def t_secret_names(a):
 def t_run_with_secrets(a):
     return core.run_with_secrets(_proj(a), a["command"], a.get("secrets", []), a.get("purpose", ""))
 
+def _fmt_task(t):
+    return {k: t.get(k) for k in ("id", "title", "status", "owner", "agent", "by", "result", "detail") if t.get(k)} | {
+        "updated": time.strftime("%Y-%m-%d %H:%M", time.localtime(t.get("updated", 0)))}
+
+def t_task_add(a):
+    p = _proj(a)
+    return _fmt_task(core.task_add(p, a.get("title", ""), core.whoami(p), a.get("detail", ""), a.get("agent", "")))
+
+def t_task_list(a):
+    return [_fmt_task(t) for t in core.task_list(_proj(a), a.get("status"))]
+
+def t_task_take(a):
+    p = _proj(a)
+    t = core.task_take(p, core.whoami(p), a.get("id"))
+    return _fmt_task(t) if t else {"none": "no open task"}
+
+def t_task_finish(a):
+    p = _proj(a)
+    return _fmt_task(core.task_finish(p, a["id"], core.whoami(p), a.get("status", "done"), a.get("result", "")))
+
 _P = {"project": {"type": "string", "description": "/dev/raid project name (optional if the cwd is inside one)"}}
 def _s(props, req=()):
     return {"type": "object", "properties": {**_P, **props}, "required": list(req)}
@@ -233,6 +254,12 @@ TOOLS = {
     "team_post": ("Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into "
                   "its pane) or 'all'",
                   _s({"text": {"type": "string"}, "to": {"type": "string"}, "deliver": {"type": "boolean"}}, ["text"]), t_team_post),
+    "task_add": ("Queue a task on the project's task board (agents or `raidpoint work` pick it up); agent= preferred preset",
+                 _s({"title": {"type": "string"}, "detail": {"type": "string"}, "agent": {"type": "string"}}, ["title"]), t_task_add),
+    "task_list": ("List the project's task board (status= todo|doing|done|blocked)", _s({"status": {"type": "string"}}), t_task_list),
+    "task_take": ("Claim a task from the board (the oldest open one, or id=)", _s({"id": {"type": "string"}}), t_task_take),
+    "task_finish": ("Close a task: status done (default), blocked (say why in result) or todo (give it back); posts the result to the human",
+                    _s({"id": {"type": "string"}, "status": {"type": "string"}, "result": {"type": "string"}}, ["id"]), t_task_finish),
     "team_read": ("Read the project's team channel (messages between agents and the human); since= unix time for new ones only",
                   _s({"since": {"type": "number"}, "limit": {"type": "integer"}, "all": {"type": "boolean"}}), t_team_read),
     "send_message": ("Send text to a pane/agent (a plain shell requires human approval)",

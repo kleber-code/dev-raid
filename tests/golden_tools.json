@@ -203,6 +203,90 @@
   "name": "team_post"
  },
  {
+  "description": "Queue a task on the project's task board (agents or `raidpoint work` pick it up); agent= preferred preset",
+  "inputSchema": {
+   "properties": {
+    "agent": {
+     "type": "string"
+    },
+    "detail": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "title"
+   ],
+   "type": "object"
+  },
+  "name": "task_add"
+ },
+ {
+  "description": "List the project's task board (status= todo|doing|done|blocked)",
+  "inputSchema": {
+   "properties": {
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "status": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "task_list"
+ },
+ {
+  "description": "Claim a task from the board (the oldest open one, or id=)",
+  "inputSchema": {
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "task_take"
+ },
+ {
+  "description": "Close a task: status done (default), blocked (say why in result) or todo (give it back); posts the result to the human",
+  "inputSchema": {
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "result": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "type": "object"
+  },
+  "name": "task_finish"
+ },
+ {
   "description": "Read the project's team channel (messages between agents and the human); since= unix time for new ones only",
   "inputSchema": {
    "properties": {

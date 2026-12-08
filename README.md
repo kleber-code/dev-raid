@@ -111,6 +111,24 @@ Requests from agents are answered with `devraid approvals --watch`; without a ke
 secrets in owner-only files. From your desktop, add the server as a remote project (ssh/mosh) and its agents can reach your
 /dev/raid through the [bridge](docs/bridge.md). Details and the security notes: [docs/server.md](docs/server.md).
 
+### The team: agents talking to each other, to you, and working while you sleep
+
+Every agent pane has a name, and each project has a **team channel** shared by the agents and you. Agents use the MCP tools
+`team_post` (to `human`, an agent name or `all`), `team_read`, `ask_agent` (ask another agent and get its answer back),
+`create_agent` (save a new agent type: name, OpenRouter model or CLI, and a role) and `spawn_agent` with `name`/`role`/`model`.
+Messages to `human` pop up as desktop notifications; from any terminal (or the phone, over ssh):
+
+```
+devraid team api                     # read the channel   (-f follows it)
+devraid team api @Reviewer look at the auth branch   # also typed into that agent's pane
+devraid task api add "upgrade the payment SDK and fix the tests"   # queue work
+devraid work api --parallel 2        # the worker: one agent per queued task, each in its own worktree
+devraid task api                     # what got done (results are also posted to the channel)
+```
+
+The worker requeues a task whose agent died (twice, then marks it blocked) and closes finished task panes after 15 minutes.
+For unattended nights use an agent preset that does not stop at permission prompts.
+
 ## What agents are told about git
 
 Agents tend to leave work uncommitted. Every briefing carries a git protocol: commit in small logical commits, never end a task

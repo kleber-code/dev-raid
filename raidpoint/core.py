@@ -10,8 +10,9 @@ EVENTS = DATA / "events.jsonl"
 MEMDIR = DATA / "memory"
 REQDIR = DATA / "req"
 TEAMDIR = DATA / "team"          # the team channel: one jsonl per project (agents <-> agents <-> human)
+TASKDIR = DATA / "tasks"         # the task board: one json per project (work queued for agents, e.g. overnight)
 CM = HOME / "cache"
-for _d in (DATA, MEMDIR, REQDIR, TEAMDIR, CM, WS):
+for _d in (DATA, MEMDIR, REQDIR, TEAMDIR, TASKDIR, CM, WS):
     _d.mkdir(parents=True, exist_ok=True)
 _defaults = Path(__file__).resolve().parent.parent / "config"
 for _f in ("tmux.conf", "agents.json"):
@@ -155,8 +156,12 @@ def load_config():
         if term.get(k) in legacy: term[k] = legacy[term[k]]
     return base
 
+AGENT_EXTRA = ("prompt", "role", "by")      # optional preset fields kept on save (prompt: arg|keys, role: standing instructions)
+
 def save_agents(lst):
-    clean = [{"name": a["name"].strip(), "cmd": a.get("cmd", "").strip()} for a in lst if a.get("name", "").strip()]
+    clean = [{"name": a["name"].strip(), "cmd": a.get("cmd", "").strip(),
+              **{k: a[k] for k in AGENT_EXTRA if isinstance(a.get(k), str) and a[k].strip()}}
+             for a in lst if a.get("name", "").strip()]
     write_json_atomic(CFG / "agents.json", clean or [{"name": "Shell", "cmd": ""}])
 
 
@@ -731,6 +736,109 @@ def role_prompt(name, role, prompt="", project=None):
                     f"`memory_add` tags=\"{name}\".")
     return "\n".join(head) + "\n\n" + (prompt.strip() or "Then wait for instructions.")
 
+# ---------------------------------------------------------------- task board: work queued for the agents
+TASK_STATES = ("todo", "doing", "done", "blocked")
+
+class _Board:
+    """locked read-modify-write of a project's task list"""
+    def __init__(self, project): self.f = TASKDIR / f"{safe_name(project)}.json"
+    def __enter__(self):
+        self.lk = open(self.f.with_suffix(".lock"), "w"); fcntl.flock(self.lk, fcntl.LOCK_EX)
+        try: self.tasks = json.loads(self.f.read_text())
+        except Exception: self.tasks = []
+        if not isinstance(self.tasks, list): self.tasks = []
+        return self.tasks
+    def __exit__(self, *exc):
+        if not exc[0]: write_json_atomic(self.f, self.tasks)
+        self.lk.close()
+
+def task_list(project, status=None):
+    try: ts = json.loads((TASKDIR / f"{safe_name(project)}.json").read_text())
+    except Exception: return []
+    return [t for t in ts if isinstance(t, dict) and (not status or t.get("status") == status)]
+
+def task_add(project, title, by=HUMAN, detail="", agent=""):
+    title = " ".join((title or "").split())[:300]
+    if not title: raise ValueError("empty task")
+    now = time.time()
+    t = {"id": uuid.uuid4().hex[:6], "title": title, "detail": (detail or "").strip()[:TEAM_MAX], "status": "todo",
+         "by": by, "agent": agent, "owner": "", "tries": 0, "created": now, "updated": now, "result": ""}
+    with _Board(project) as ts: ts.append(t)
+    return t
+
+def task_take(project, who, tid=None):
+    """claim a todo task (the oldest, or `tid`) for `who`; None when there is nothing to take"""
+    with _Board(project) as ts:
+        for t in ts:
+            if t.get("status") == "todo" and (tid is None or t["id"] == tid):
+                t.update(status="doing", owner=who, tries=t.get("tries", 0) + 1, updated=time.time())
+                return dict(t)
+    return None
+
+def task_finish(project, tid, who, status="done", result=""):
+    if status not in TASK_STATES: raise ValueError(f"status must be one of {TASK_STATES}")
+    with _Board(project) as ts:
+        t = next((x for x in ts if x["id"] == tid), None)
+        if not t: raise ValueError("no such task (see task_list)")
+        t.update(status=status, result=(result or "").strip()[:TEAM_MAX], updated=time.time(),
+                 owner=t.get("owner") if status != "todo" else "")
+        t = dict(t)
+    if status in ("done", "blocked"):
+        team_post(project, who, HUMAN, f"Task {tid} {status}: {t['title']}" + (f"\n{t['result']}" if t["result"] else ""), kind="task")
+    return t
+
+def task_rm(project, tid):
+    with _Board(project) as ts:
+        n = len(ts); ts[:] = [t for t in ts if t["id"] != tid]
+        return len(ts) < n
+
+WORKER_PREFIX = "task-"            # panes the worker opens are named task-<id>
+
+def task_prompt(t):
+    return (f"Task {t['id']} from the /dev/raid task board: {t['title']}" + (f"\n\n{t['detail']}" if t.get("detail") else "") +
+            f"\n\nYou are working alone (the human may be asleep): do not wait for answers. Work in this folder (your own git "
+            f"worktree), commit and push your branch. When finished call the raidpoint tool task_finish(id=\"{t['id']}\", "
+            "result=<2-4 lines: what you did, the branch, anything to check>). If you cannot finish, call "
+            f"task_finish(id=\"{t['id']}\", status=\"blocked\", result=<why and what you need>).")
+
+def work_tick(project, agent="Claude", parallel=2, max_tries=2, close_after=900, spawn=None):
+    """one pass of the task worker: requeue tasks whose agent died, close finished task panes after a while, and open
+    agents (one per task, in worktrees) until `parallel` are busy. Returns a list of what it did (strings)."""
+    did = []
+    if not load_projects().get(project, {}).get("host") and sess(project) not in alive():
+        up([project]); did.append("started the project session")
+    panes = list_panes(project)
+    names = {x["title"]: x["id"] for x in panes}
+    now = time.time()
+    for t in task_list(project):
+        own = t.get("owner") or ""
+        if not own.startswith(WORKER_PREFIX): continue
+        if t["status"] == "doing" and own not in names:
+            if t.get("tries", 0) >= max_tries:
+                task_finish(project, t["id"], "worker", "blocked", "its agent stopped before finishing, twice")
+                did.append(f"{t['id']}: blocked (agent died {t.get('tries')}x)")
+            else:
+                task_finish(project, t["id"], "worker", "todo"); did.append(f"{t['id']}: agent gone, back to todo")
+        elif t["status"] in ("done", "blocked") and own in names and now - t.get("updated", now) > close_after:
+            run_tmux(project, "kill-pane", "-t", names[own]); did.append(f"{t['id']}: closed its pane")
+    busy = sum(1 for t in task_list(project, "doing") if (t.get("owner") or "") in names)
+    while busy < parallel:
+        nxt = next(iter(task_list(project, "todo")), None)
+        if not nxt: break
+        name = WORKER_PREFIX + nxt["id"]
+        t = task_take(project, name, nxt["id"])
+        if not t: continue
+        if spawn is None:
+            from . import tools
+            spawn = tools.t_spawn_agent
+        r = spawn({"project": project, "agent": t.get("agent") or agent, "name": name, "worktree": True,
+                   "role": "a worker of the overnight task queue", "prompt": task_prompt(t)})
+        if not isinstance(r, dict) or r.get("error") or not r.get("pane"):
+            task_finish(project, t["id"], "worker", "todo")
+            did.append(f"{t['id']}: could not open an agent ({(r or {}).get('error') if isinstance(r, dict) else r})"); break
+        busy += 1; did.append(f"{t['id']}: started {r.get('agent')} in {r['pane']}")
+    return did
+
 # ---------------------------------------------------------------- events
 def log_event(ev):
     ev.setdefault("ts", time.time())
@@ -841,7 +949,9 @@ TEAM_PROTOCOL = (
     "to=<agent name> to hand work over; to='all' for news), `team_read` shows the replies. `ask_agent` asks another agent "
     "directly and returns its answer. Need a specialist? `create_agent` saves a new agent type (name, model, role) and "
     "`spawn_agent` (with name/role) opens it. The human may be away (the server runs 24/7): leave decisions and results on "
-    "the channel instead of waiting at a prompt.")
+    "the channel instead of waiting at a prompt. "
+    "The project has a task board: `task_list`, `task_add` (queue work), `task_take` (claim one) and `task_finish` "
+    "(done/blocked + a short result) — finishing posts the result to the human.")
 CLI_FALLBACK = ("If the `raidpoint` MCP tools are not available in your harness, use the CLI: "
                 "`raidpoint mem search|add|recent <project> ...`, `raidpoint secret list <project>`.")
 

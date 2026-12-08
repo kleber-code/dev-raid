@@ -11,6 +11,8 @@
   raidpoint hook                 (harness JSON on stdin; logs an event)
   raidpoint mcp                  stdio MCP server (list_agents, spawn_agent, send_message, ...)
   raidpoint mem add|search|recent|reindex|backfill ...
+  raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
+  raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
   raidpoint team [project] [-f] [@agent] [message]   the team channel: read it, follow it (-f), or post as the human
                                  (@name also types the message into that agent's pane)
   raidpoint secret set|list|rm <project> [NAME]
@@ -381,6 +383,39 @@ def cmd_team(a):
     while follow:
         time.sleep(2)
         for m in core.team_read(proj, since=last, limit=200): print(_team_line(m), flush=True); last = m["ts"]
+
+def _proj_arg(a, usage):
+    projs = core.load_projects()
+    proj = a[0] if a and a[0] in projs else core.project_for_cwd(os.getcwd())
+    if a and a[0] == proj: a = a[1:]
+    if not proj: sys.exit(f"no project: run inside a project folder or pass its name ({usage})")
+    return proj, a
+
+def cmd_task(a):
+    proj, a = _proj_arg(a, "raidpoint task <project> [add <text>]")
+    sub = a[0] if a else ""
+    if sub == "add" and len(a) > 1: t = core.task_add(proj, " ".join(a[1:])); print("queued", t["id"]); return
+    if sub == "rm" and len(a) == 2: print("removed" if core.task_rm(proj, a[1]) else "no such task"); return
+    if sub == "done" and len(a) >= 2: core.task_finish(proj, a[1], core.HUMAN, "done", " ".join(a[2:])); print("done"); return
+    if sub: sys.exit(__doc__)
+    icon = {"todo": "·", "doing": "…", "done": "✓", "blocked": "!"}
+    for t in core.task_list(proj):
+        print(f"{icon.get(t['status'], '?')} {t['id']}  {t['status']:<7} {t['title'][:80]}" + (f"  [{t['owner']}]" if t.get("owner") else ""))
+        if t.get("result") and t["status"] in ("done", "blocked"): print("      " + t["result"].replace("\n", "\n      ")[:400])
+
+def cmd_work(a):
+    def opt(flag, default):
+        if flag in a:
+            i = a.index(flag); v = a[i + 1] if i + 1 < len(a) else default; del a[i:i + 2]; return v
+        return default
+    agent = opt("--agent", "Claude"); parallel = int(opt("--parallel", "2")); every = int(opt("--interval", "30"))
+    once = "--once" in a; a = [x for x in a if x != "--once"]
+    proj, a = _proj_arg(a, "raidpoint work <project>")
+    print(f"worker on {proj}: agent {agent}, up to {parallel} at a time" + ("" if once else f", every {every}s (Ctrl+C stops)"), flush=True)
+    while True:
+        for line in core.work_tick(proj, agent, parallel): print(time.strftime("%H:%M:%S"), line, flush=True)
+        if once: return
+        time.sleep(every)
 
 def cmd_agents_md(a):
     remove = "--remove" in a; rest = [x for x in a if not x.startswith("--")]
@@ -810,6 +845,10 @@ def main():
     elif c in ("approve", "deny") and len(a) == 2: cmd_answer(a[1], c == "approve")
     elif c == "mem": cmd_mem(a[1:])
     elif c == "team": cmd_team(a[1:])
+    elif c == "task": cmd_task(a[1:])
+    elif c == "work":
+        try: cmd_work(a[1:])
+        except KeyboardInterrupt: pass
     elif c == "secret": cmd_secret(a[1:])
     elif c == "transcript": cmd_transcript(a[1:])
     elif c == "install": cmd_install()

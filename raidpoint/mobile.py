@@ -182,6 +182,13 @@ def handle(raid, req):
             if b.get("text"):
                 raid.core.team_post(proj, raid.core.HUMAN, str(b.get("para") or "all"), str(b["text"])[:MAX_SEND])
             return 200, {"ok": True, "mensagens": raid.core.team_read(proj, float(q.get("desde") or 0), 50)}
+        if url.path == "/raid/tasks":                    # quadro de tarefas: GET lista, com body.text enfileira uma
+            proj = str(b.get("projeto") or q.get("projeto", ""))
+            if proj not in raid.core.load_projects():
+                raise RaidError("projeto desconhecido")
+            if b.get("text"):
+                raid.core.task_add(proj, str(b["text"]), raid.core.HUMAN)
+            return 200, {"ok": True, "tarefas": raid.core.task_list(proj)}
         return 404, {"ok": False, "erro": "o servidor não faz isso por SSH (voz e orquestrador só no PC)"}
     except (RaidError, ValueError) as e:
         return 400, {"ok": False, "erro": str(e)}
