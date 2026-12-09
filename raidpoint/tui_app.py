@@ -15,7 +15,9 @@ from . import core
 from .tui import WORKER
 
 AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agent", "raidpoint", "ollama"}
-SECTIONS = [("agents", "Agents"), ("tasks", "Tasks"), ("team", "Team"), ("deploys", "Deploys")]
+SECTIONS = [("agents", "Agents"), ("tasks", "Tasks"), ("team", "Chat"), ("deploys", "Deploys")]
+from . import crew as _crew
+GENERAL = _crew.GENERAL
 ICON = {"todo": "·", "doing": "…", "done": "✓", "blocked": "!"}
 STATE_STYLE = {"todo": "", "doing": "yellow", "done": "green", "blocked": "red",
                "ativa": "green", "construindo": "yellow", "falhou": "red", "substituida": "grey50"}
@@ -249,6 +251,9 @@ class Raid(App):
     #agents-hint { height: 1; color: $text-muted; }
     #teamlog { height: 1fr; border: none; }
     #teamin { dock: bottom; }
+    #chatbox { width: 1fr; }
+    #nicks { width: 30; padding: 0 1; border-left: solid $primary-darken-2; color: $text; }
+    Screen.compact #nicks { display: none; }
     DataTable { height: 1fr; }
     .dialog { width: 72; max-width: 95%; height: auto; max-height: 80%; padding: 1 2; background: $panel; border: tall $primary; }
     .dialog OptionList { height: auto; max-height: 20; }
@@ -316,9 +321,11 @@ class Raid(App):
                         yield Static(id="night")
                         yield Static("", id="empty-tasks")
                         yield DataTable(id="tasks-t", cursor_type="row", zebra_stripes=True)
-                    with Vertical(id="team"):
-                        yield RichLog(id="teamlog", wrap=True, markup=False, auto_scroll=True)
-                        yield Input(id="teamin", placeholder="Press i to write · Enter sends · @name for one agent · Esc leaves")
+                    with Horizontal(id="team"):
+                        with Vertical(id="chatbox"):
+                            yield RichLog(id="teamlog", wrap=True, markup=False, auto_scroll=True)
+                            yield Input(id="teamin", placeholder="i to write · text → this channel's leader · @scm · /help · Esc leaves")
+                        yield Static(id="nicks")
                     with Vertical(id="deploys"):
                         yield Static("", id="empty-deploys")
                         yield DataTable(id="deploys-t", cursor_type="row", zebra_stripes=True)
@@ -349,9 +356,12 @@ class Raid(App):
     def _gather(self, p, seq=0):
         names = self.projects(); on = core.alive()
         sig = tuple((n, core.sess(n) in on) for n in names)
-        if p not in names: p = names[0] if names else None
+        if p not in names and p != GENERAL: p = names[0] if names else None
         d = {}
-        if p:
+        if p == GENERAL:
+            d = {"on": False, "panes": [], "tasks": [], "reqs": core.pending_requests(), "app": None, "git": None,
+                 "crew": [(q, _crew.alias_of(q), _crew.members(q), len(_crew.inbox(q, "queued"))) for q in names if _crew.enabled(q)]}
+        elif p:
             panes = core.list_panes(p) if core.sess(p) in on else []
             live = core.live_agents(p)
             presets = {a["name"].lower() for a in core.agents_cfg() if a.get("cmd")}
@@ -360,7 +370,8 @@ class Raid(App):
                                                               or x["title"].startswith(core.WORKER_PREFIX) or x["title"] == WORKER)
             d = {"on": core.sess(p) in on, "panes": panes, "tasks": core.task_list(p), "reqs": core.pending_requests(),
                  "app": (core.load_projects().get(p) or {}).get("satela_app"),
-                 "git": core.git_detail_cached(core.pdir(p), ttl=30) if os.path.isdir(core.pdir(p) or "") else None}
+                 "git": core.git_detail_cached(core.pdir(p), ttl=30) if os.path.isdir(core.pdir(p) or "") else None,
+                 "crew": [(p, _crew.alias_of(p), _crew.members(p), len(_crew.inbox(p, "queued")))]}
         self.call_from_thread(self._apply, p, sig, d, core.plan_status() or {}, seq)
 
     def _apply(self, p, sig, d, plan, seq=0):
@@ -379,7 +390,10 @@ class Raid(App):
         self.d = d; on = d["on"]
         if self._paints < 3: self._paints += 1; self.refresh_bindings()     # footer: only this tab's keys
         # info line
-        g = d["git"] or {}; parts = [Text(p, style="bold")]
+        if p == GENERAL:
+            self.query_one("#info", Static).update(Text.assemble(("#general", "bold"), "  ·  you, Suna and every leader (@alias)"))
+            self.fill_team(); return
+        g = d["git"] or {}; parts = [Text(f"#{_crew.alias_of(p)}", style="bold"), Text(p)]
         if g.get("branch"): parts.append(Text(f"{g['branch']}" + (f" · {g['dirty']} changed" if g.get("dirty") else ""), style="cyan"))
         if d["app"]:
             live_r = next((r for r in self.deploys.get(d["app"]) or [] if r.get("estado") == "ativa"), None)
@@ -509,10 +523,25 @@ class Raid(App):
     def fill_team(self):
         log = self.query_one("#teamlog", RichLog)
         for m in core.team_read(self.proj, since=self._team_last, limit=300):
-            t = time.strftime("%d/%m %H:%M", time.localtime(m["ts"]))
-            log.write(Text.assemble((f"{t}  ", "grey50"), (m["from"], "magenta" if m["from"] == core.HUMAN else "green"),
-                                    (f" → {m['to']}", "grey50")))
-            log.write(Text("   " + m["text"])); self._team_last = m["ts"]
+            t = time.strftime("%H:%M", time.localtime(m["ts"]))
+            who = "you" if m["from"] == core.HUMAN else m["from"]
+            color = {"you": "magenta", "crew": "grey50", "suna": "cyan"}.get(who, "yellow" if who.startswith("w-") else "green")
+            to = "" if m["to"] in ("all", core.HUMAN) else f" → {m['to']}"
+            log.write(Text.assemble((f"{t} ", "grey50"), (f"<{who}>", f"bold {color}"), (to, "grey50"), " ", m["text"]))
+            self._team_last = m["ts"]
+        lines = [Text("PEOPLE", style="bold grey50"), Text.assemble(("● ", "magenta"), "you"), Text.assemble(("● ", "cyan"), "suna (master)"), Text("")]
+        for proj, alias, members, queued in self.d.get("crew", []):
+            lead = next((m for m in members if m.get("role") == "leader"), None)
+            st = "asleep" if not lead or lead["state"] == "gone" else lead["state"]
+            dot = {"asleep": ("○ ", "grey50"), "idle": ("● ", "green"), "working": ("● ", "yellow")}[st]
+            model = (lead or {}).get("link", "").split(":")[-1] if lead and st != "asleep" else ""
+            lines.append(Text.assemble(dot, (f"@{alias}", "bold"), f" {st}" + (f" · {model}" if model else "") + (f" · {queued} waiting" if queued else "")))
+            for m in members:
+                if m.get("role") != "worker": continue
+                wd = ("● ", "yellow") if m["state"] == "working" else ("● ", "green")
+                lines.append(Text.assemble("  ", wd, m["name"], (f" {m.get('link', '').split(':')[-1]}", "grey50")))
+        if not self.d.get("crew"): lines.append(Text("no leader yet: write here or @alias", style="grey50"))
+        self.query_one("#nicks", Static).update(Text("\n").join(lines))
 
     @work(thread=True, exclusive=True, group="deploys")
     def load_deploys(self, p, app):
@@ -561,8 +590,10 @@ class Raid(App):
         tree.clear(); self._proj_nodes, self._sec_leaves = {}, {}
         if self._expanded is None:                             # first look: only the current project open
             self._expanded = {self.proj} if self.proj else set()
+        self._sec_leaves[(GENERAL, "team")] = tree.root.add_leaf(Text("# general", style="bold cyan"), data=("sec", GENERAL, "team"))
         for n, alive in sig:
-            node = tree.root.add(Text.assemble(("● " if alive else "○ ", "green" if alive else "grey50"), n),
+            node = tree.root.add(Text.assemble(("● " if alive else "○ ", "green" if alive else "grey50"), n,
+                                               (f"  @{_crew.alias_of(n)}" if _crew.alias_of(n) != n.lower() else "", "grey50")),
                                  data=("proj", n, None), expand=(n in self._expanded))
             self._proj_nodes[n] = node
             for sec, title in SECTIONS:
@@ -574,6 +605,7 @@ class Raid(App):
         self.call_after_refresh(done)
 
     def _counts(self):
+        if self.proj == GENERAL: return
         for sec, title in SECTIONS:
             leaf = self._sec_leaves.get((self.proj, sec))
             if leaf is not None: leaf.set_label(self._sec_label(self.proj, sec, title))
@@ -806,17 +838,17 @@ class Raid(App):
     @on(Input.Submitted, "#teamin")
     def send(self, e):
         t = e.value.strip(); e.input.value = ""
-        if not t: return
-        p = self.proj; to = "all"
-        if t.startswith("@") and " " in t: to, t = t[1:].split(" ", 1)
-        core.team_post(p, core.HUMAN, to, t)
-        if to != "all":
-            pid = core.resolve_pane(p, to)
-            pane = next((x for x in self.d.get("panes", []) if x["id"] == pid), None)
-            if pane and pane["agent"]:
-                core.type_into(p, pid, " ".join(f"[team message from human] {t}".split())); self.notify(f"sent to {pane['title']}")
-            else: self.notify(f"posted; no agent named {to!r} to type it into", severity="warning")
-        self.fill_team()
+        if t: self._chat(self.proj, t)
+
+    @work(thread=True, group="chat")
+    def _chat(self, channel, text):
+        try:
+            r = _crew.chat(channel, text, core.HUMAN)
+            if r: self.call_from_thread(self.push_screen, Reader("help", r, end=False)) if text.strip() == "/help" \
+                else self.call_from_thread(self.notify, r)
+        except Exception as e:
+            self.call_from_thread(self.notify, str(e), severity="error")
+        self.call_from_thread(self.reload)
 
     # ---------------- deploys
     def _release(self):

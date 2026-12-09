@@ -15,6 +15,8 @@
   raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
   raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
   raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
+  raidpoint node run [--hub <ssh alias>] [--once] | report <id> <text> | service install --hub <alias>
+                                 the PC node: privileged workers for the hub's leaders, only after /allow
   raidpoint crew status | say @alias <msg> | alias <alias> <project> | inbox|sleep @alias | on|off|up <project> | watch | lock|unlock <provider>
                                  the crew: permanent leaders per project, workers, model chains and the rail of locks
   raidpoint satela apps | status <app> | link <project> [app] [--key NAME] | watch [--once]   Satela PaaS: apps, linking an app to a
@@ -476,6 +478,26 @@ def cmd_crew(a):
     elif sub == "unlock" and len(a) == 2:
         crew.unlock(a[1]); print("unlocked", a[1])
     else: print(__doc__)
+
+def cmd_node(a):
+    from raidpoint import crew
+    sub = a[0] if a else ""
+    def opt(flag):
+        return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else None
+    hub = opt("--hub") or crew.node_cfg()["hub"]
+    if sub == "report" and len(a) >= 3:
+        print(crew.node_report(a[1], " ".join(a[2:])), "— reported; your permission ends now"); return
+    if sub in ("run", "service") and not hub: sys.exit("which hub? --hub <ssh alias> (or: raidpoint config node.hub vps-suna-dev)")
+    if sub == "service" and a[1:2] == ["install"]: print(crew.node_install_service(hub)); return
+    if sub == "run":
+        print(f"PC node for {hub}: folders {crew.node_cfg()['folders']}", flush=True)
+        while True:
+            try:
+                for line in crew.node_tick(hub): print(time.strftime("%H:%M:%S"), line, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "hub:", e, flush=True)
+            if "--once" in a: return
+            time.sleep(15)
+    print(__doc__)
 
 def cmd_satela(a):
     from raidpoint import satela
@@ -986,6 +1008,9 @@ def main():
     elif c == "tui":
         from raidpoint import tui
         tui.launch()
+    elif c == "node":
+        try: cmd_node(a[1:])
+        except KeyboardInterrupt: pass
     elif c == "crew":
         try: cmd_crew(a[1:])
         except KeyboardInterrupt: pass

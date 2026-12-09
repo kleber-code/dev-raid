@@ -1,5 +1,6 @@
 """The team layer: the channel between agents and the human, ask_agent, create_agent, the task board and its worker.
 Runs against a real tmux on a PRIVATE socket and a temporary data folder (never the user's 'tp' server)."""
+import os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
 import os, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 

@@ -1,5 +1,6 @@
 """Web panel (PWA): the Satela login gate (admin / not logged in / logged in but not admin), the X-Raid guard on
 writes, the strict CSP, and the API against a private tmux and data folder. A fake Satela answers /console/."""
+import os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
 import json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path

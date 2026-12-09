@@ -1,6 +1,7 @@
 """The crew: model chains with the rail of locks, how each link starts, the permanent leader (respawned and resumed), a
 quota limit on screen -> lock + handover, workers, and `think` falling through locked providers. Private tmux + temp data;
 the agents are harmless shell commands (cmd: links)."""
+import os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
 import json, os, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
@@ -20,7 +21,9 @@ class Crew(unittest.TestCase):
             d = self.tmp / sub; d.mkdir(); setattr(core, k, d)
         core.LIVE = self.tmp / "live.json"; core.EVENTS = self.tmp / "ev.jsonl"
         crew.LOCKS = self.tmp / "locks.json"; crew.ROSTER = self.tmp / "crew.json"
-        cd = crew.CREWDIR; crew.CREWDIR = self.tmp / "crew"; self.addCleanup(setattr, crew, "CREWDIR", cd)
+        cd = (crew.CREWDIR, crew.PRIV, crew.NODE_DIR); crew.CREWDIR = self.tmp / "crew"
+        crew.PRIV = crew.CREWDIR / "privileges.json"; crew.NODE_DIR = self.tmp / "node"
+        self.addCleanup(lambda: (setattr(crew, "CREWDIR", cd[0]), setattr(crew, "PRIV", cd[1]), setattr(crew, "NODE_DIR", cd[2])))
         self.conf = {"crew": {"leader": ["cmd:cat", "cmd:sleep 300"], "worker": ["cmd:cat"], "thinker": ["cmd:false", "cmd:echo"]}}
         core.load_config = lambda: self.conf
         self.dir = str(self.tmp / "w"); os.mkdir(self.dir)
@@ -165,6 +168,62 @@ class Crew(unittest.TestCase):
         self.assertIn("use the new API", core.pane_text("demo", w["pane"]))
         r = crew.stop("demo", w["name"]); self.assertEqual(r["status"], "interrupted")
         with self.assertRaises(ValueError): crew.steer("demo", w["name"], "x")
+
+    def test_channel_commands(self):
+        crew.set_alias("scm", "demo")
+        self.assertIn("to @scm", crew.chat("demo", "please review the PR"))                  # plain text -> its leader
+        self.assertIsNotNone(crew._leader_pane("demo"))
+        self.assertIn("woke @scm", crew.chat(crew.GENERAL, "@scm status please"))           # @ from #general
+        self.assertIn("queued", crew.chat("demo", "/task write the changelog"))
+        self.assertEqual(core.task_list("demo")[-1]["title"], "write the changelog")
+        r = crew.chat("demo", "/worker add a test"); self.assertIn("started w-", r)
+        name = r.split()[1]
+        self.assertIn("stopped", crew.chat("demo", f"/stop {name}"))
+        self.assertIn("Suna is not connected", crew.chat(crew.GENERAL, "good morning"))   # no master yet: stays on #general
+        self.assertEqual(core.team_read(crew.GENERAL)[-1]["text"], "good morning")
+        self.assertIn("commands", crew.chat("demo", "/help"))
+        with self.assertRaises(ValueError): crew.chat("demo", "/nope")
+        with self.assertRaises(ValueError): crew.chat(crew.GENERAL, "/task x")              # needs a project channel
+
+    def test_privileged_pc_worker_needs_a_human_allow_and_dies_with_its_job(self):
+        from raidpoint import mobile, tools
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        games = self.tmp / "games"; games.mkdir()
+        self.conf["node"] = {"folders": [str(games)]}
+        r = crew.request_privilege("demo", "rename the mod files", "needs my PC folder", folder=str(games))
+        self.assertEqual(r["status"], "pending")
+        self.assertIn("/allow @scm", core.team_read("demo")[-1]["text"])                    # Kleber is asked
+        crew.ensure_leader("demo"); time.sleep(0.5)                                          # an agent tries to allow itself
+        os.environ["TMUX_PANE"] = crew._leader_pane("demo")["id"]
+        try:
+            with self.assertRaises(PermissionError): crew.chat("demo", "/allow @scm")
+        finally:
+            del os.environ["TMUX_PANE"]
+        raid = mobile.Raid(core)
+        rpc = lambda path, body: mobile.handle(raid, {"path": path, "body": body})[1]
+        self.assertEqual(crew.node_tick("hub", rpc), [])                                      # not allowed yet: nothing runs
+        self.assertIn("allowed", crew.chat("demo", "/allow @scm"))                            # Kleber (not in an agent pane)
+        did = crew.node_tick("hub", rpc)
+        self.assertTrue(any("started in " + str(games) in d for d in did), did)               # inside the allowed folder
+        rid = crew.privileges("running")[0]["id"]
+        self.assertEqual(crew.node_report(rid, "DONE: renamed 12 files"), "completed")        # the worker reports
+        did = crew.node_tick("hub", rpc); self.assertTrue(any("completed (reported)" in d for d in did))
+        self.assertEqual(crew.privileges()[0]["status"], "done")                              # the grant is over
+        self.assertNotEqual(core.tmux_local("has-session", "-t", f"=priv-{rid}").returncode, 0)  # the worker is gone
+        res = crew.results("demo")[-1]
+        self.assertEqual((res["status"], res["privileged"]), ("completed", True))
+        self.assertTrue(any("renamed 12 files" in i["text"] for i in crew.inbox("demo")))      # the leader is told
+        with self.assertRaises(ValueError): crew.chat("demo", "/allow @scm")                  # nothing pending any more
+
+    def test_node_folder_jail_and_deny(self):
+        safe = self.tmp / "safe"; safe.mkdir()
+        with self.assertRaises(ValueError): crew._node_folder({"folder": "/etc", "alias": "x"}, ["/nonexistent"])   # nowhere allowed
+        self.assertEqual(crew._node_folder({"folder": "/etc", "alias": "x"}, [str(safe)]), str(safe))  # falls back inside
+        self.assertFalse(crew._inside("/", ["/"]))
+        crew.set_alias("scm", "demo")
+        crew.request_privilege("demo", "do x", "y")
+        self.assertIn("denied", crew.chat("demo", "/deny @scm"))
+        self.assertEqual(crew.privileges()[0]["status"], "denied")
 
 if __name__ == "__main__":
     unittest.main()

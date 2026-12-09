@@ -1,5 +1,6 @@
 """The terminal app (Textual), driven headless like a person: keys, dialogs, tables. Private tmux socket and data folder.
 Skipped when Textual is not installed (it lives in ~/.raid_point/tui-venv; run: ~/.raid_point/tui-venv/bin/python -m unittest tests.test_tui)."""
+import os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
 import asyncio, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
@@ -32,6 +33,13 @@ class TUI(unittest.TestCase):
         core.update_projects(lambda db: (db.__setitem__("alpha", {"dir": self.dir}), db.__setitem__("beta", {"dir": self.dir})))
         subprocess.run(core.TMUX + ["new-session", "-d", "-s", core.sess("alpha"), "-c", self.dir, "sleep 300"], check=True)
         self.addCleanup(lambda: subprocess.run(core.TMUX + ["kill-server"], capture_output=True))
+        # never a real model in tests: the crew uses harmless commands and temporary folders
+        from raidpoint import crew
+        cs = (core.load_config, crew.CREWDIR, crew.ROSTER, crew.LOCKS)
+        self.addCleanup(lambda: (setattr(core, "load_config", cs[0]), setattr(crew, "CREWDIR", cs[1]),
+                                 setattr(crew, "ROSTER", cs[2]), setattr(crew, "LOCKS", cs[3])))
+        core.load_config = lambda: {"crew": {"leader": ["cmd:cat"], "worker": ["cmd:cat"], "thinker": ["cmd:echo"]}}
+        crew.CREWDIR = self.tmp / "crew"; crew.ROSTER = self.tmp / "crew.json"; crew.LOCKS = self.tmp / "locks.json"
         core.team_post("alpha", "Bob", "human", "finished the login fix")
 
     def run_app(self, steps, size=(120, 36)):
@@ -55,8 +63,8 @@ class TUI(unittest.TestCase):
             await pilot.press("3"); await pilot.pause(); self.assertEqual(app.tab_id(), "team")
             log = "\n".join(str(l.text) for l in app.query_one("#teamlog").lines)
             self.assertIn("finished the login fix", log)
-            await pilot.press("i"); await pilot.press(*"good job"); await pilot.press("enter"); await pilot.pause()
-            self.assertEqual(core.team_read("alpha")[-1]["text"], "good job")
+            await pilot.press("i"); await pilot.press(*"good job"); await pilot.press("enter"); await pilot.pause(1.0)
+            self.assertTrue(any(m["text"] == "good job" for m in core.team_read("alpha")))      # to the leader, on the channel
             await pilot.press("4"); await pilot.pause()
             self.assertIn("not linked", str(app.query_one("#empty-deploys").render()))
         self.run_app(steps)
@@ -173,6 +181,29 @@ class TUI(unittest.TestCase):
             await pilot.press("ctrl+down"); await pilot.pause(0.6); self.assertEqual(app.proj, "beta")
             await pilot.press("ctrl+up"); await pilot.pause(0.6); self.assertEqual(app.proj, "alpha")
             await pilot.press("f1"); await pilot.pause(0.3); self.assertIsInstance(app.screen, tui_app.Reader)
+        self.run_app(steps)
+
+    def test_irc_chat_wakes_the_leader(self):
+        from raidpoint import crew
+        saved = (core.load_config, crew.CREWDIR, crew.ROSTER, crew.LOCKS)
+        self.addCleanup(lambda: (setattr(core, "load_config", saved[0]), setattr(crew, "CREWDIR", saved[1]),
+                                 setattr(crew, "ROSTER", saved[2]), setattr(crew, "LOCKS", saved[3])))
+        core.load_config = lambda: {"crew": {"leader": ["cmd:cat"], "worker": ["cmd:cat"]}}
+        crew.CREWDIR = self.tmp / "crew"; crew.ROSTER = self.tmp / "crew.json"; crew.LOCKS = self.tmp / "locks.json"
+        async def steps(app, pilot):
+            tree = app.query_one("#nav")
+            self.assertEqual(tree.root.children[0].data, ("sec", crew.GENERAL, "team"))          # #general on top
+            await pilot.press("3"); await pilot.pause(0.3); self.assertEqual(app.section, "team")
+            await pilot.press("i"); await pilot.press(*"hello leader", "enter")
+            for _ in range(60):
+                await pilot.pause(0.2)
+                if crew.inbox("alpha") and crew.inbox("alpha")[-1]["status"] == "delivered": break
+            self.assertIsNotNone(crew._leader_pane("alpha"))                                       # woken by plain text
+            self.assertEqual(crew.inbox("alpha")[-1]["status"], "delivered")
+            await pilot.press(*"/task ship it", "enter"); await pilot.pause(1.0)
+            self.assertEqual(core.task_list("alpha")[-1]["title"], "ship it")
+            app.reload(); await pilot.pause(1.0)
+            self.assertIn("@alpha", str(app.query_one("#nicks").render()))                         # the nick list
         self.run_app(steps)
 
     def test_approvals_banner_and_answer(self):

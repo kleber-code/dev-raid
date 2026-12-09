@@ -59,6 +59,9 @@ CONFIG_DEFAULT = {
     # the crew (raidpoint/crew.py): yolo = agents start without permission prompts; the model chains (leader / worker /
     # thinker = ["provider:model", ...]) can be set here by hand, the defaults are in crew.DEFAULT_CHAINS
     "crew": {"yolo": False},
+    # the PC node (raidpoint node): the hub it lends privileged workers to (an ssh alias) and, by hand, the folders those
+    # workers may use: folders = ["~/Games", "~/Projects/varredura"] (default: your home)
+    "node": {"hub": ""},
     # GTK format: "<Alt>d", "<Control><Shift>p"...  ("" disables)
     "keys": {
         "palette": "<Alt>d", "settings": "<Alt>comma", "changes": "<Alt>g",

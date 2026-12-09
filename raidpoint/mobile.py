@@ -196,6 +196,13 @@ def handle(raid, req):
             r = raid.core.answer_request(str(b.get("id", "")), bool(b.get("ok")))
             if not r: raise RaidError("esse pedido já foi respondido ou expirou")
             return 200, {"ok": True}
+        if url.path == "/raid/crew/claim":               # o nó do PC pega um pedido privilegiado já liberado (/allow)
+            from raidpoint import crew
+            return 200, {"ok": True, "pedido": crew.claim_privilege(str(b.get("node", "")))}
+        if url.path == "/raid/crew/report":              # o nó do PC devolve o fim do worker privilegiado
+            from raidpoint import crew
+            return 200, crew.report_privilege(str(b.get("id", "")), str(b.get("text", "")), str(b.get("status") or "completed"),
+                                              str(b.get("node", "")))
         if url.path == "/raid/tasks":                    # quadro de tarefas: GET lista, com body.text enfileira uma
             proj = str(b.get("projeto") or q.get("projeto", ""))
             if proj not in raid.core.load_projects():

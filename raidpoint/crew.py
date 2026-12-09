@@ -185,6 +185,8 @@ def worker_prompt(project, task, by):
 # ---------------------------------------------------------------- actions
 def _spawn(project, name, link, prompt, worktree, resume=False):
     from . import tools
+    if os.environ.get("RAIDPOINT_TESTING") and not link.startswith("cmd:"):      # a test must never start a real model
+        raise RuntimeError(f"refusing to start {link} under RAIDPOINT_TESTING")
     ag = {"name": name, "cmd": command(link, resume)}
     cmd, keys = core.agent_launch_cmd(ag, prompt, project)
     if link.startswith("agy:") and prompt and not resume:              # agy takes the first prompt with -i
@@ -504,6 +506,288 @@ def status():
     out["projects"] = {p: {"alias": alias_of(p), "members": members(p), "queued": len(inbox(p, "queued"))}
                        for p in core.load_projects() if enabled(p)}
     return out
+
+
+# ---------------------------------------------------------------- the channel commands (TUI, CLI, phone)
+GENERAL = "_general"                              # the #general channel (Kleber + Suna)
+CHAT_HELP = """commands:
+  <text>             in #project: to its leader (wakes it) · in #general: to Suna
+  @scm <text>        wake/talk to a leader (any channel)
+  /task <text>       queue a task on the board          /worker <text>   start a worker now
+  /steer w-x <text>  correct a worker                   /stop w-x        stop a worker
+  /think <question>  a deeper answer (Opus first)       /night on|off    the night shift
+  /wake @scm  /sleep @scm      /alias <name> <project>
+  /allow @scm  /deny @scm      answer a leader's request for a privileged worker on your PC
+  /help"""
+
+def chat(channel, text, who=core.HUMAN):
+    """one line typed in a channel -> what it did (a short text). channel: a project or GENERAL"""
+    text = (text or "").strip()
+    if not text: return ""
+    proj = None if channel == GENERAL else channel
+    if not text.startswith("/"):
+        targets = mentions(text)
+        if targets:
+            for t in targets: enable(t); wake(t, who, text)
+            return "woke " + ", ".join("@" + alias_of(t) for t in targets)
+        if proj:
+            enable(proj); r = wake(proj, who, text)
+            return f"to @{alias_of(proj)}: {r['delivery']}"
+        core.team_post(GENERAL, who, "suna", text)
+        r = ask_master(text, who)
+        return r
+    cmd, _, rest = text[1:].partition(" "); cmd = cmd.lower(); rest = rest.strip()
+    need = lambda: proj or (_ for _ in ()).throw(ValueError("use this in a project channel"))
+    if cmd == "help": return CHAT_HELP
+    if cmd == "task":
+        t = core.task_add(need(), rest, who); return f"task {t['id']} queued"
+    if cmd == "worker":
+        w = spawn_worker(need(), rest, "", by=who); return f"started {w['name']} on {w['model']}"
+    if cmd == "steer":
+        name, _, msg = rest.partition(" "); steer(need(), name, msg); return f"steered {name}"
+    if cmd == "stop":
+        stop(need(), rest.split()[0] if rest else "", f"stopped by {who}"); return f"stopped {rest}"
+    if cmd == "think":
+        r = think(rest)
+        out = r.get("answer") or ("no model could answer: " + "; ".join(r.get("tried", [])))
+        core.team_post(proj or GENERAL, f"think ({r.get('model', '-')})", who, out, kind="think")
+        return f"answer from {r.get('model', '-')} posted"
+    if cmd in ("wake", "sleep"):
+        t = project_of(rest) or proj
+        if not t: raise ValueError(f"/{cmd} @alias")
+        enable(t)
+        if cmd == "wake": return f"@{alias_of(t)}: " + wake(t, who, "(woken up: check the channel and the task board)")["delivery"]
+        return sleep_if_idle(t, idle_s=0) or "busy (workers running or messages waiting)"
+    if cmd == "alias":
+        a, _, pr = rest.partition(" "); set_alias(a, pr.strip()); return f"@{a.lstrip('@')} = {pr.strip()}"
+    if cmd == "night":
+        p_ = need(); on = rest.lower() not in ("off", "0", "no")
+        pn = next((x for x in core.list_panes(p_) if x["title"] == "worker"), None) if core.sess(p_) in core.alive() else None
+        if not on:
+            if pn: core.run_tmux(p_, "kill-pane", "-t", pn["id"])
+            return "night shift off"
+        if pn: return "night shift already on"
+        import sys as _s
+        cmdline = core._q([_s.executable, str(core.APP_ROOT / "bin" / "raidpoint"), "work", p_, "--parallel", "2"])
+        _, _, err = core.spawn_pane(p_, "worker", cmdline)
+        return err or "night shift on"
+    if cmd in ("allow", "deny"):
+        return answer_privilege(rest, cmd == "allow", who)
+    raise ValueError(f"unknown command /{cmd} (try /help)")
+
+def ask_master(text, who=core.HUMAN):
+    """#general: hand a message to Suna (the master) through the orchestrator provider ([orchestrator] provider = "http"
+    pointing at her API) when [crew] master = "orchestrator"; until then it only stays on the channel."""
+    m = cfg().get("master") or ""
+    if not m: return "posted to #general (Suna is not connected yet: [crew] master)"
+    try:
+        from . import orchestrator
+        reply = orchestrator.get_provider().send(f"[from {who} in #general] {text}")
+        core.team_post(GENERAL, "suna", who, reply, kind="master")
+        return "Suna answered"
+    except Exception as e:
+        return f"Suna did not answer: {str(e)[:160]}"
+
+# ---------------------------------------------------------------- privileged workers on the PC (behind /allow)
+PRIV = CREWDIR / "privileges.json"
+PRIV_STATES = ("pending", "allowed", "denied", "running", "done")
+
+def is_human():
+    """True when the caller is a person, not an agent: outside tmux, or in a pane that is not an agent's. An agent that
+    runs `raidpoint crew say /allow` from its own shell is still an agent (its TMUX_PANE is an agent pane)."""
+    pid = os.environ.get("TMUX_PANE")
+    if not pid: return True
+    for proj in core.load_projects():
+        if core.sess(proj) not in core.alive(): continue
+        for x in core.list_panes(proj):
+            if x["id"] != pid: continue
+            presets = {a["name"].lower() for a in core.agents_cfg() if a.get("cmd")}
+            agentish = (x["title"] == LEADER or x["title"].startswith(WORKER_PREFIX) or pid in core.live_agents(proj)
+                        or x["title"].lower() in presets or x["cmd"] in ("claude", "codex", "opencode", "agy", "gemini", "aider"))
+            return not agentish
+    return True
+
+class _Priv:
+    def __enter__(self):
+        CREWDIR.mkdir(parents=True, exist_ok=True)
+        import fcntl
+        self.lk = open(CREWDIR / "privileges.lock", "w"); fcntl.flock(self.lk, fcntl.LOCK_EX)
+        try: self.items = json.loads(PRIV.read_text())
+        except Exception: self.items = []
+        return self.items
+    def __exit__(self, *exc):
+        if not exc[0]: core.write_json_atomic(PRIV, self.items[-200:])
+        self.lk.close()
+
+def privileges(status=None):
+    try: items = json.loads(PRIV.read_text())
+    except Exception: return []
+    return [i for i in items if not status or i.get("status") == status]
+
+def request_privilege(project, task, why, by=LEADER, folder=""):
+    task = (task or "").strip()
+    if not task: raise ValueError("empty task")
+    r = {"id": core.uuid.uuid4().hex[:8], "project": project, "alias": alias_of(project), "task": task[:2000],
+         "why": (why or "").strip()[:500], "folder": (folder or "").strip(), "by": by, "status": "pending", "ts": time.time()}
+    with _Priv() as items: items.append(r)
+    core.team_post(project, by, core.HUMAN, f"asks for a PRIVILEGED worker on your PC: {r['task'][:300]}"
+                   + (f" (why: {r['why']})" if r["why"] else "") + f" — answer /allow @{r['alias']} or /deny @{r['alias']}", kind="privilege")
+    return {"request": r["id"], "status": "pending", "note": "Kleber answers with /allow or /deny; you will be told"}
+
+def answer_privilege(target, ok, who=core.HUMAN):
+    """/allow @scm or /deny @scm (the latest pending request of that project, or a request id). Humans only."""
+    if not is_human(): raise PermissionError("only Kleber can /allow or /deny (agents cannot)")
+    t = (target or "").strip().lstrip("@")
+    proj = project_of(t)
+    with _Priv() as items:
+        pend = [i for i in items if i["status"] == "pending" and (i["id"] == t or (proj and i["project"] == proj))]
+        if not pend: raise ValueError(f"no pending privilege request for {target or '?'}")
+        r = pend[-1]; r.update(status="allowed" if ok else "denied", answered_by=who, answered_at=time.time())
+        r = dict(r)
+    msg = (f"{who} ALLOWED a privileged PC worker: {r['task'][:200]} — it starts when the PC node picks it up (the "
+           "permission ends with that worker)") if ok else f"{who} denied the privileged worker: {r['task'][:200]}"
+    core.team_post(r["project"], "crew", "all", msg, kind="privilege")
+    if not ok: wake(r["project"], "crew", f"Your privilege request {r['id']} was DENIED by {who}.")
+    return f"{'allowed' if ok else 'denied'} {r['id']} (@{r['alias']})"
+
+def claim_privilege(node):
+    """the PC node takes one allowed request (allowed -> running, atomically); None when there is none"""
+    with _Priv() as items:
+        for i in items:
+            if i["status"] == "allowed":
+                i.update(status="running", node=node, claimed_at=time.time()); return dict(i)
+    return None
+
+def report_privilege(rid, text, status="completed", node=""):
+    """the PC node reports the end of a privileged worker: typed result to the project, leader woken, grant over"""
+    with _Priv() as items:
+        r = next((i for i in items if i["id"] == rid), None)
+        if not r or r["status"] != "running": raise ValueError("no running privileged worker with that id")
+        r.update(status="done", result=status, ended_at=time.time()); r = dict(r)
+    res = {"worker": f"pc-{rid}", "task": r["task"], "status": status, "exit_reason": status, "summary": (text or "")[:4000],
+           "model": f"pc:{node or r.get('node', '')}", "by": r.get("by", LEADER), "ts": time.time(),
+           "duration_s": int(time.time() - r.get("claimed_at", time.time())), "delivered": False, "privileged": True}
+    d = CREWDIR / core.safe_name(r["project"]); d.mkdir(parents=True, exist_ok=True)
+    rs = results(r["project"]); rs.append(res); core.write_json_atomic(d / "results.json", rs[-300:])
+    _deliver_results(r["project"])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- the PC node: lends privileged workers to the hub
+NODE_DIR = core.DATA / "node"
+
+def node_cfg():
+    n = core.load_config().get("node") or {}
+    folders = [os.path.realpath(os.path.expanduser(f)) for f in (n.get("folders") or [])] or [str(core.Path.home())]
+    return {"hub": str(n.get("hub") or ""), "folders": folders}
+
+def hub_rpc(hub, path, body):
+    """one request to the hub's `raidpoint rpc` over ssh (the PC connects OUT; the hub never reaches the PC)"""
+    cmd = 'PATH="$HOME/.local/bin:$PATH" exec raidpoint rpc'
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", hub, cmd],
+                       input=json.dumps({"path": path, "body": body}), capture_output=True, text=True, timeout=60)
+    try: j = json.loads(r.stdout)
+    except ValueError: raise RuntimeError(f"hub {hub}: {(r.stderr or r.stdout).strip()[-200:] or 'no answer'}")
+    if j.get("code", 500) >= 400: raise RuntimeError(f"hub: {(j.get('json') or {}).get('erro', j)}")
+    return j.get("json") or {}
+
+def _inside(path, folders):
+    rp = os.path.realpath(path)
+    return rp not in ("/", os.path.realpath(os.sep)) and any(rp == f or rp.startswith(f.rstrip("/") + "/") for f in folders)
+
+def _node_folder(req, folders):
+    """where a privileged worker works: the requested folder if allowed, else the local project with that alias/name,
+    else the first allowed folder. Never outside the allowed folders."""
+    cands = []
+    if req.get("folder"): cands.append(os.path.expanduser(req["folder"]))
+    local = project_of(req.get("alias") or "") or project_of(req.get("project") or "")
+    if local and core.pdir(local): cands.append(core.pdir(local))
+    cands.append(folders[0])
+    for c in cands:
+        if c and os.path.isdir(c) and _inside(c, folders): return os.path.realpath(c)
+    raise ValueError("no allowed folder for this task ([node] folders)")
+
+def _priv_prompt(req, folder):
+    return (f"You are a PRIVILEGED worker on Kleber's PC, approved by Kleber (/allow) for ONE task asked by the leader of "
+            f"@{req.get('alias')}. Work in {folder}. Use this PC's files and SSH only as far as the task needs, nothing else; "
+            f"never delete things you did not create unless the task says so. TASK: {req['task']}"
+            + (f" (why: {req['why']})" if req.get("why") else "") +
+            f"\n\nWhen finished run exactly: raidpoint node report {req['id']} 'DONE: <2-4 line summary>'  "
+            f"(or 'FAILED: <why>'). That ends your permission and your terminal.")
+
+def node_start(req, folders):
+    folder = _node_folder(req, folders)
+    link = pick("worker")
+    if not link: raise RuntimeError("no model available on this PC for workers")
+    prompt = _priv_prompt(req, folder); base = command(link)
+    if link.startswith("agy:"): cmd, keys = f"{base} -i {shlex.quote(prompt)}", False
+    elif link.startswith("claude:") or link.startswith("openrouter:"): cmd, keys = f"{base} {shlex.quote(prompt)}", False
+    else: cmd, keys = base, True
+    core.pretrust(folder, cmd)
+    sess = f"priv-{req['id']}"
+    r = core.tmux_local("new-session", "-d", "-s", sess, "-c", folder, core.agent_shell_cmd(cmd))
+    if r.returncode != 0: raise RuntimeError((r.stderr or "tmux failed").strip()[-200:])
+    if keys:
+        time.sleep(3); core.tmux_local("send-keys", "-t", f"={sess}", "-l", "--", prompt); core.tmux_local("send-keys", "-t", f"={sess}", "Enter")
+    NODE_DIR.mkdir(parents=True, exist_ok=True)
+    core.write_json_atomic(NODE_DIR / f"{req['id']}.json", {**req, "session": sess, "folder": folder, "link": link, "started": time.time()})
+    return {"session": sess, "folder": folder, "model": link}
+
+def node_report(rid, text):
+    """called by the privileged worker itself: `raidpoint node report <id> 'DONE: ...'`"""
+    if not (NODE_DIR / f"{rid}.json").exists(): raise ValueError("no privileged worker with that id on this PC")
+    st = "failed" if text.strip().upper().startswith(("FAILED", "BLOCKED")) else "completed"
+    core.write_json_atomic(NODE_DIR / f"{rid}.report", {"text": text.strip()[:4000], "status": st})
+    return st
+
+def node_tick(hub, rpc=None):
+    """one pass of the PC node: forward reports (and end those workers), notice workers that died, claim allowed requests"""
+    rpc = rpc or (lambda path, body: hub_rpc(hub, path, body))
+    name = os.uname().nodename; did = []; c = node_cfg()
+    NODE_DIR.mkdir(parents=True, exist_ok=True)
+    for f in sorted(NODE_DIR.glob("*.json")):
+        st = json.loads(f.read_text()); rid = st["id"]; rep = NODE_DIR / f"{rid}.report"
+        alive = core.tmux_local("has-session", "-t", f"={st['session']}").returncode == 0
+        if rep.exists():
+            r = json.loads(rep.read_text())
+            rpc("/raid/crew/report", {"id": rid, "text": r["text"], "status": r["status"], "node": name})
+            if alive: core.tmux_local("kill-session", "-t", f"={st['session']}")       # the worker dies, the grant ends
+            rep.unlink(); f.unlink(); did.append(f"{rid}: {r['status']} (reported)")
+        elif not alive:
+            tail = st.get("tail", "")
+            rpc("/raid/crew/report", {"id": rid, "text": "the privileged worker exited without reporting. Last screen:\n" + tail,
+                                      "status": "failed", "node": name})
+            f.unlink(); did.append(f"{rid}: failed (exited)")
+        else:
+            st["tail"] = "\n".join(core.tmux_local("capture-pane", "-p", "-t", f"={st['session']}").stdout.rstrip().splitlines()[-12:])
+            core.write_json_atomic(f, st)
+    req = rpc("/raid/crew/claim", {"node": name}).get("pedido")
+    if req:
+        try: r = node_start(req, c["folders"]); did.append(f"{req['id']}: started in {r['folder']} on {r['model']}")
+        except Exception as e:
+            rpc("/raid/crew/report", {"id": req["id"], "text": f"the PC could not start it: {e}", "status": "failed", "node": name})
+            did.append(f"{req['id']}: could not start ({e})")
+    return did
+
+def node_install_service(hub):
+    import sys
+    unit = core.Path.home() / ".config" / "systemd" / "user" / "devraid-node.service"
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(f"""[Unit]
+Description=/dev/raid PC node (lends privileged workers to the hub {hub}, only after /allow)
+After=network-online.target
+
+[Service]
+ExecStart={sys.executable} {core.APP_ROOT / "bin" / "raidpoint"} node run --hub {hub}
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+""")
+    for a in (["daemon-reload"], ["enable", "--now", "devraid-node.service"], ["restart", "devraid-node.service"]):
+        subprocess.run(["systemctl", "--user", *a], check=False)
+    return f"ok: {unit.name} running (hub {hub})"
 
 
 # ---------------------------------------------------------------- run the supervisor at boot
