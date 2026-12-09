@@ -383,6 +383,35 @@ class Crew(unittest.TestCase):
         self.assertEqual(crew.patrol(noon + 600), "")                                   # not again within 3h
         self.assertEqual(crew.patrol(noon + 4 * 3600 + 11 * 3600), "")                 # 03:00: quiet hours
 
+    def test_worker_caps_time_budget_and_fresh_leader_context(self):
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        self.conf["crew"].update(max_workers=1, max_workers_total=5, worker_max_min=1)
+        w = crew.spawn_worker("demo", "first task")
+        with self.assertRaises(RuntimeError) as e: crew.spawn_worker("demo", "second task")       # one per project here
+        self.assertIn("UNABLE", str(e.exception))
+        self.conf["crew"]["min_free_mb"] = 10 ** 9
+        self.conf["crew"]["max_workers"] = 5
+        with self.assertRaises(RuntimeError) as e: crew.spawn_worker("demo", "needs RAM")           # not enough free RAM
+        self.assertIn("free RAM", str(e.exception)); self.conf["crew"]["min_free_mb"] = 1
+        # time budget: a wrap-up note first, then it is finished
+        rost = crew.roster(); rost["demo"][w["name"]]["since"] = time.time() - 70; crew._save(rost)
+        m = next(x for x in crew.members("demo") if x["name"] == w["name"])
+        self.assertIn("wrap up", crew._watch_worker("demo", m)); time.sleep(0.5)
+        self.assertIn("RESULT", core.pane_text("demo", w["pane"]))
+        rost = crew.roster(); rost["demo"][w["name"]]["since"] = time.time() - 60 - 700; crew._save(rost)
+        self.assertIn("time budget", crew._watch_worker("demo", m))
+        self.assertEqual(crew.results("demo")[-1]["exit_reason"], "timeout")
+        # leaders: resumed while young, a fresh context from HANDOVER.md when old
+        crew.ensure_leader("demo"); time.sleep(0.3)
+        info = crew.roster()["demo"][crew.LEADER]; self.assertIn("context_since", info)
+        crew.handover_file("demo").parent.mkdir(parents=True, exist_ok=True)
+        crew.handover_file("demo").write_text("Goal: ship the store. Next: payment links.")
+        core.run_tmux("demo", "kill-pane", "-t", crew._leader_pane("demo")["id"])
+        rost = crew.roster(); rost["demo"][crew.LEADER]["context_since"] = time.time() - 30 * 3600; crew._save(rost)
+        crew.ensure_leader("demo"); time.sleep(0.5)
+        self.assertIn("payment links", core.pane_text("demo", crew._leader_pane("demo")["id"], 80))
+        self.assertGreater(crew.roster()["demo"][crew.LEADER]["context_since"], time.time() - 60)
+
     def test_feed_activity_and_overview(self):
         crew.set_alias("scm", "demo"); crew.enable("demo")
         core.team_post("demo", core.HUMAN, "@scm", "please fix the login", kind="mention")

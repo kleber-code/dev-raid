@@ -164,9 +164,14 @@ def enable(project, on=True):
 # ---------------------------------------------------------------- prompts
 # what everyone on the channel must keep to: the "English corrections" rule of Kleber's own CLAUDE.md is for his direct
 # chats, not for a crew channel (leaders were "correcting" Suna's status lines and burying the answer)
-CHANNEL_STYLE = ("Channel style: answer in the language of the message, short and to the point (what was done, what is "
-                 "blocked, what you need). NEVER add language corrections, English tips or 'small corrections' to "
-                 "anything you post or reply, whoever wrote the message. A status note that needs nothing from you gets no answer.")
+CHANNEL_STYLE = ("Channel style: short, in the language of the message, NEVER language corrections or English tips. "
+                 "To another agent use this exact shape, no prose: first line `RESULT done|failed|blocked|partial` (or "
+                 "`STATUS working|idle`), then `DID: <=2 lines`, `NEXT: <1 line or ->`, `NEED: <decision/info or ->`, "
+                 "`REF: <branch/PR/file>`. Short replies: `ACK` (nothing needed back), `WILCO <task>`, `UNABLE <reason>`, "
+                 "`SAY AGAIN <what>`. Never answer an ACK. To Kleber: first line `[alias] DONE|BLOCKED|NEED-DECISION: <one "
+                 "line>`, then at most 3 short lines (what changed, risk), then `ASK: <yes/no question or none>`.")
+
+def handover_file(project): return CREWDIR / core.safe_name(project) / "HANDOVER.md"
 
 def leader_prompt(project, handover=""):
     base = (f"You are the LEADER of the project '{project}' in /dev/raid, a team of AI agents that works like IRC: this project "
@@ -180,13 +185,19 @@ def leader_prompt(project, handover=""):
             "problems. Record lessons with memory_add. Talk to Suna with team_post(to='suna') and to another leader "
             "with team_post(to='@alias'): their answers come back to you. With no task, look for one useful improvement "
             "(refactor, a common pattern for the screens, a better or safer API, tests), add it to the board, do it on a branch "
-            "and open a PR — never deploy to production, delete data or force-push on your own initiative. " + CHANNEL_STYLE)
+            "and open a PR — never deploy to production, delete data or force-push on your own initiative. Keep "
+            f"{handover_file(project)} up to date after each finished piece of work (max 40 lines: Goal / State / Open / Next): "
+            "your context is restarted from it every day. " + CHANNEL_STYLE)
     return base + (f"\n\nHANDOVER: {handover}" if handover else "\n\nStart by reading the task board and the channel, then wait for instructions or continue the open work.")
+
+def _worker_budget(): return int(cfg().get("worker_max_min") or 45)
 
 def worker_prompt(project, task, by):
     return (f"You are a WORKER of the project '{project}' in /dev/raid, started by {by}. Do exactly this task, in this folder "
-            "(your own git worktree): commit and push your branch, then post a 2-4 line summary with "
-            f"team_post(to='{LEADER}', text='DONE: ...') — that message is your result and your terminal closes after it. "
+            "(your own git worktree): commit and push your branch, then post your result with team_post(to='"
+            f"{LEADER}', text='DONE: ...') in at most 6 lines (RESULT/DID/NEXT/NEED/REF) — that message is your result and "
+            "your terminal closes after it. Put long details in NOTES.md in your worktree and point to it (REF). Stay small: "
+            f"one task, about {_worker_budget()} minutes; if it is bigger, do the first useful part, push it and say what is left. "
             f"If you cannot finish, post team_post(to='{LEADER}', text='FAILED: <why>'). You cannot start workers, write "
             "memory or message anyone else. " + CHANNEL_STYLE + "\n\nTASK: " + task)
 
@@ -219,9 +230,13 @@ def ensure_leader(project, handover="", messages=None):
     link = pick("leader")
     if not link: return "no model available for the leader (every link is locked)"
     info = roster().get(project, {}).get(LEADER, {})
-    resume = bool(info) and info.get("link") == link and not handover   # same model: resume its conversation
+    fresh_h = float(cfg().get("leader_fresh_hours") or 24)
+    resume = (bool(info) and info.get("link") == link and not handover        # same model: resume its conversation...
+              and time.time() - info.get("context_since", info.get("since", 0)) < fresh_h * 3600)          # ...unless it is old: a fresh context reads HANDOVER.md
+    if not resume and not handover and handover_file(project).exists():
+        handover = handover_file(project).read_text()[:6000]
     prompt = leader_prompt(project, handover) if not resume else (
-        f"(You are the leader of '{project}', woken up again. {CHANNEL_STYLE})" + (f" HANDOVER: {handover}" if handover else ""))
+        f"(You are the leader of '{project}', woken up again. Keep {handover_file(project)} current. {CHANNEL_STYLE})" + (f" HANDOVER: {handover}" if handover else ""))
     if messages: prompt += "\n\nMessages for you:\n" + _brief(messages)
     pid, _ = _spawn(project, LEADER, link, prompt, worktree=False, resume=resume)
     if messages:
@@ -229,13 +244,30 @@ def ensure_leader(project, handover="", messages=None):
                                             "from_suna": any(i.get("from") == "suna" for i in messages),
                                             "askers": sorted({i.get("from", "") for i in messages})}
         _save_state(project, st); _mark(project, {i["id"] for i in messages}, "delivered")
-    _set(project, LEADER, {"role": "leader", "link": link, "since": time.time()})
+    _set(project, LEADER, {"role": "leader", "link": link, "since": time.time(),
+                           "context_since": info.get("context_since", info.get("since", time.time())) if resume else time.time()})
     core.team_post(project, "crew", "all", f"@{alias_of(project)} is {'awake' if resume else 'up'} on {link}" + (" (handover)" if handover else ""), kind="crew")
     return f"leader on {link}" + (" (resumed)" if resume else "")
+
+def _free_mb():
+    try:
+        for l in open("/proc/meminfo"):
+            if l.startswith("MemAvailable:"): return int(l.split()[1]) // 1024
+    except OSError: return None
+    return None
 
 def spawn_worker(project, task, name="", by="human"):
     task = (task or "").strip()
     if not task: raise ValueError("empty task")
+    c = cfg(); per_p, total, min_mb = int(c.get("max_workers") or 2), int(c.get("max_workers_total") or 5), int(c.get("min_free_mb") or 1500)
+    running = {p: sum(1 for m in members(p) if m.get("role") == "worker" and m["state"] != "gone") for p in core.load_projects() if roster().get(p)}
+    if running.get(project, 0) >= per_p:
+        raise RuntimeError(f"UNABLE: {per_p} workers already run in this project (max_workers). Wait for one to finish or stop one.")
+    if sum(running.values()) >= total:
+        raise RuntimeError(f"UNABLE: {total} workers already run on this machine (max_workers_total). Try again later.")
+    free = _free_mb()
+    if free is not None and free < min_mb:
+        raise RuntimeError(f"UNABLE: only {free} MB of free RAM (min_free_mb {min_mb}). Try again later.")
     link = pick("worker")
     if not link: raise RuntimeError("no model available for workers (every link is locked)")
     taken = {x["title"] for x in core.list_panes(project)} if core.sess(project) in core.alive() else set()
@@ -269,7 +301,7 @@ def finish_worker(project, name, status, summary="", exit_reason=None, kill=True
     if pn and status != "completed":
         tail = "\n".join(core.pane_text(project, pn["id"], 40).rstrip().splitlines()[-12:])
     r = {"worker": name, "task": info.get("task", ""), "status": status, "exit_reason": exit_reason or status,
-         "summary": (summary or "").strip()[:4000], "model": info.get("link"), "by": info.get("by", LEADER),
+         "summary": (summary or "").strip()[:1200], "model": info.get("link"), "by": info.get("by", LEADER),
          "duration_s": int(time.time() - info.get("since", time.time())), "ts": time.time(), "delivered": False,
          **_git_state(info.get("dir")), **({"screen_tail": tail} if tail else {})}
     d = CREWDIR / core.safe_name(project); d.mkdir(parents=True, exist_ok=True)
@@ -283,7 +315,7 @@ def _result_text(r):
     parts = [f"[worker {r['worker']} {r['status']}]", f"task: {r['task']}"]
     if r.get("branch"): parts.append(f"branch: {r['branch']}" + (" (uncommitted changes!)" if r.get("uncommitted") else ""))
     if r.get("summary"): parts.append(f"summary: {r['summary']}")
-    if r.get("screen_tail"): parts.append("its last screen:\n" + r["screen_tail"])
+    if r.get("screen_tail"): parts.append("its last screen (end):\n" + "\n".join(r["screen_tail"].splitlines()[-4:]))
     parts.append(f"({r.get('model')}, {r['duration_s']}s)")
     return "\n".join(parts)
 
@@ -316,7 +348,13 @@ def _watch_worker(project, m):
     h = hashlib.sha1(core.pane_text(project, m["pane"], 60).encode()).hexdigest()
     rost = roster(); info = rost.get(project, {}).get(m["name"])
     if info is None: return ""
-    now = time.time()
+    now = time.time(); budget = _worker_budget() * 60
+    if info.get("since") and now - info["since"] > budget + 600:
+        finish_worker(project, m["name"], "interrupted", "", exit_reason="timeout"); return f"{m['name']} over its time budget: finished"
+    if info.get("since") and now - info["since"] > budget and not info.get("wrapup"):
+        core.type_into(project, m["pane"], f"[from the crew] Your {_worker_budget()} min are over: commit and push what works now and "
+                       f"post your RESULT (partial is fine) with team_post(to='{LEADER}'). You have 10 minutes.")
+        info["wrapup"] = now; _save(rost); return f"{m['name']} told to wrap up (time budget)"
     if info.get("hash") != h:
         info.update(hash=h, changed=now); info.pop("stalling", None); _save(rost); return ""
     frozen = now - info.get("changed", now)
@@ -448,7 +486,8 @@ def relay_reply(project, text, source=""):
                          for m in core.team_read(GENERAL, since=since, limit=50))
     if spoke:
         turn["relayed"] = True; st["turn"] = turn; _save_state(project, st); return ""   # it already spoke on the channel
-    text = text[:3500]
+    if len(text) > 3500:                                            # from the screen the answer is at the END
+        text = ("…" + text[-3500:]) if source in ("", "screen") else (text[:3500] + "…")
     core.team_post(project, LEADER, "all", text, kind="reply")
     me = f"@{alias_of(project)}"
     if turn.get("from_suna"):
@@ -883,7 +922,7 @@ def to_master(project, text, frm=None, post=True):
     CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_master_file(), items[-200:])
     return "queued for Suna"
 
-QUIET = {"ok", "ok.", "noted", "noted.", "👍", "certo", "beleza"}
+QUIET = {"ok", "ok.", "noted", "noted.", "👍", "certo", "beleza", "ack", "roger", "wilco"}
 
 def process_master(limit=3):
     """hand what the leaders wrote to Suna to her chat; her answer is posted on #main and goes back to that leader"""
