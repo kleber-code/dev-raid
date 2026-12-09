@@ -87,6 +87,44 @@ list, /commands); privileged PC workers (`raidpoint node`, needs `[node] folders
 4. `request_privilege` + `/allow` + the PC node (outbound connection, privileged workers, grant dies with the worker).
 5. Luna as master: her heartbeat and `@` wake, using these tools.
 
+## Team and review (`raidpoint/review.py`)
+
+- **Typed reports**: a worker ends with `task_report(status=done|partial|failed|blocked, result, evidence=[...],
+  verdict?, changes?, next?)`. The old `team_post(to='Lead', text='DONE: ...' / 'FAILED: ...')` still works. Every
+  result also gets the **diffstat of the worker branch** (`git diff --stat <base>...<branch>`, base = the project
+  checkout's branch). A worker that exits without reporting gets a report made from its state.
+- **Checks with retry**: `checks` (a list of shell commands) in a project's entry of `projects.json`, or `[crew] checks`
+  as the default. When a worker reports `done` they run in its worktree (`[crew] check_timeout_s`, default 300 per
+  command). A failure is typed back into the worker's terminal (trimmed output) and it goes on, up to
+  `max_check_retries` (default 2); then the result is recorded with the check outcomes (`partial` if still failing).
+- **Review workers**: `spawn_worker(task, review_of=<branch>)` starts a worker that reviews that branch and answers
+  `verdict=approve | changes_requested` + `changes=["file:line — what", ...]`. `[crew] review_mode = "worker"` makes a
+  task marked done get a review worker on the branch named in its result (instead of going to Luna).
+- **Variants**: `spawn_worker(task, variants=2|3)` (or `crew.spawn_variants`) starts that many workers on the same task
+  with different hints (A as asked, B minimal change, C thorough/structural), grouped by a group id.
+  `worker_control(action='compare', group=...)` shows branch, files, +/- lines, summary and status per variant;
+  `action='pick'` keeps the winner and stops the others and removes their worktrees (branches are never deleted).
+- **Web app**: worker result cards have **Diff** (`GET /api/diff?project=&branch=`, capped at 400 KB) and **Compare
+  variants** buttons. Click a diff line to comment: `POST /api/diff-comment` types `file:line — comment` into that
+  worker (or wakes the leader when the worker is gone).
+- **Notifications with Approve / Deny**: `GET /api/notifications` lists pending approval requests and privilege
+  requests (with actions) and recent notices; `POST /api/notify-answer` answers one. The bell in the app turns them on:
+  while the page is hidden it shows system notifications with Approve / Deny buttons that answer from the service
+  worker. **Web Push** is wired with VAPID signed in pure stdlib (ECDSA P-256 written out in `raidpoint/webpush.py`,
+  checked against the RFC 6979 test vector): `GET /api/push-key`, `POST /api/push-subscribe`, and the web server pushes
+  when something new waits. What is missing: **payload encryption** (RFC 8291 needs AES-GCM, not in the stdlib), so
+  pushes are empty and the service worker fetches `/api/notifications` with the session cookie; if that cookie has
+  expired the notification says only "Something waits for you". Push needs https and a browser with a push service; it
+  was tested with a fake push endpoint, not yet against a real browser push service.
+- **GitHub triggers** (from `crew watch`, at most every 5 min, needs `gh`): in each crew project, an open issue labelled
+  `raid` becomes a task on the board (once), and a failed CI run on `main` (`[crew] github_ci_branch`) of the last 24 h
+  becomes a task and wakes the leader (dedupe by run id). `[crew] github_triggers = false` or a project's
+  `"github": false` turns it off.
+
+Credit: the ideas of variants ("run a task ×2 or ×3 and keep the best diff"), review workers and GitHub triggers come
+from [open-mercato/cezar](https://github.com/open-mercato/cezar) (MIT); no code was copied. The Approve / Deny push
+idea comes from Codeman.
+
 ## Auto-update on push
 
 Push to GitHub and the VPS follows by itself:
