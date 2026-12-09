@@ -4,16 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>/dev/raid terminal</title>
-  <script type="module" crossorigin src="./term-B5sQw18W.js"></script>
-  <link rel="stylesheet" crossorigin href="./term-C0wMJ1b6.css">
+  <script type="module" crossorigin src="./term-CaRbzn8o.js"></script>
+  <link rel="stylesheet" crossorigin href="./term-BCt0TnyJ.css">
 </head>
 <body>
 <div id="term"></div>
 <div id="status" class="status">connecting…</div>
 <div id="keys" class="keys" hidden>
-  <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="ctrl" id="ctrl">Ctrl</button>
-  <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
-  <button data-k="ctrl-c">^C</button><button data-k="enter">⏎</button>
+  <button type="button" data-k="esc">Esc</button><button type="button" data-k="tab">Tab</button>
+  <button type="button" data-k="ctrl" id="ctrl" aria-pressed="false">Ctrl</button>
+  <button type="button" data-k="left" data-repeat="1" aria-label="left">←</button><button type="button" data-k="down" data-repeat="1" aria-label="down">↓</button>
+  <button type="button" data-k="up" data-repeat="1" aria-label="up">↑</button><button type="button" data-k="right" data-repeat="1" aria-label="right">→</button>
+  <button type="button" data-k="ctrl-c" aria-label="Ctrl C">^C</button><button type="button" data-k="enter" class="enter" aria-label="Enter">⏎</button>
 </div>
 </body>
 </html>
