@@ -8,13 +8,14 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, ListItem, ListView, OptionList, RichLog,
-                             Static, TabbedContent, TabPane)
+from textual.widgets import (Button, ContentSwitcher, DataTable, Footer, Header, Input, Label, OptionList, RichLog, Static,
+                             Tree)
 
 from . import core
 from .tui import WORKER
 
 AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agent", "raidpoint", "ollama"}
+SECTIONS = [("agents", "Agents"), ("tasks", "Tasks"), ("team", "Team"), ("deploys", "Deploys")]
 ICON = {"todo": "·", "doing": "…", "done": "✓", "blocked": "!"}
 STATE_STYLE = {"todo": "", "doing": "yellow", "done": "green", "blocked": "red",
                "ativa": "green", "construindo": "yellow", "falhou": "red", "substituida": "grey50"}
@@ -88,9 +89,8 @@ class Raid(App):
     TITLE = "/dev/raid"
     CSS = """
     Screen { background: $surface; }
-    #side { width: 26; border-right: solid $primary-darken-2; }
-    #side Label.head { color: $text-muted; text-style: bold; padding: 0 1; }
-    #projects { background: $surface; }
+    #nav { width: 30; border-right: solid $primary-darken-2; background: $surface; padding: 0 1; }
+    #title { height: 1; text-style: bold; margin-bottom: 1; }
     #main { padding: 0 1; }
     #info { height: 1; text-style: bold; }
     #banner { height: 1; background: $warning; color: $background; text-style: bold; display: none; }
@@ -123,10 +123,10 @@ class Raid(App):
         Binding("A", "approvals", "Approvals"),
         Binding("[", "move_project(-1)", "Prev project", show=False),
         Binding("]", "move_project(1)", "Next project", show=False),
-        Binding("1", "tab('agents')", "Agents", show=False),
-        Binding("2", "tab('tasks')", "Tasks", show=False),
-        Binding("3", "tab('team')", "Team", show=False),
-        Binding("4", "tab('deploys')", "Deploys", show=False),
+        Binding("1", "section('agents')", "Agents", show=False),
+        Binding("2", "section('tasks')", "Tasks", show=False),
+        Binding("3", "section('team')", "Team", show=False),
+        Binding("4", "section('deploys')", "Deploys", show=False),
         Binding("q", "quit", "Quit"),
     ]
     # which actions show in the footer on which tab
@@ -139,30 +139,29 @@ class Raid(App):
         self.deploys, self.deploys_err, self.deploys_t = {}, {}, {}
         self._team_last = 0.0
         self._rebuilding = False; self._paints = 0
-        self._focus_ok = False                                 # the first TabActivated (on mount) must not steal the focus
+        self.section = "agents"; self._proj_nodes = {}; self._sec_leaves = {}
 
     # ---------------- layout
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         with Horizontal():
-            with Vertical(id="side"):
-                yield Label("PROJECTS", classes="head")
-                yield ListView(id="projects")
+            tree = Tree("projects", id="nav"); tree.show_root = False; tree.auto_expand = False
+            yield tree
             with Vertical(id="main"):
                 yield Static(id="info")
                 yield Static(id="banner")
-                with TabbedContent(id="tabs"):
-                    with TabPane("Agents", id="agents"):
+                with ContentSwitcher(id="sections", initial="agents"):
+                    with Vertical(id="agents"):
                         yield Static("", id="empty-agents")
                         yield DataTable(id="agents-t", cursor_type="row", zebra_stripes=True)
-                    with TabPane("Tasks", id="tasks"):
+                    with Vertical(id="tasks"):
                         yield Static(id="night")
                         yield Static("", id="empty-tasks")
                         yield DataTable(id="tasks-t", cursor_type="row", zebra_stripes=True)
-                    with TabPane("Team", id="team"):
+                    with Vertical(id="team"):
                         yield RichLog(id="teamlog", wrap=True, markup=False, auto_scroll=True)
                         yield Input(id="teamin", placeholder="Press i to write · Enter sends · @name for one agent · Esc leaves")
-                    with TabPane("Deploys", id="deploys"):
+                    with Vertical(id="deploys"):
                         yield Static("", id="empty-deploys")
                         yield DataTable(id="deploys-t", cursor_type="row", zebra_stripes=True)
         yield Footer()
@@ -173,9 +172,8 @@ class Raid(App):
         self.query_one("#tasks-t").add_columns("", "Task", "Status", "Who")
         self.query_one("#deploys-t").add_columns("Version", "State", "When", "Message")
         self.reload(); self.set_interval(2, self.reload)
-        self.query_one("#projects").focus()
-        self.call_after_refresh(self.refresh_bindings)          # footer: only the current tab's keys
-        self.call_after_refresh(lambda: setattr(self, "_focus_ok", True))
+        self.query_one("#nav").focus()
+        self.call_after_refresh(self.refresh_bindings)          # footer: only the current section's keys
 
     # ---------------- data
     def projects(self):
@@ -209,16 +207,8 @@ class Raid(App):
     def _apply(self, p, sig, d, plan):
         if p != self.proj and self.proj is not None and any(n == self.proj for n, _ in sig):
             return self.reload()                            # the user switched project meanwhile: gather that one
-        lv = self.query_one("#projects", ListView)
         if sig != self._proj_sig:
-            self._proj_sig = sig; self._rebuilding = True; lv.clear()
-            for n, alive in sig:
-                lv.append(ListItem(Label(Text.assemble(("● " if alive else "○ ", "green" if alive else "grey50"), n)), name=n))
-            names = [n for n, _ in sig]
-            def done():
-                if p in names: lv.index = names.index(p)
-                self._rebuilding = False
-            self.call_after_refresh(done)
+            self._proj_sig = sig; self.proj = p; self._build_tree(sig)
         self.proj = p
         pl = " · ".join(f"{lbl} {plan[k]['used_percentage']:.0f}%" for k, lbl in (("five_hour", "5h"), ("seven_day", "7d"))
                         if isinstance(plan.get(k), dict) and plan[k].get("used_percentage") is not None)
@@ -240,7 +230,7 @@ class Raid(App):
         if d["reqs"]:
             b.update(f" {len(d['reqs'])} request(s) from agents waiting for you — press A to answer "); b.add_class("show")
         else: b.remove_class("show")
-        self.fill_agents(); self.fill_tasks(); self.fill_team()
+        self.fill_agents(); self.fill_tasks(); self.fill_team(); self._counts()
         if d["app"]:
             if time.time() - self.deploys_t.get(d["app"], 0) > 30:
                 self.deploys_t[d["app"]] = time.time(); self.load_deploys(p, d["app"])
@@ -307,7 +297,8 @@ class Raid(App):
         self._fill("#deploys-t", rows, "#empty-deploys", "loading…" if rs is None else "No releases yet.")
 
     # ---------------- helpers
-    def tab_id(self): return self.query_one("#tabs", TabbedContent).active
+    def tab_id(self): return self.section
+
     def selected(self, table_id):
         t = self.query_one(table_id, DataTable)
         if not t.row_count: return None
@@ -315,29 +306,92 @@ class Raid(App):
         except Exception: return None
 
     def check_action(self, action, parameters):
-        for tab, acts in self.TAB_ACTIONS.items():
-            if action in acts: return self.tab_id() == tab              # Textual 8: False hides the key, None only dims it
+        for sec, acts in self.TAB_ACTIONS.items():
+            if action in acts: return self.section == sec                # Textual 8: False hides the key, None only dims it
         if action == "approvals": return bool(self.d.get("reqs"))
         return True
 
-    @on(TabbedContent.TabActivated)
-    def tab_changed(self, e):
+    # ---------------- the sidebar tree: projects, each with its sections
+    def _sec_label(self, name, sec, title):
+        n = 0
+        if name == self.proj and self.d:
+            if sec == "agents": n = len([x for x in self.d.get("panes", []) if x.get("agent")])
+            elif sec == "tasks": n = len([x for x in self.d.get("tasks", []) if x["status"] in ("todo", "doing")])
+        return Text(f"{title} ({n})" if n else title)
+
+    def _build_tree(self, sig):
+        tree = self.query_one("#nav", Tree); self._rebuilding = True
+        tree.clear(); self._proj_nodes, self._sec_leaves = {}, {}
+        for n, alive in sig:
+            node = tree.root.add(Text.assemble(("● " if alive else "○ ", "green" if alive else "grey50"), n),
+                                 data=("proj", n, None), expand=(n == self.proj))
+            self._proj_nodes[n] = node
+            for sec, title in SECTIONS:
+                self._sec_leaves[(n, sec)] = node.add_leaf(self._sec_label(n, sec, title), data=("sec", n, sec))
+        def done():
+            leaf = self._sec_leaves.get((self.proj, self.section))
+            if leaf is not None: tree.move_cursor(leaf)
+            self._rebuilding = False
+        self.call_after_refresh(done)
+
+    def _counts(self):
+        for sec, title in SECTIONS:
+            leaf = self._sec_leaves.get((self.proj, sec))
+            if leaf is not None: leaf.set_label(self._sec_label(self.proj, sec, title))
+
+    def _show(self, name, sec, target=None):
+        """make `name`/`sec` current. Switching project collapses the old one and expands the new one; that shifts the
+        rows of the tree, so the cursor is put back on `target` (default: the section's leaf) once it has redrawn."""
+        if sec and sec != self.section:
+            self.section = sec; self.query_one("#sections", ContentSwitcher).current = sec
+        if name != self.proj:
+            self._rebuilding = True
+            old = self._proj_nodes.get(self.proj)
+            if old is not None: old.collapse()
+            self.proj = name; self.d = {}; self._team_last = 0.0; self.query_one("#teamlog", RichLog).clear()
+            node = self._proj_nodes.get(name)
+            if node is not None: node.expand()
+            def done():
+                t = target if target is not None else self._sec_leaves.get((name, self.section))
+                if t is not None: self.query_one("#nav", Tree).move_cursor(t)
+                self._rebuilding = False
+            self.call_after_refresh(done)
+            self.reload()
         self.refresh_bindings()
-        if not self._focus_ok: return
-        t = {"agents": "#agents-t", "tasks": "#tasks-t", "team": "#teamlog", "deploys": "#deploys-t"}.get(self.tab_id())
-        if t: self.query_one(t).focus()
 
-    @on(ListView.Highlighted, "#projects")
-    def project_changed(self, e):
-        if self._rebuilding: return
-        if e.item is not None and e.item.name != self.proj:
-            self.proj = e.item.name; self._team_last = 0.0; self.query_one("#teamlog", RichLog).clear(); self.load_project()
+    @on(Tree.NodeHighlighted, "#nav")
+    def nav_moved(self, e):
+        if self._rebuilding or not e.node.data: return
+        kind, name, sec = e.node.data
+        self._show(name, sec, target=e.node)
 
-    def action_tab(self, tab): self.query_one("#tabs", TabbedContent).active = tab
+    @on(Tree.NodeSelected, "#nav")
+    def nav_enter(self, e):
+        if not e.node.data: return
+        kind, name, sec = e.node.data
+        if kind == "proj":                                       # Enter on a project: go to its current section
+            leaf = self._sec_leaves.get((name, self.section))
+            if leaf is not None: self.query_one("#nav", Tree).move_cursor(leaf)
+            return
+        self.focus_section()
+
+    def focus_section(self):
+        w = {"agents": "#agents-t", "tasks": "#tasks-t", "team": "#teamin", "deploys": "#deploys-t"}[self.section]
+        target = self.query_one(w)
+        if getattr(target, "display", True): target.focus()
+
+    def action_section(self, sec):
+        self._show(self.proj, sec)
+        leaf = self._sec_leaves.get((self.proj, sec))
+        if leaf is not None: self._rebuilding = True; self.query_one("#nav", Tree).move_cursor(leaf); self.call_after_refresh(setattr, self, "_rebuilding", False)
+
+    def action_tab(self, tab): self.action_section(tab)
 
     def action_move_project(self, step):
-        lv = self.query_one("#projects", ListView); n = len(lv.children)
-        if n: lv.index = ((lv.index or 0) + step) % n
+        names = list(self._proj_nodes)
+        if not names: return
+        i = (names.index(self.proj) + step) % len(names) if self.proj in names else 0
+        self._show(names[i], self.section)
 
     # ---------------- agents
     @on(DataTable.RowSelected, "#agents-t")
@@ -392,7 +446,7 @@ class Raid(App):
     # ---------------- tasks
     @work
     async def action_add_task(self):
-        self.action_tab("tasks")
+        self.action_section("tasks")
         t = await self.push_screen_wait(Ask("New task for the agents", 'e.g. "fix the login page on mobile"'))
         if t:
             core.task_add(self.proj, t, core.HUMAN)
@@ -417,7 +471,7 @@ class Raid(App):
 
     @work
     async def action_night(self):
-        self.action_tab("tasks")
+        self.action_section("tasks")
         p = self.proj; pn = next((x for x in self.d.get("panes", []) if x["title"] == WORKER), None)
         if pn:
             if await self.push_screen_wait(Confirm("Stop the night shift? Agents already working keep going.")):
@@ -433,11 +487,11 @@ class Raid(App):
 
     # ---------------- team
     def action_write(self):
-        self.action_tab("team"); self.query_one("#teamin").focus()
+        self.action_section("team"); self.query_one("#teamin").focus()
 
     def on_key(self, e):
-        if e.key == "escape" and self.focused is self.query_one("#teamin"):
-            self.query_one("#teamlog").focus(); e.stop()
+        if e.key == "escape" and self.focused is not None and self.focused is not self.query_one("#nav") and self.screen is self.screen_stack[0]:
+            self.query_one("#nav").focus(); e.stop()                  # Esc: back to the sidebar
 
     @on(Input.Submitted, "#teamin")
     def send(self, e):

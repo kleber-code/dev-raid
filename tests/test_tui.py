@@ -63,13 +63,30 @@ class TUI(unittest.TestCase):
 
     def test_switch_project_start_it_and_open_an_agent(self):
         async def steps(app, pilot):
-            app.query_one("#projects").focus(); await pilot.press("down"); await pilot.pause(0.5)
+            await pilot.press("]"); await pilot.pause(0.5)
             self.assertEqual(app.proj, "beta"); self.assertFalse(app.d["on"])
-            app.query_one("#agents-t").focus()
             await pilot.press("n"); await pilot.pause(); await pilot.press("enter"); await pilot.pause()   # Sleeper
             await pilot.press("enter"); await pilot.pause()                                               # no first task
             await pilot.pause(1.0)
             self.assertTrue(app.d["on"]); self.assertIn("Sleeper", [p["title"] for p in app.d["panes"]])
+        self.run_app(steps)
+
+    def test_sidebar_tree_walks_projects_and_sections(self):
+        async def steps(app, pilot):
+            tree = app.query_one("#nav")
+            self.assertIs(app.focused, tree); self.assertEqual((app.proj, app.section), ("alpha", "agents"))
+            await pilot.press("down"); await pilot.pause(0.3); self.assertEqual(app.section, "tasks")
+            await pilot.press("down", "down"); await pilot.pause(0.3); self.assertEqual(app.section, "deploys")
+            await pilot.press("down"); await pilot.pause(0.6)                       # next item: the project 'beta'
+            self.assertEqual(app.proj, "beta")
+            await pilot.press("up"); await pilot.pause(0.6); self.assertEqual(app.proj, "alpha")
+            self.assertEqual(app.query_one("#nav").cursor_node.data[0], "proj")       # on the project 'alpha' itself
+            await pilot.press("down"); await pilot.pause(0.3); self.assertEqual(app.section, "agents")
+            await pilot.press("enter"); await pilot.pause(0.3)
+            self.assertEqual(app.focused.id, "agents-t")                            # Enter: into the list
+            await pilot.press("escape"); await pilot.pause(0.2); self.assertIs(app.focused, tree)   # Esc: back
+            core.task_add("alpha", "write docs"); app.reload(); await pilot.pause(0.6)
+            self.assertEqual(str(app._sec_leaves[("alpha", "tasks")].label), "Tasks (1)")     # live counts in the sidebar
         self.run_app(steps)
 
     def test_approvals_banner_and_answer(self):
