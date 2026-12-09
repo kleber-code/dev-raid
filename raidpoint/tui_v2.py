@@ -31,7 +31,8 @@ KEYS_TEXT = """KEYS
 
   Ctrl+P          find anything: projects, terminals, actions, themes
   Ctrl+X          the action menu (shows its keys)
-  Alt+↑ / Alt+↓   previous / next project          Alt+1..9  jump to a project
+  Alt+↑ / Alt+↓   previous / next buffer (also Alt+←/→, F5/F6)   Ctrl+X 1..9  jump to buffer N
+  Alt+A           jump to the next buffer with news ([Act: ...] in the status bar)
   Tab             message box → activity → projects
   Enter (activity) open that leader / worker / terminal in the split panel
   In a terminal   everything you type goes to the agent · Esc Esc or Ctrl+X back
@@ -80,27 +81,28 @@ class Raid(App):
     CSS = """
     Screen { background: $background; }
     #bar { height: 1; background: $panel; color: $text; padding: 0 1; }
-    #projects { width: 24; background: $surface; border-right: solid $panel-lighten-1; }
-    #projects > ListItem { padding: 0 1; height: 1; background: $surface; }
-    #projects > ListItem.--highlight { background: $panel-lighten-1; }
-    #projects:focus > ListItem.--highlight { background: $accent 30%; }
+    #projects { width: 20; background: $background; border-right: solid $panel-lighten-2; scrollbar-size-vertical: 0; }
+    #projects > ListItem { padding: 0 1; height: 1; background: $background; }
+    #projects > ListItem.--highlight { background: $background; }
+    #projects:focus > ListItem.--highlight { background: $panel; }
     #center { width: 1fr; }
     #banner { height: 1; background: $warning; color: $background; text-style: bold; padding: 0 1; display: none; }
     #banner.show { display: block; }
-    #conv { height: 1fr; background: $background; border: none; padding: 1 2 0 2; scrollbar-size-vertical: 1; }
-    #termpanel { height: 50%; display: none; border-top: solid $accent; }
+    #conv { height: 1fr; background: $background; border: none; padding: 0 1; scrollbar-size-vertical: 1; }
+    #termpanel { height: 50%; display: none; border-top: hkey $accent; }
     #termpanel.show { display: block; }
     #termbar { height: 1; background: $panel; color: $text-muted; padding: 0 1; }
     #term { height: 1fr; border: none; padding: 0 1; background: $background; }
-    #term:focus { background: $background; }
-    #input { dock: bottom; height: 3; margin: 1 2 1 2; border: round $panel-lighten-2; background: $surface; }
-    #input:focus { border: round $accent; }
-    #activity { width: 30; background: $surface; border-left: solid $panel-lighten-1; }
-    #activity > ListItem { padding: 0 1; height: auto; background: $surface; }
-    #activity > ListItem.--highlight { background: $panel-lighten-1; }
-    #activity:focus > ListItem.--highlight { background: $accent 30%; }
+    #status { height: 1; background: $panel; color: $text; padding: 0 1; }
+    #input { height: 1; border: none; padding: 0 1; background: $background; }
+    #input:focus { border: none; background: $background; }
+    #activity { width: 22; background: $background; border-left: solid $panel-lighten-2; scrollbar-size-vertical: 0; }
+    #activity > ListItem { padding: 0 1; height: 1; background: $background; }
+    #activity > ListItem.--highlight { background: $background; }
+    #activity:focus > ListItem.--highlight { background: $panel; }
+    Footer { display: none; }
     Screen.compact #activity { display: none; }
-    Screen.compact #projects { width: 100%; }
+    Screen.compact #projects { width: 100%; border-right: none; }
     Screen.compact #center { display: none; }
     Screen.compact.reading #projects { display: none; }
     Screen.compact.reading #center { display: block; }
@@ -109,6 +111,11 @@ class Raid(App):
         Binding("ctrl+x", "leader", "menu", priority=True),
         Binding("alt+up", "move(-1)", "prev project", priority=True),
         Binding("alt+down", "move(1)", "next project", priority=True),
+        Binding("alt+left", "move(-1)", show=False, priority=True),
+        Binding("alt+right", "move(1)", show=False, priority=True),
+        Binding("f5", "move(-1)", show=False, priority=True),
+        Binding("f6", "move(1)", show=False, priority=True),
+        Binding("alt+a", "next_active", "next active", priority=True),
         Binding("ctrl+up", "move(-1)", show=False, priority=True),
         Binding("ctrl+down", "move(1)", show=False, priority=True),
         *[Binding(f"alt+{i}", f"jump({i - 1})", show=False, priority=True) for i in range(1, 10)],
@@ -120,6 +127,7 @@ class Raid(App):
         super().__init__()
         self.channel = crew.GENERAL; self.rows = []; self.act = {}; self._last = {}; self._seen = {}
         self._seq = 0; self._painted = 0; self._sig = None; self._act_sig = None; self.term_pid = None; self._esc = None
+        self._viewed = {}; self._hot = {}
         try: self.theme = (core.load_config().get("tui") or {}).get("theme") or "catppuccin-mocha"
         except Exception: self.theme = "textual-dark"
 
@@ -140,11 +148,13 @@ class Raid(App):
                 with Vertical(id="termpanel"):
                     yield Static(id="termbar")
                     yield PaneView("", "", id="term")
-                yield Input(id="input", placeholder="message the leader · @alias · /help · Ctrl+X menu · Ctrl+P find")
+                yield Static(id="status")
+                yield Input(id="input", placeholder="type to talk · @alias · /help · Ctrl+X menu · Ctrl+P find · F1 keys")
             yield ListView(id="activity")
         yield Footer()
 
     def on_mount(self):
+        self._start = time.time() - 3600                      # news from the last hour counts as unread at start
         self.reload(); self.set_interval(2, self.reload); self.set_interval(0.4, self.refresh_term)
         self.query_one("#input").focus(); self._compact()
 
@@ -158,6 +168,10 @@ class Raid(App):
     @work(thread=True, group="gather")
     def _gather(self, ch, seq):
         rows = crew.overview()
+        for special in SPECIAL:
+            last = core.team_read(special, limit=1)
+            rows_last = last[-1] if last else None
+            self._hot.setdefault("_special", {})[special] = (rows_last["ts"], rows_last["from"]) if rows_last else (0, "")
         new = crew.feed(ch, since=self._last.get(ch, 0))
         act = crew.activity(ch) if ch not in SPECIAL else {}
         reqs = len(core.pending_requests()) + len(crew.privileges("pending"))
@@ -167,19 +181,29 @@ class Raid(App):
     def _apply(self, seq, ch, rows, new, act, reqs, plan):
         if seq < self._painted or ch != self.channel: return
         self._painted = seq; self.rows = rows; self.act = act
-        # top bar
-        pl = " · ".join(f"{lbl} {plan[k]['used_percentage']:.0f}%" for k, lbl in (("five_hour", "5h"), ("seven_day", "7d"))
-                        if isinstance(plan.get(k), dict) and plan[k].get("used_percentage") is not None)
-        acc = self.c("accent")
-        if ch == crew.GENERAL: where = Text.assemble(("#main ", f"bold {acc}"), ("you, Suna and every leader — type to talk to Suna", "dim"))
-        elif ch == crew.DEPLOY: where = Text.assemble(("#deploy ", f"bold {acc}"), ("every deploy of every app", "dim"))
+        # title bar: the topic of the buffer (WeeChat)
+        if ch == crew.GENERAL: topic = "you, Suna and every leader · type to talk to Suna · @alias wakes a leader"
+        elif ch == crew.DEPLOY: topic = "every deploy of every app · /redeploy @x · /log @x"
         else:
+            topic = f"{ch}" + (f" · app {act['app']}" if act.get("app") else "") + " · type to talk to its leader (it wakes up)"
+        self.query_one("#bar", Static).update(Text.assemble((f"#{self._bufname(ch)} ", f"bold {self.c('accent')}"), (topic, "")))
+        # status bar (WeeChat): [time] [n:#buffer] [leader] [tasks] [Act: ...] [plan]
+        pl = " ".join(f"{lbl}:{plan[k]['used_percentage']:.0f}%" for k, lbl in (("five_hour", "5h"), ("seven_day", "7d"))
+                      if isinstance(plan.get(k), dict) and plan[k].get("used_percentage") is not None)
+        idx = (self._chans.index(ch) + 1) if ch in getattr(self, "_chans", []) else 0
+        seg = [Text.assemble(("[", "dim"), time.strftime("%H:%M"), ("] ", "dim")),
+               Text.assemble(("[", "dim"), (f"{idx}:", ""), (f"#{self._bufname(ch)}", f"bold {self.c('accent')}"), ("] ", "dim"))]
+        if act:
             ld = act.get("leader", {})
-            where = Text.assemble((f"#{act.get('alias', ch)} ", f"bold {acc}"), (ch, ""),
-                                  (f"  ·  @{act.get('alias', ch)} {ld.get('state', '?')}" + (f" ({ld['model'].split(':')[-1]})" if ld.get("model") else ""), "dim"),
-                                  (f"  ·  {len(act.get('workers', []))} workers" if act.get("workers") else "", "dim"),
-                                  (f"  ·  app {act['app']}" if act.get("app") else "", "dim"))
-        self.query_one("#bar", Static).update(Text.assemble(("/dev/raid ", "bold"), "▸ ", where, (f"   {pl}" if pl else "", "dim")))
+            seg.append(Text.assemble(("[", "dim"), (f"@{act['alias']} ", "bold"), ({"none": "asleep", None: "asleep"}.get(ld.get("state"), ld.get("state")), self.c({"working": "warning", "idle": "success"}.get(ld.get("state"), "text-muted"))),
+                                     (f"·{ld['model'].split(':')[-1]}" if ld.get("model") else "", "dim"), ("] ", "dim")))
+            if act.get("tasks"): seg.append(Text.assemble(("[", "dim"), f"{len(act['tasks'])} tasks", ("] ", "dim")))
+        hot = self._hotlist(rows)
+        if hot:
+            seg.append(Text.assemble(("[Act: ", "dim"), *[(f"{n}{',' if i < len(hot) - 1 else ''}", f"bold {self.c('accent' if hi else 'text')}") for i, (n, hi) in enumerate(hot)], ("] ", "dim")))
+        if pl: seg.append(Text(f"[{pl}]", style="dim"))
+        self.query_one("#status", Static).update(Text.assemble(*seg))
+        self.query_one("#input", Input).placeholder = f"[#{self._bufname(ch)}]  type to talk · @alias · /help · Ctrl+X menu · Ctrl+P find · F1 keys"
         # banner
         b = self.query_one("#banner", Static)
         if reqs: b.update(f" {reqs} waiting for you — Ctrl+X a "); b.add_class("show")
@@ -193,74 +217,108 @@ class Raid(App):
         prev = self._seen.get(ch)
         for c in new:
             conv.write(self.card(c, prev)); prev = c; self._last[ch] = c["ts"]
-        self._seen[ch] = prev
+        self._seen[ch] = prev; self._viewed[ch] = time.time()
         # activity
         self._paint_activity(act)
 
+    def _bufname(self, ch):
+        return "main" if ch == crew.GENERAL else "deploy" if ch == crew.DEPLOY else crew.alias_of(ch)
+
+    def _last_of(self, rows, ch):
+        if ch in SPECIAL: return (self._hot.get("_special", {}).get(ch) or (0, ""))[0]
+        return next((r["last_ts"] for r in rows if r["project"] == ch), 0)
+
+    def _hotlist(self, rows):
+        """buffers with news since you last looked (WeeChat's [Act: ...]): (number, is it for you?)"""
+        out = []
+        for i, ch in enumerate(getattr(self, "_chans", []), 1):
+            if ch == self.channel: continue
+            last = self._last_of(rows, ch)
+            if last and last > self._viewed.get(ch, self._start):
+                out.append((i, ch in SPECIAL and ch == crew.GENERAL))
+        return out
+
     def _paint_projects(self, rows):
-        chans = [(crew.GENERAL, "main", "", 0), (crew.DEPLOY, "deploy", "", 0)] + [
-            (r["project"], r["alias"], r["leader"], r["open"]) for r in rows]
-        sig = tuple((c, l, o) for c, _, l, o in chans) + (self.channel,)
+        chans = [(crew.GENERAL, "main", ""), (crew.DEPLOY, "deploy", "")] + [(r["project"], r["alias"], r["leader"]) for r in rows]
+        self._chans = [c for c, *_ in chans]
+        unread = {c for c in self._chans if c != self.channel and self._last_of(rows, c) > self._viewed.get(c, self._start)}
+        sig = tuple((c, l, c in unread) for c, _, l in chans) + (self.channel,)
         if sig == self._sig: return
-        self._sig = sig; lv = self.query_one("#projects", ListView); lv.clear(); self._chans = [c for c, *_ in chans]
-        for c, name, leader, opn in chans:
-            dot, col = {"working": ("◆", "warning"), "idle": ("●", "success"), "asleep": ("○", "text-muted")}.get(leader, (" ", "text-muted"))
-            if c in SPECIAL: dot, col = "#", "accent"
-            t = Text.assemble((f"{dot} ", self.c(col)), (name, "bold" if c == self.channel else ""),
-                              (f"  {opn}" if opn else "", self.c("text-muted")))
+        self._sig = sig; lv = self.query_one("#projects", ListView); lv.clear()
+        for i, (c, name, leader) in enumerate(chans, 1):
+            cur = c == self.channel
+            mark = {"working": "◆", "idle": "●", "asleep": "·"}.get(leader, " ") if c not in SPECIAL else " "
+            mcol = self.c({"working": "warning", "idle": "success"}.get(leader, "text-muted"))
+            style = f"bold reverse {self.c('accent')}" if cur else (f"bold {self.c('accent')}" if c in unread else "")
+            t = Text.assemble((f"{i:>2}.", "dim" if not cur else style), (mark, mcol), (f"{name}", style))
             lv.append(ListItem(Label(t), name=c))
         if self.channel in self._chans: self.call_after_refresh(lambda: setattr(lv, "index", self._chans.index(self.channel)))
 
+    def action_next_active(self):
+        """Alt+A: the next buffer with news (WeeChat)"""
+        hot = self._hotlist(self.rows)
+        if not hot: return self.notify("no activity elsewhere")
+        self.switch(self._chans[hot[0][0] - 1])
+
     def _paint_activity(self, act):
+        """the nick list (IRC prefixes): @leader, +workers, terminals; the open tasks are in the status bar"""
         items = []
         if act:
             ld = act["leader"]
-            items.append(("h", "LEADER", None))
-            items.append(("lead", f"{'◆' if ld['state'] == 'working' else '●' if ld['state'] == 'idle' else '○'} @{act['alias']}  {ld['state']}"
-                          + (f"\n   {ld['model'].split(':')[-1]}" if ld.get("model") else "") + (f"\n   {ld['queued']} waiting" if ld.get("queued") else ""), ld.get("pane")))
-            if act["workers"]:
-                items.append(("h", "WORKERS", None))
-                for w in act["workers"]:
-                    items.append(("w", f"{'◆' if w['state'] == 'working' else '●'} {w['name']}  {w['model'].split(':')[-1]}\n   {w['task'][:50]}", w["pane"]))
-            if act["terminals"]:
-                items.append(("h", "TERMINALS", None))
-                for x in act["terminals"]: items.append(("t", f"› {x['name']}  {x['cmd']}", x["pane"]))
-            if act["tasks"]:
-                items.append(("h", f"TASKS {len(act['tasks'])}", None))
-                for t in act["tasks"][:8]:
-                    items.append(("task", f"{ {'todo': '·', 'doing': '…', 'blocked': '!'}.get(t['status'], '?')} {t['title'][:60]}", None))
-        sig = tuple((k, l, p) for k, l, p in items)
+            items.append(("lead", f"@{act['alias']}", ld["state"], ld.get("pane")))
+            for w in act["workers"]: items.append(("w", f"+{w['name']}", w["state"], w["pane"]))
+            for x in act["terminals"]: items.append(("t", f" {x['name']}", x["cmd"], x["pane"]))
+        else:
+            items = [("me", " you", "", None), ("m", "@suna", "master", None)] + [
+                ("l", f"@{r['alias']}", r["leader"], None) for r in self.rows if r["leader"] in ("idle", "working")]
+        sig = tuple(items)
         if sig == self._act_sig: return
-        self._act_sig = sig; lv = self.query_one("#activity", ListView); lv.clear(); self._act_items = items
-        muted = self.c("text-muted")
-        for k, label, pid in items:
-            if k == "h": lv.append(ListItem(Label(Text(label, style=f"bold {muted}")), disabled=True)); continue
-            lv.append(ListItem(Label(Text(label)), name=pid or ""))
-        if not items: lv.append(ListItem(Label(Text("pick a project on the left", style=muted)), disabled=True))
+        self._act_sig = sig; lv = self.query_one("#activity", ListView); lv.clear()
+        self._act_items = [(k, f"{n}", pid) for k, n, _, pid in items]
+        for k, nick, state, pid in items:
+            col = self.c({"working": "warning", "idle": "success", "asleep": "text-muted", "master": "secondary"}.get(state, "primary" if k == "w" else "text"))
+            lv.append(ListItem(Label(Text.assemble((nick[:1], f"bold {self.c('success' if nick.startswith('@') else 'warning' if nick.startswith('+') else 'text')}"),
+                                                   (nick[1:18], f"bold {col}" if pid else col))), name=pid or ""))
+        if not items: lv.append(ListItem(Label(Text("no one here", style="dim")), disabled=True))
+
+    NICK_COLORS = ["#f5c2e7", "#cba6f7", "#89b4fa", "#94e2d5", "#a6e3a1", "#f9e2af", "#fab387", "#eba0ac", "#74c7ec", "#b4befe"]
+
+    def nick_color(self, nick):
+        if nick == "you": return self.c("accent")
+        if nick == "suna": return self.c("secondary")
+        import hashlib
+        return self.NICK_COLORS[int(hashlib.md5(nick.encode()).hexdigest(), 16) % len(self.NICK_COLORS)]
 
     def card(self, c, prev):
-        """a conversation card: grouped by author, results/tasks/deploys as one coloured line"""
+        """one chat line, WeeChat style: time │ nick (right-aligned, coloured) │ text — wrapped text stays aligned;
+        system lines, results, tasks and deploys are '--' notices"""
+        import re
+        from rich.table import Table
         t = time.strftime("%H:%M", time.localtime(c["ts"]))
         typ, who = c["type"], c["from"]
-        if typ == "system": return Text(f"  — {c['text']}", style=f"italic {self.c('text-muted')}")
+        g = Table.grid(padding=(0, 1), expand=True)
+        g.add_column(width=5, style="dim", no_wrap=True)
+        g.add_column(width=12, justify="right", no_wrap=True)
+        g.add_column(width=1, style="dim", no_wrap=True)
+        g.add_column(ratio=1, overflow="fold")
+        if typ == "system":
+            g.add_row(t, Text("--", style="dim"), "│", Text(c["text"], style="dim italic")); return g
         if typ in ("result", "deploy", "task"):
             st = c.get("status", "")
             good = st in ("completed", "live", "done"); bad = st in ("failed", "stalled", "blocked")
             col = self.c("success" if good else "error" if bad else "warning")
-            icon = "✓" if good else "✗" if bad else "…"
             first, _, rest = c["text"].partition("\n")
-            first = __import__("re").sub(r"^\s*[✓✗…↻⟲]\s*", "", first)                       # the card has its own icon
-            first = __import__("re").sub(r"^\[worker (\S+) (\w+)\]", r"\1 \2", first)
-            out = Text.assemble((f"  {icon} ", f"bold {col}"), (first, col), (f"   {t}", self.c("text-muted")))
-            if rest: out.append("\n" + "\n".join("     " + l for l in rest.splitlines()[:6]), style=self.c("text-muted"))
-            return out
-        same = prev is not None and prev.get("from") == who and prev.get("type") in ("msg", "reply") and c["ts"] - prev["ts"] < 300
-        col = self.c("accent" if who == "you" else "secondary" if who == "suna" else "primary")
-        body = Text("\n".join("  " + l for l in c["text"].splitlines()) or "  ")
+            first = re.sub(r"^\s*[✓✗…↻⟲]\s*", "", first); first = re.sub(r"^\[worker (\S+) (\w+)\]", r"\1 \2", first)
+            body = Text.assemble(("✓ " if good else "✗ " if bad else "… ", f"bold {col}"), (first, col))
+            if rest: body.append("\n" + "\n".join(rest.splitlines()[:6]), style="dim")
+            g.add_row(t, Text("--", style=f"bold {col}"), "│", body); return g
+        same = prev is not None and prev.get("from") == who and prev.get("type") in ("msg", "reply") and c["ts"] - prev["ts"] < 120
+        body = Text(c["text"])
+        if c.get("to") not in ("all", "you", "suna", "human", crew.LEADER, None, f"@{self._bufname(self.channel)}"): body = Text.assemble((f"→{c['to']} ", "dim"), body)
         if typ == "privilege": body.stylize(f"bold {self.c('warning')}")
         body.highlight_regex(r"@[\w-]+", f"bold {self.c('accent')}")
-        if same: return body
-        return Text.assemble(("\n" if prev else "", ""), (who, f"bold {col}"), (f"  {t}" + (f"  → {c['to']}" if c.get("to") not in ("all", "you", "suna", None) else ""), self.c("text-muted")), "\n", body)
+        g.add_row("" if same else t, Text("" if same else who[:12], style=f"bold {self.nick_color(who)}"), "│", body)
+        return g
 
     # ---------------- navigation
     def switch(self, ch):

@@ -69,7 +69,15 @@ class TUI(unittest.TestCase):
             self.assertTrue(await self.until(pilot, lambda: "good morning from Suna" in self.conv(app)))
             await self.menu(pilot, "3"); self.assertEqual(app.channel, "alpha")          # Ctrl+X 3: the 3rd entry
             self.assertTrue(await self.until(pilot, lambda: "w-x completed" in self.conv(app)))   # result card, cleaned
-            self.assertTrue(await self.until(pilot, lambda: any("TERMINALS" in str(i[1]) for i in getattr(app, "_act_items", []))))
+            self.assertTrue(await self.until(pilot, lambda: any(i[1] == "@al" for i in getattr(app, "_act_items", []))))   # nicklist
+            self.assertTrue(await self.until(pilot, lambda: "[3:#al]" in str(app.query_one("#status").render())))      # status bar
+        self.run_app(steps)
+
+    def test_alt_a_jumps_to_the_buffer_with_news(self):
+        async def steps(app, pilot):
+            self.assertEqual(app.channel, crew.GENERAL)
+            self.assertTrue(await self.until(pilot, lambda: any(n == 3 for n, _ in app._hotlist(app.rows))))   # alpha has a result
+            await pilot.press("alt+a"); await pilot.pause(0.6); self.assertEqual(app.channel, "alpha")
         self.run_app(steps)
 
     def test_typing_to_the_leader_wakes_it_and_the_split_terminal(self):
