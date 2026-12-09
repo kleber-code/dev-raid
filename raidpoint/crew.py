@@ -26,6 +26,8 @@ LOCKS = core.DATA / "locks.json"
 ROSTER = core.DATA / "crew.json"
 LEADER = "Lead"                                   # pane title of a project's leader (its nick in the channel is @alias)
 CREWDIR = core.DATA / "crew"                      # <project>/inbox.json (durable inbox) and state.json (idle tracking)
+STALL_S = 450                                     # a worker whose screen is frozen this long is interrupted (Hermes: 15 x 30 s)
+STALL_GRACE_S = 120                               # ...and finished as `stalled` if it is still frozen after this
 SLEEP_AFTER_S = 20 * 60                           # a leader idle this long, with no workers and an empty inbox, sleeps
 MENTION_RE = re.compile(r"(?<![\w@])@([a-z0-9][a-z0-9_-]{0,31})", re.I)
 WORKER_PREFIX = "w-"                              # workers are named w-<name>
@@ -174,8 +176,10 @@ def leader_prompt(project, handover=""):
 
 def worker_prompt(project, task, by):
     return (f"You are a WORKER of the project '{project}' in /dev/raid, started by {by}. Do exactly this task, in this folder "
-            f"(your own git worktree): commit and push your branch, then post a 2-4 line summary with team_post(to='{by}') "
-            "and stop. If you are blocked, say why with team_post and stop.\n\nTASK: " + task)
+            "(your own git worktree): commit and push your branch, then post a 2-4 line summary with "
+            f"team_post(to='{LEADER}', text='DONE: ...') — that message is your result and your terminal closes after it. "
+            f"If you cannot finish, post team_post(to='{LEADER}', text='FAILED: <why>'). You cannot start workers, write "
+            "memory or message anyone else.\n\nTASK: " + task)
 
 
 # ---------------------------------------------------------------- actions
@@ -225,9 +229,90 @@ def spawn_worker(project, task, name="", by="human"):
     while nm in taken: nm, i = f"{base}-{i}", i + 1
     if core.sess(project) not in core.alive(): core.up([project])
     pid, d = _spawn(project, nm, link, worker_prompt(project, task, by), worktree=True)
-    _set(project, nm, {"role": "worker", "link": link, "since": time.time(), "task": task[:300], "by": by})
+    _set(project, nm, {"role": "worker", "link": link, "since": time.time(), "task": task[:300], "by": by, "dir": d})
     core.team_post(project, "crew", "all", f"{by} started worker {nm} on {link}: {task[:120]}", kind="crew")
     return {"name": nm, "pane": pid, "dir": d, "model": link}
+
+# ---------------------------------------------------------------- worker results (Hermes child_run result shape)
+def results(project):
+    try: return json.loads((CREWDIR / core.safe_name(project) / "results.json").read_text())
+    except Exception: return []
+
+def _git_state(d):
+    if not d or not os.path.isdir(d): return {}
+    br = subprocess.run(["git", "-C", d, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
+    dirty = bool(subprocess.run(["git", "-C", d, "status", "--porcelain"], capture_output=True, text=True).stdout.strip())
+    return {"branch": br, "uncommitted": dirty}
+
+def finish_worker(project, name, status, summary="", exit_reason=None, kill=True):
+    """record a worker's typed result FIRST, then wake its leader with it, then let the worker go (its pane closes).
+    status: completed | failed | interrupted | stalled"""
+    info = roster().get(project, {}).get(name)
+    if not info: return None
+    pn = next((x for x in core.list_panes(project) if x["title"] == name), None) if core.sess(project) in core.alive() else None
+    tail = ""
+    if pn and status != "completed":
+        tail = "\n".join(core.pane_text(project, pn["id"], 40).rstrip().splitlines()[-12:])
+    r = {"worker": name, "task": info.get("task", ""), "status": status, "exit_reason": exit_reason or status,
+         "summary": (summary or "").strip()[:4000], "model": info.get("link"), "by": info.get("by", LEADER),
+         "duration_s": int(time.time() - info.get("since", time.time())), "ts": time.time(), "delivered": False,
+         **_git_state(info.get("dir")), **({"screen_tail": tail} if tail else {})}
+    d = CREWDIR / core.safe_name(project); d.mkdir(parents=True, exist_ok=True)
+    rs = results(project); rs.append(r); core.write_json_atomic(d / "results.json", rs[-300:])        # written first
+    rost = roster(); rost.get(project, {}).pop(name, None); _save(rost)
+    if pn and kill: core.run_tmux(project, "kill-pane", "-t", pn["id"])
+    _deliver_results(project)
+    return r
+
+def _result_text(r):
+    parts = [f"[worker {r['worker']} {r['status']}]", f"task: {r['task']}"]
+    if r.get("branch"): parts.append(f"branch: {r['branch']}" + (" (uncommitted changes!)" if r.get("uncommitted") else ""))
+    if r.get("summary"): parts.append(f"summary: {r['summary']}")
+    if r.get("screen_tail"): parts.append("its last screen:\n" + r["screen_tail"])
+    parts.append(f"({r.get('model')}, {r['duration_s']}s)")
+    return "\n".join(parts)
+
+def _deliver_results(project):
+    """hand undelivered results to the leader's inbox (durable); replayed on every supervisor pass until done"""
+    rs = results(project); changed = False
+    for r in rs:
+        if r.get("delivered"): continue
+        wake(project, r["worker"], _result_text(r)) if r.get("by", LEADER) in (LEADER, "crew") or str(r.get("by")).startswith("@") \
+            else core.team_post(project, r["worker"], r.get("by") or core.HUMAN, _result_text(r), kind="result")
+        r["delivered"] = True; changed = True
+    if changed: core.write_json_atomic(CREWDIR / core.safe_name(project) / "results.json", rs)
+
+def steer(project, name, text):
+    pn = next((x for x in core.list_panes(project) if x["title"] == name), None)
+    if not pn or name not in roster().get(project, {}): raise ValueError(f"no running worker named {name}")
+    core.type_into(project, pn["id"], " ".join(f"[correction from your leader] {text}".split()))
+    return {"steered": name}
+
+def stop(project, name, why="stopped by its leader"):
+    pn = next((x for x in core.list_panes(project) if x["title"] == name), None)
+    if pn: core.run_tmux(project, "send-keys", "-t", pn["id"], "Escape"); time.sleep(0.5)
+    r = finish_worker(project, name, "interrupted", why)
+    if not r: raise ValueError(f"no running worker named {name}")
+    return {"stopped": name, "status": r["status"]}
+
+def _watch_worker(project, m):
+    """the shared watchdog for one worker: frozen screen -> interrupt -> grace -> stalled (Hermes child_run heartbeat)"""
+    import hashlib
+    h = hashlib.sha1(core.pane_text(project, m["pane"], 60).encode()).hexdigest()
+    rost = roster(); info = rost.get(project, {}).get(m["name"])
+    if info is None: return ""
+    now = time.time()
+    if info.get("hash") != h:
+        info.update(hash=h, changed=now); info.pop("stalling", None); _save(rost); return ""
+    frozen = now - info.get("changed", now)
+    if info.get("stalling") and now - info["stalling"] >= STALL_GRACE_S:
+        finish_worker(project, m["name"], "stalled", "", exit_reason="stalled"); return f"{m['name']} stalled"
+    if not info.get("stalling") and frozen >= STALL_S:
+        core.run_tmux(project, "send-keys", "-t", m["pane"], "Escape")
+        time.sleep(0.3)                                    # the interrupt itself redraws/echoes: that is the new baseline,
+        info["hash"] = hashlib.sha1(core.pane_text(project, m["pane"], 60).encode()).hexdigest()   # only a later change counts
+        info["stalling"] = now; _save(rost); return f"{m['name']} frozen {int(frozen)}s: interrupted"
+    return ""
 
 def think(question, context=""):
     """a deeper answer from the thinker chain (Claude Opus first); locks a provider that answers with a limit"""
@@ -377,6 +462,8 @@ def supervise(project):
     finished workers forgotten, an idle leader put to sleep. Returns what it did."""
     did = []
     if not enabled(project): return did
+    try: _deliver_results(project)
+    except Exception as e: did.append(f"results: {e}")
     try:
         if inbox(project, "queued"):
             r = deliver(project)
@@ -385,9 +472,14 @@ def supervise(project):
         did.append(f"deliver: {e}")
     for m in members(project):
         if m["state"] == "gone":
-            if m.get("role") == "worker":
-                d = roster(); d.get(project, {}).pop(m["name"], None); _save(d); did.append(f"{m['name']} finished")
+            if m.get("role") == "worker":                             # it died without reporting: failed, with its git state
+                finish_worker(project, m["name"], "failed", "the worker exited without reporting", exit_reason="exited")
+                did.append(f"{m['name']} finished")
             continue
+        if m.get("role") == "worker":
+            w = _watch_worker(project, m)
+            if w: did.append(w)
+            if w.endswith("stalled"): continue
         hit = _limit_on_screen(project, m["pane"])
         if not hit: continue
         prov = provider(m.get("link", ""))

@@ -487,6 +487,34 @@
   "name": "spawn_worker"
  },
  {
+  "description": "Control your workers: action='steer' (worker, text: a correction typed into it), 'stop' (worker: interrupt and finish it), 'results' (the last typed results: status, summary, branch, model)",
+  "inputSchema": {
+   "properties": {
+    "action": {
+     "type": "string"
+    },
+    "limit": {
+     "type": "integer"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "worker": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "type": "object"
+  },
+  "name": "worker_control"
+ },
+ {
   "description": "Ask the thinker chain (Claude Opus first, then the next one with quota) for a deeper answer: plans, reviews, hard bugs. Returns the answer and the model used",
   "inputSchema": {
    "properties": {

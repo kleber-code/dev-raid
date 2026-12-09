@@ -121,9 +121,50 @@ class Crew(unittest.TestCase):
         core.run_tmux("demo", "kill-pane", "-t", w["pane"]); time.sleep(0.3)
         crew.enable("demo"); did = crew.supervise("demo")
         self.assertTrue(any(f"{w['name']} finished" in d for d in did))
+        r = crew.results("demo")[-1]                                             # died without reporting: failed, typed
+        self.assertEqual((r["status"], r["exit_reason"]), ("failed", "exited")); self.assertTrue(r["branch"].startswith("agent/"))
         r = crew.think("hello there")                                            # cmd:false fails, cmd:echo answers
         self.assertEqual(r["model"], "cmd:echo"); self.assertIn("hello there", r["answer"])
         with self.assertRaises(ValueError): crew.spawn_worker("demo", "  ")
+
+    def test_a_worker_report_is_its_result_and_it_dies(self):
+        from raidpoint import tools
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        w = crew.spawn_worker("demo", "fix typo", "typo", by="Lead"); time.sleep(0.5)
+        os.environ["TMUX_PANE"] = w["pane"]                                       # tools called from inside the worker
+        try:
+            with self.assertRaises(ValueError): tools.TOOLS["spawn_worker"][2]({"project": "demo", "task": "x"})   # no recursion
+            r = tools.TOOLS["team_post"][2]({"project": "demo", "to": "Lead", "text": "DONE: fixed the typo, branch pushed"})
+        finally:
+            del os.environ["TMUX_PANE"]
+        self.assertEqual(r["result"], "completed")
+        res = crew.results("demo")[-1]
+        self.assertEqual(res["status"], "completed"); self.assertTrue(res["delivered"])  # written, then delivered
+        self.assertIn("fixed the typo", res["summary"])
+        time.sleep(0.5)
+        self.assertNotIn(w["name"], {x["title"] for x in core.list_panes("demo")})       # the worker is gone
+        self.assertTrue(any("[worker" in i["text"] and "completed" in i["text"] for i in crew.inbox("demo")))  # leader told
+        self.assertIsNotNone(crew._leader_pane("demo"))                                  # ...and woken
+
+    def test_watchdog_stalls_a_frozen_worker(self):
+        crew.enable("demo")
+        self.conf["crew"]["worker"] = ["cmd:sleep 300"]                           # a worker that never moves
+        w = crew.spawn_worker("demo", "hang", "hang", by="human"); time.sleep(0.5)
+        old = (crew.STALL_S, crew.STALL_GRACE_S); crew.STALL_S, crew.STALL_GRACE_S = 1, 1
+        self.addCleanup(lambda: (setattr(crew, "STALL_S", old[0]), setattr(crew, "STALL_GRACE_S", old[1])))
+        crew.supervise("demo"); time.sleep(1.2)                                   # first look: records the screen
+        did = crew.supervise("demo"); self.assertTrue(any("interrupted" in d for d in did))
+        time.sleep(1.2); did = crew.supervise("demo")
+        self.assertTrue(any("stalled" in d for d in did))
+        self.assertEqual(crew.results("demo")[-1]["status"], "stalled")
+        self.assertTrue(any("worker w-hang stalled" in m["text"] for m in core.team_read("demo")))   # by human: posted to you
+
+    def test_steer_and_stop(self):
+        w = crew.spawn_worker("demo", "long job", "long", by="Lead"); time.sleep(0.5)
+        crew.steer("demo", w["name"], "use the new API"); time.sleep(0.4)
+        self.assertIn("use the new API", core.pane_text("demo", w["pane"]))
+        r = crew.stop("demo", w["name"]); self.assertEqual(r["status"], "interrupted")
+        with self.assertRaises(ValueError): crew.steer("demo", w["name"], "x")
 
 if __name__ == "__main__":
     unittest.main()

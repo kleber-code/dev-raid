@@ -180,6 +180,11 @@ def t_team_post(a):
     if to.lower() == crew.LEADER.lower(): targets.append(p)
     targets += [x for x in crew.mentions(text) if x not in targets]
     targets = [x for x in targets if not (x == p and me == crew.LEADER)]        # a leader never wakes itself
+    if me.startswith(crew.WORKER_PREFIX) and me in crew.roster().get(p, {}):  # a worker's report is its typed result
+        if not text.strip(): raise ValueError("empty message")
+        st = "failed" if text.strip().upper().startswith(("FAILED", "BLOCKED")) else "completed"
+        r = crew.finish_worker(p, me, st, text, kill=True)
+        return {"result": r["status"] if r else "recorded", "note": "your result reached your leader; your work is done"}
     if targets:
         if not text.strip(): raise ValueError("empty message")
         return {"woke": {crew.alias_of(x): crew.wake(x, me if me != crew.LEADER else f"@{crew.alias_of(p)}", text) for x in targets}}
@@ -294,8 +299,19 @@ TOOLS = {
 
 def t_spawn_worker(a):
     from . import crew
-    p = _proj(a)
-    return crew.spawn_worker(p, a.get("task", ""), a.get("name", ""), core.whoami(p))
+    p = _proj(a); me = core.whoami(p)
+    if me.startswith(crew.WORKER_PREFIX): raise ValueError("workers cannot start workers (ask your leader)")
+    return crew.spawn_worker(p, a.get("task", ""), a.get("name", ""), me)
+
+def t_worker_control(a):
+    from . import crew
+    p = _proj(a); me = core.whoami(p)
+    if me.startswith(crew.WORKER_PREFIX): raise ValueError("only a leader or the human can steer or stop workers")
+    act, name = a.get("action", ""), a.get("worker", "")
+    if act == "steer": return crew.steer(p, name, a.get("text", ""))
+    if act == "stop": return crew.stop(p, name, a.get("text") or f"stopped by {me}")
+    if act == "results": return crew.results(p)[-int(a.get("limit", 10)):]
+    raise ValueError("action must be steer, stop or results")
 
 def t_think(a):
     from . import crew
@@ -309,6 +325,10 @@ TOOLS.update({
     "spawn_worker": ("Start a WORKER for one task (the crew's worker model chain: Claude Sonnet first, then the next one with "
                      "quota), in its own git worktree; it reports back to you on the team channel and stops",
                      _s({"task": {"type": "string"}, "name": {"type": "string"}}, ["task"]), t_spawn_worker),
+    "worker_control": ("Control your workers: action='steer' (worker, text: a correction typed into it), 'stop' (worker: "
+                       "interrupt and finish it), 'results' (the last typed results: status, summary, branch, model)",
+                       _s({"action": {"type": "string"}, "worker": {"type": "string"}, "text": {"type": "string"},
+                           "limit": {"type": "integer"}}, ["action"]), t_worker_control),
     "think": ("Ask the thinker chain (Claude Opus first, then the next one with quota) for a deeper answer: plans, reviews, "
               "hard bugs. Returns the answer and the model used", _s({"question": {"type": "string"}, "context": {"type": "string"}}, ["question"]), t_think),
     "crew_status": ("The crew: model chains per tier (leader/worker/thinker), which link is used now, providers locked out "
