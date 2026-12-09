@@ -9,7 +9,7 @@ admin-only /console/ page ([web] auth_url). Not logged in -> Satela's login page
 --no-auth is for trying it on your own machine (loopback only). Writes need the X-Raid header (no cross-site forms).
 Stdlib only; the page is the Svelte app in webapp/, compiled into raidpoint/webui (committed, so no Node is needed
 here). Live terminals: GET /api/term upgrades to a WebSocket that mirrors one tmux pane (no tmux client is attached)."""
-import base64, hashlib, json, mimetypes, os, re, struct, subprocess, sys, threading, time, urllib.error, urllib.request
+import base64, hashlib, hmac, json, mimetypes, os, re, struct, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -38,7 +38,61 @@ def settings():
     return {"auth_url": w.get("auth_url") or "http://127.0.0.1:21660/console/",
             "auth_host": w.get("auth_host") or "dashboard.satela.com.br",
             "login_url": w.get("login_url") or "https://dashboard.satela.com.br/login/?next=/raid/",
+            # its own address (an app on the phone): logs in through the Satela host once, then has its own session
+            "app_host": (w.get("app_host") or "raid.satela.com.br").lower(),
+            "sso_url": w.get("sso_url") or "https://dashboard.satela.com.br/raid/sso",
             "port": int(w.get("port") or 8115)}
+
+
+# ---------------------------------------------------------------- the app's own session (raid.satela.com.br)
+SESSION_COOKIE = "raid_session"
+SESSION_DAYS = 7
+SSO_SECONDS = 60
+KEY = ("raid-point", "WEB_SESSION_KEY")
+_USED = {}                         # one-time passes already used: nonce -> expiry
+_USED_LOCK = threading.Lock()
+
+def _key():
+    k = (core.secret_get(*KEY) or "").strip()
+    if not k:
+        import secrets as _s
+        k = _s.token_urlsafe(32); core.secret_set(KEY[0], KEY[1], k)
+    return k.encode()
+
+def rotate_key():
+    """log every device out: a new signing key invalidates all sessions and passes"""
+    import secrets as _s
+    core.secret_set(KEY[0], KEY[1], _s.token_urlsafe(32))
+
+def _sign(kind, seconds):
+    import base64, secrets as _s
+    payload = base64.urlsafe_b64encode(json.dumps({"k": kind, "exp": int(time.time() + seconds), "n": _s.token_hex(8)}).encode()).decode().rstrip("=")
+    mac = hmac.new(_key(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{mac}"
+
+def _verify(token, kind):
+    """the payload of a valid token of this kind, or None"""
+    import base64
+    try:
+        payload, mac = token.rsplit(".", 1)
+        if not hmac.compare_digest(mac, hmac.new(_key(), payload.encode(), hashlib.sha256).hexdigest()): return None
+        d = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except Exception:
+        return None
+    return d if d.get("k") == kind and d.get("exp", 0) > time.time() else None
+
+def _use_once(nonce, exp):
+    now = time.time()
+    with _USED_LOCK:
+        for n in [n for n, e in _USED.items() if e < now]: _USED.pop(n, None)
+        if nonce in _USED: return False
+        _USED[nonce] = exp; return True
+
+def _cookie(header, name):
+    for part in (header or "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == name: return v
+    return ""
 
 
 # ---------------------------------------------------------------- auth: the Satela session must be an admin's
@@ -331,8 +385,20 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith(PREFIX + "/"): path = path[len(PREFIX):]
         return path, {k: v[0] for k, v in parse_qs(u.query).items()}
 
+    def _host(self):
+        return (self.headers.get("Host") or "").split(":")[0].lower()
+
+    def _on_app_host(self):
+        return self._host() == self.cfg["app_host"]
+
     def _auth(self, api, cached=True):
         if self.no_auth: return True
+        if self._on_app_host():                                   # raid.satela.com.br: its own signed session
+            if _verify(_cookie(self.headers.get("Cookie", ""), SESSION_COOKIE), "sess"): return True
+            start = f"https://{self.cfg['app_host']}/auth/start"
+            if api: self._send(401, {"error": "login", "login": start})
+            else: self._send(302, b"", "text/plain", {"Location": start})
+            return False
         v = check_session(self.headers.get("Cookie", ""), self.cfg, cached)
         if v == "ok": return True
         if v == "login":
@@ -345,8 +411,34 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self): self.do_GET()
 
+    def _sso(self, path, q):
+        """the login bridge: raid.satela.com.br -> Satela (Google) admin check on the dashboard host -> a one-time pass
+        -> the app's own session. Returns True when it answered."""
+        app = self.cfg["app_host"]
+        if path == "/auth/start" and self._on_app_host():
+            self._send(302, b"", "text/plain", {"Location": self.cfg["sso_url"]}); return True
+        if path == "/sso" and not self._on_app_host():                # on the Satela host: is this an admin?
+            v = check_session(self.headers.get("Cookie", ""), self.cfg, cached=False)
+            if v == "login":
+                self._send(302, b"", "text/plain", {"Location": "https://" + self.cfg["auth_host"] + "/login/?next=/raid/sso"}); return True
+            if v != "ok":
+                self._send(403, {"error": "this Satela account is not allowed here"}); return True
+            self._send(302, b"", "text/plain", {"Location": f"https://{app}/auth/callback?t={_sign('sso', SSO_SECONDS)}"}); return True
+        if path == "/auth/callback" and self._on_app_host():
+            d = _verify(q.get("t", ""), "sso")
+            if not d or not _use_once(d["n"], d["exp"]):
+                self._send(403, {"error": "this login link is invalid, expired or already used: open the app again"}); return True
+            cookie = (f"{SESSION_COOKIE}={_sign('sess', SESSION_DAYS * 86400)}; Path=/; Max-Age={SESSION_DAYS * 86400}; "
+                      "HttpOnly; Secure; SameSite=Lax")
+            self._send(302, b"", "text/plain", {"Location": "/", "Set-Cookie": cookie}); return True
+        if path == "/auth/logout" and self._on_app_host():
+            self._send(200, "logged out of /dev/raid. Close this tab or open the app again to log in.", "text/plain; charset=utf-8",
+                       {"Set-Cookie": f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"}); return True
+        return False
+
     def do_GET(self):
         path, q = self._path()
+        if self._sso(path, q): return
         if not path.startswith("/api/"):
             name = "index.html" if path in ("", "/") else path.lstrip("/")
             if name not in PUBLIC and not self._auth(False): return            # the install files are public, the app is not
@@ -355,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
             ctype = {".webmanifest": "application/manifest+json", ".js": "text/javascript; charset=utf-8",
                      ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".svg": "image/svg+xml",
                      ".woff2": "font/woff2"}.get(f.suffix, mimetypes.guess_type(f.name)[0] or "application/octet-stream")
-            extra = {"Service-Worker-Allowed": PREFIX + "/"} if f.name == "sw.js" else {}
+            extra = {"Service-Worker-Allowed": ("/" if self._on_app_host() else PREFIX + "/")} if f.name == "sw.js" else {}
             if HASHED.search(f.name): extra["Cache-Control"] = "private, max-age=31536000, immutable"
             return self._send(200, f.read_bytes(), ctype, extra, CSP_TERM if f.name == TERM_PAGE else None)
         if path == "/api/term": return self._terminal(q)
@@ -486,6 +578,8 @@ WantedBy=default.target
     print(f"ok: {UNIT.name} running on 127.0.0.1:{settings()['port']}")
 
 def main(argv):
+    if argv[:1] == ["logout-all"]:
+        rotate_key(); print("every /dev/raid web session and login link is invalid now (new signing key)"); return
     if argv[:2] == ["service", "install"]: return install_service()
     port = None; no_auth = "--no-auth" in argv
     if "--port" in argv: port = int(argv[argv.index("--port") + 1])

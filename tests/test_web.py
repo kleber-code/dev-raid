@@ -99,6 +99,33 @@ class Web(unittest.TestCase):
             FakeSatela.do_GET = orig
         self.assertEqual(core.task_list("alpha"), [])
 
+    def test_app_host_login_bridge(self):
+        from raidpoint import web
+        store = {}
+        old = (core.secret_get, core.secret_set); self.addCleanup(lambda: (setattr(core, "secret_get", old[0]), setattr(core, "secret_set", old[1])))
+        core.secret_get = lambda p, n: store.get((p, n)); core.secret_set = lambda p, n, v: store.__setitem__((p, n), v) or True
+        def get(path, host, cookie=""):
+            h = {"Host": host, **({"Cookie": cookie} if cookie else {})}
+            r = urllib.request.Request(self.base.replace("/raid", "") + path, headers=h)
+            try:
+                with urllib.request.build_opener(NoRedirect).open(r, timeout=10) as res: return res.status, dict(res.headers), res.read()
+            except urllib.error.HTTPError as e: return e.code, dict(e.headers), e.read()
+        app = "raid.satela.com.br"
+        code, hdr, _ = get("/", app); self.assertEqual((code, hdr["Location"]), (302, f"https://{app}/auth/start"))
+        self.assertEqual(get("/api/state", app)[0], 401)
+        code, hdr, _ = get("/auth/start", app); self.assertTrue(hdr["Location"].endswith("/raid/sso"))
+        code, hdr, _ = get("/raid/sso", "dashboard.satela.com.br", "sid=user"); self.assertEqual(code, 403)    # not an admin
+        code, hdr, _ = get("/raid/sso", "dashboard.satela.com.br", "sid=admin"); self.assertEqual(code, 302)
+        cb = hdr["Location"]; self.assertTrue(cb.startswith(f"https://{app}/auth/callback?t="))
+        path = cb.split(app, 1)[1]
+        code, hdr, _ = get(path, app); self.assertEqual(code, 302)
+        cookie = hdr["Set-Cookie"].split(";")[0]
+        self.assertIn("HttpOnly", hdr["Set-Cookie"]); self.assertIn("Secure", hdr["Set-Cookie"])
+        self.assertEqual(get(path, app)[0], 403)                                  # a pass works once
+        self.assertEqual(get("/api/state", app, cookie)[0], 200)                  # the app's own session
+        self.assertEqual(get("/api/state", app, cookie + "x")[0], 401)           # tampered
+        web.rotate_key(); self.assertEqual(get("/api/state", app, cookie)[0], 401)   # logout-all
+
     def test_writes_need_the_x_raid_header(self):
         code, body = self.j("/api/task", {"project": "alpha", "title": "x"}, raid=False)
         self.assertEqual(code, 403); self.assertEqual(core.task_list("alpha"), [])

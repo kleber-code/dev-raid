@@ -1020,7 +1020,9 @@ def node_cfg():
     n = core.load_config().get("node") or {}
     home = os.path.realpath(str(core.Path.home()))
     folders = [os.path.realpath(os.path.expanduser(f)) for f in (n.get("folders") or [])]
-    folders = [f for f in folders if f not in ("/", home)]       # never the whole disk or the whole home (Suna's jail rule)
+    # never the whole disk; the whole home only when the owner opted in ([node] allow_home = true): every privileged
+    # worker still needs his /allow, this only widens where it may work
+    folders = [f for f in folders if f != "/" and (f != home or n.get("allow_home") is True)]
     targets = [str(t) for t in (n.get("targets") or ["pc"])]
     return {"hub": str(n.get("hub") or ""), "folders": folders, "targets": targets}
 
