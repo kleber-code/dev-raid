@@ -94,6 +94,8 @@ class Crew(unittest.TestCase):
     def test_quota_on_screen_locks_and_hands_over(self):
         crew.enable("demo"); crew.ensure_leader("demo"); time.sleep(0.5)
         pn = crew._leader_pane("demo")
+        core.type_into("demo", pn["id"], "retry on HTTP 429 or a rate limit from the API"); time.sleep(0.5)   # just text: no lock
+        self.assertEqual(crew._limit_on_screen("demo", pn["id"]), "")
         core.type_into("demo", pn["id"], "Error: usage limit reached, try later"); time.sleep(0.5)
         did = crew.supervise("demo")
         self.assertTrue(any("cmd locked" in d for d in did)); self.assertIn("cmd", crew.locks())

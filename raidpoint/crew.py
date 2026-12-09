@@ -593,10 +593,27 @@ def sleep_if_idle(project, idle_s=None):
 
 
 # ---------------------------------------------------------------- supervisor
+# on a SCREEN only the CLIs' own limit banners count: a bare "429" or "rate limit" there is usually just text the agent
+# is reading or writing (a task about HTTP 429 handling once locked Claude for hours while it had credits)
+SCREEN_LIMIT_RE = re.compile(r"(usage limit reached|hit your (usage )?limit|limit reached\s*[∙·•|-]\s*resets|limit will reset at|"
+                             r"you('ve| have) (run out of|used up) (your )?(credits|usage)|out of (extra )?usage|credit balance is too low|"
+                             r"API Error:\s*429|RESOURCE_EXHAUSTED|exceeded your current quota)", re.I)
+
 def _limit_on_screen(project, pid):
-    tail = "\n".join(core.pane_text(project, pid, 40).splitlines()[-15:])
-    m = LIMIT_RE.search(tail)
+    lines = [l for l in core.pane_text(project, pid, 40).splitlines() if l.strip()][-6:]    # the CLI's last words only
+    m = SCREEN_LIMIT_RE.search("\n".join(lines))
     return m.group(0) if m else ""
+
+_PROBED = {}
+
+def _really_limited(link):
+    """before locking a provider from what a screen said, ask it one tiny question: it answers -> no lock"""
+    if link.startswith("cmd:") or os.environ.get("RAIDPOINT_TESTING"): return True
+    try:
+        r = subprocess.run(oneshot_argv(link, "answer only: ok"), capture_output=True, text=True, timeout=90, cwd=os.path.expanduser("~"))
+    except Exception: return True
+    out = (r.stdout or "") + (r.stderr or "")
+    return r.returncode != 0 or bool(LIMIT_RE.search(out[-2000:])) or not (r.stdout or "").strip()
 
 def supervise(project):
     """one pass for a crew project: queued messages delivered (waking the leader), quota limits -> lock + handover,
@@ -623,6 +640,11 @@ def supervise(project):
             if w.endswith("stalled"): continue
         hit = _limit_on_screen(project, m["pane"])
         if not hit: continue
+        key = (project, m["pane"], hit)
+        if time.time() - _PROBED.get(key, 0) < 600: continue          # checked recently and it still answered
+        if not _really_limited(m.get("link", "")):                   # the screen said so, the provider did not: no lock
+            _PROBED[key] = time.time()
+            did.append(f"{m['name']}: '{hit}' on screen but {m.get('link')} still answers — not locked"); continue
         prov = provider(m.get("link", ""))
         lock(prov, DEFAULT_LOCK_S, f"{m['name']} saw: {hit}")
         did.append(f"{prov} locked ({m['name']}: {hit})")
