@@ -1,0 +1,5 @@
+{"type":"user","isSidechain":false,"message":{"role":"user","content":"write the notes file"},"timestamp":"2026-12-09T11:00:00.000Z"}
+{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_w","name":"Write","input":{"file_path":"/PROJECT/NOTES.md","content":"# Notes\nline two\n"}}],"stop_reason":"tool_use"},"timestamp":"2026-12-09T11:00:01.000Z"}
+{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"tool_use_id":"toolu_w","type":"tool_result","content":"File created successfully"}]},"timestamp":"2026-12-09T11:00:02.000Z"}
+{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"[scm] NEED-DECISION: notes written.\nASK: should I open a PR?"}],"stop_reason":"end_turn"},"timestamp":"2026-12-09T11:00:03.000Z"}
+{"type":"system","subtype":"turn_duration","durationMs":3000,"isSidechain":false,"timestamp":"2026-12-09T11:00:03.100Z"}
