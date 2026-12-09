@@ -314,8 +314,17 @@ def pdir(name):
 
 # ---------------------------------------------------------------- tmux
 def sess(name):
-    """tmux session name of the project ('.' and ':' cannot be addressed by tmux)"""
-    return re.sub(r"[.:]", "_", name)
+    """tmux session name of the project ('.' and ':' cannot be addressed by tmux). A remote project may name the session
+    it attaches to ("session"): "scm (VPS)" here can be the session "neodelta-next" of the crew on the server."""
+    try:
+        st = PROJ.stat(); key = (str(PROJ), st.st_mtime_ns, st.st_size)
+    except OSError: key = None
+    if key != _SESS["key"]:                                    # re-read projects.json only when it changed
+        _SESS["key"] = key
+        _SESS["map"] = {n: v.get("session") for n, v in load_projects().items() if v.get("session")} if key else {}
+    return re.sub(r"[.:]", "_", _SESS["map"].get(name) or name)
+
+_SESS = {"key": None, "map": {}}
 
 def tgt(name):
     """EXACT window/pane target of the project session (without '=' tmux matches by prefix: 'api' would match 'api2')"""
@@ -347,9 +356,13 @@ def ssh_hosts():
     except Exception: pass
     return sorted(set(hs))
 
+def _remote_tmux(p):
+    """tmux on the remote host: its default server, or a named one ("socket": the crew's "tp" on the VPS)"""
+    return ["tmux"] + (["-L", str(p["socket"])] if p.get("socket") else [])
+
 def remote_argv(name, p):
     """command that connects (mosh/ssh) to the remote project's tmux session"""
-    tm = ["tmux", "new-session", "-A", "-s", sess(name)] + (["-c", p["dir"]] if p.get("dir") else []) + \
+    tm = _remote_tmux(p) + ["new-session", "-A", "-s", sess(name)] + (["-c", p["dir"]] if p.get("dir") else []) + \
          [";", "set", "-g", "mouse", "on", ";", "set", "-g", "allow-set-title", "off",
           ";", "set", "-g", "pane-border-status", "top",
           ";", "set", "-g", "pane-border-format", " #{pane_title} "]
@@ -361,7 +374,7 @@ def run_tmux(project, *a, timeout=15):
     p = load_projects().get(project, {})
     if p.get("host"):
         cmd = ["ssh", "-o", "ControlMaster=auto", "-o", f"ControlPath={CM}/cm-%C", "-o", "ControlPersist=120",
-               "-o", "BatchMode=yes", p["host"], _q(["tmux", *a])]
+               "-o", "BatchMode=yes", p["host"], _q(_remote_tmux(p) + list(a))]
     else:
         cmd = TMUX + list(a)
     try:

@@ -481,6 +481,14 @@ class Crew(unittest.TestCase):
         self.assertTrue(crew._has_conversation("demo", "claude:opus"))
         self.assertTrue(crew._has_conversation("demo", "agy:x"))
 
+    def test_remote_project_attaches_to_the_crew_session_on_the_server(self):
+        core.update_projects(lambda db: db.__setitem__("scm (VPS)", {"host": "vps", "dir": "/srv/scm", "socket": "tp",
+                                                                      "session": "neodelta-next", "transport": "ssh"}))
+        self.assertEqual(core.sess("scm (VPS)"), "neodelta-next"); self.assertEqual(core.sess("demo"), "demo")
+        argv = core.remote_argv("scm (VPS)", core.load_projects()["scm (VPS)"])
+        self.assertEqual(argv[:3], ["ssh", "-t", "vps"])
+        self.assertIn("'tmux' '-L' 'tp' 'new-session' '-A' '-s' 'neodelta-next'", argv[3])
+
     def test_crew_session_has_only_the_leader(self):
         core.update_projects(lambda db: db["demo"].__setitem__("startup", ["sleep 300"]))     # what a person opens by hand
         crew.enable("demo"); crew.ensure_leader("demo"); time.sleep(0.5)
