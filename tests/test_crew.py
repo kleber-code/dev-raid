@@ -21,9 +21,9 @@ class Crew(unittest.TestCase):
             d = self.tmp / sub; d.mkdir(); setattr(core, k, d)
         core.LIVE = self.tmp / "live.json"; core.EVENTS = self.tmp / "ev.jsonl"
         crew.LOCKS = self.tmp / "locks.json"; crew.ROSTER = self.tmp / "crew.json"
-        cd = (crew.CREWDIR, crew.PRIV, crew.NODE_DIR); crew.CREWDIR = self.tmp / "crew"
+        cd = (crew.CREWDIR, crew.PRIV, crew.NODE_DIR, crew.NODES); crew.CREWDIR = self.tmp / "crew"; crew.NODES = crew.CREWDIR / "nodes.json"
         crew.PRIV = crew.CREWDIR / "privileges.json"; crew.NODE_DIR = self.tmp / "node"
-        self.addCleanup(lambda: (setattr(crew, "CREWDIR", cd[0]), setattr(crew, "PRIV", cd[1]), setattr(crew, "NODE_DIR", cd[2])))
+        self.addCleanup(lambda: (setattr(crew, "CREWDIR", cd[0]), setattr(crew, "PRIV", cd[1]), setattr(crew, "NODE_DIR", cd[2]), setattr(crew, "NODES", cd[3])))
         self.conf = {"crew": {"leader": ["cmd:cat", "cmd:sleep 300"], "worker": ["cmd:cat"], "thinker": ["cmd:false", "cmd:echo"]}}
         core.load_config = lambda: self.conf
         self.dir = str(self.tmp / "w"); os.mkdir(self.dir)
@@ -240,6 +240,8 @@ class Crew(unittest.TestCase):
         r = crew.chat(crew.GENERAL, "how is scm doing?")
         self.assertEqual(r, "Suna answered and woke @scm")
         self.assertIn("@scm (demo): leader asleep", sent[0])                       # she gets the crew briefing
+        self.assertIn("PC nodes: none has ever connected", sent[0])                # ...and whether the PC is there
+        crew.node_seen("neko-pc"); self.assertIn("neko-pc online", crew.master_briefing())
         self.assertEqual(core.team_read(crew.GENERAL)[-1]["from"], "suna")          # her answer on #general
         self.assertTrue(any(i["from"] == "suna" for i in crew.inbox("demo")))      # her @scm line woke the leader
 

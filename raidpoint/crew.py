@@ -721,8 +721,11 @@ def master_briefing():
         workers = sum(1 for m in members(p) if m.get("role") == "worker" and m["state"] != "gone")
         opn = sum(1 for t in core.task_list(p) if t["status"] in ("todo", "doing"))
         rows.append(f"@{alias_of(p)} ({p}): leader {st}" + (f", {workers} workers" if workers else "") + (f", {opn} open tasks" if opn else ""))
+    ns = nodes()
+    pcs = ("; PC nodes: " + ", ".join(f"{n} {'online' if v['online'] else 'offline'} (seen {v['seen_s'] // 60} min ago)"
+                                       for n, v in ns.items())) if ns else "; PC nodes: none has ever connected (privileged PC workers wait)"
     return ("(/dev/raid crew — you are the master. To give a project's leader work, write a line starting with its @alias "
-            "and the instruction; it is woken with your message. Leaders: " + "; ".join(rows) + ")")
+            "and the instruction; it is woken with your message. Leaders: " + "; ".join(rows) + pcs + ")")
 
 # ---------------------------------------------------------------- privileged workers on the PC (behind /allow)
 PRIV = CREWDIR / "privileges.json"
@@ -786,8 +789,25 @@ def answer_privilege(target, ok, who=core.HUMAN):
     if not ok: wake(r["project"], "crew", f"Your privilege request {r['id']} was DENIED by {who}.")
     return f"{'allowed' if ok else 'denied'} {r['id']} (@{r['alias']})"
 
+NODES = CREWDIR / "nodes.json"                    # {node name: last time it checked in}
+NODE_ONLINE_S = 90
+
+def node_seen(node):
+    try: d = json.loads(NODES.read_text())
+    except Exception: d = {}
+    d[node or "?"] = time.time(); CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(NODES, d)
+
+def nodes():
+    """PC nodes as the hub sees them: name -> {online, seen_s}"""
+    try: d = json.loads(NODES.read_text())
+    except Exception: d = {}
+    now = time.time()
+    return {n: {"online": now - t < NODE_ONLINE_S, "seen_s": int(now - t)} for n, t in d.items()}
+
 def claim_privilege(node):
-    """the PC node takes one allowed request (allowed -> running, atomically); None when there is none"""
+    """the PC node takes one allowed request (allowed -> running, atomically); None when there is none.
+    Every call is also the node's heartbeat."""
+    node_seen(node)
     with _Priv() as items:
         for i in items:
             if i["status"] == "allowed":
