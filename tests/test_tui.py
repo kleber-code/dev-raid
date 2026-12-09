@@ -157,6 +157,24 @@ class TUI(unittest.TestCase):
             self.assertTrue(list(app.query(tui_app.PaneView))[-1].border_title.startswith("three"))
         self.run_app(steps)
 
+    def test_global_keys_work_everywhere(self):
+        core.run_tmux("alpha", "split-window", "-t", core.tgt("alpha"), "cat")
+        async def steps(app, pilot):
+            await pilot.pause(2.5)
+            views = list(app.query(tui_app.PaneView)); views[0].focus(); await pilot.pause(0.2)
+            await pilot.press("enter"); await pilot.pause(1.0)
+            first = app.screen.pid
+            await pilot.press("ctrl+right"); await pilot.pause(1.2)                 # next agent, from inside an agent
+            self.assertIsInstance(app.screen, tui_app.AgentScreen); self.assertNotEqual(app.screen.pid, first)
+            await pilot.press("alt+t"); await pilot.pause(0.5)                      # Alt+T: back
+            self.assertNotIsInstance(app.screen, tui_app.AgentScreen)
+            await pilot.press("alt+2"); await pilot.pause(0.3); self.assertEqual(app.section, "tasks")
+            await pilot.press("ctrl+3"); await pilot.pause(0.3); self.assertEqual(app.section, "team")
+            await pilot.press("ctrl+down"); await pilot.pause(0.6); self.assertEqual(app.proj, "beta")
+            await pilot.press("ctrl+up"); await pilot.pause(0.6); self.assertEqual(app.proj, "alpha")
+            await pilot.press("f1"); await pilot.pause(0.3); self.assertIsInstance(app.screen, tui_app.Reader)
+        self.run_app(steps)
+
     def test_approvals_banner_and_answer(self):
         import json, uuid
         rid = uuid.uuid4().hex[:10]

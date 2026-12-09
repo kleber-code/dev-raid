@@ -29,7 +29,35 @@ def _raidpoint_cmd(*args):
 TMUX_KEYS = {**{f"f{i}": f"F{i}" for i in range(1, 13)}, "insert": "IC", "enter": "Enter", "tab": "Tab", "backspace": "BSpace", "escape": "Escape", "delete": "DC", "up": "Up",
              "down": "Down", "left": "Left", "right": "Right", "home": "Home", "end": "End", "pageup": "PPage",
              "pagedown": "NPage", "shift+tab": "BTab", "space": "Space"}
-LEAVE_TYPING = ("ctrl+right_square_bracket", "ctrl+]")
+LEAVE_TYPING = ("ctrl+right_square_bracket", "ctrl+]", "alt+t")
+# keys that work everywhere, even while typing into an agent (they are never sent to it)
+GLOBAL_KEYS = {"ctrl+left": ("agent", -1), "ctrl+right": ("agent", 1), "ctrl+up": ("project", -1), "ctrl+down": ("project", 1),
+               **{f"{m}+{i}": ("section", s) for m in ("ctrl", "alt") for i, s in enumerate(("agents", "tasks", "team", "deploys"), 1)}}
+KEYS_HELP = """\
+/dev/raid — keys
+
+Anywhere (even while typing into an agent):
+  Ctrl+← / Ctrl+→      previous / next agent
+  Ctrl+↑ / Ctrl+↓      previous / next project
+  Ctrl+1..4, Alt+1..4  Agents · Tasks · Team · Deploys
+  Alt+T, Esc Esc        stop typing / back from an agent
+
+Sidebar:
+  ↑ ↓                   move (nothing opens by itself)
+  Enter, click, →       open a project (closes the others) / go into a section
+  ←                     up to the project / close it
+  Esc                   back to the sidebar
+
+Agents:
+  Enter, double click   open the agent full screen: everything you type goes to it
+  n  new agent    x  close agent    s  start the project
+
+Tasks:  a add   w night shift on/off   d delete   Enter details
+Team:   i write (start with @name to send to one agent)
+Deploys: Enter log   r redeploy   b roll back   l app logs
+
+F1 or ?  this help          q  quit (from the sidebar)
+"""
 
 
 class PaneView(Static, can_focus=True):
@@ -76,8 +104,8 @@ class AgentScreen(Screen):
         self._esc = None; self._win = None; self._zoomed = False
 
     def compose(self):
-        yield Static(Text.assemble(("◀ Back", "bold"), "  (Esc twice · tap here)   ", (self.title_, "bold"),
-                                   "   everything you type goes to the agent"), id="abar")
+        yield Static(Text.assemble(("◀ Back", "bold"), "  Alt+T · Esc Esc · tap   ", (self.title_, "bold"),
+                                   "   Ctrl+←→ other agent · F1 keys"), id="abar")
         yield PaneView(self.pid, self.title_, id="aview")
 
     def on_mount(self):
@@ -120,6 +148,7 @@ class AgentScreen(Screen):
     def on_key(self, e):
         e.stop(); e.prevent_default()
         if e.key in LEAVE_TYPING: return self.back()
+        if e.key in GLOBAL_KEYS: return self.app.global_key(e.key)
         if e.key == "escape":                                      # Esc twice = back; once = Esc to the agent
             if self._esc: return self.back()
             self._esc = self.set_timer(0.4, self._send_esc); return
@@ -249,8 +278,11 @@ class Raid(App):
         Binding("2", "section('tasks')", "Tasks", show=False),
         Binding("3", "section('team')", "Team", show=False),
         Binding("4", "section('deploys')", "Deploys", show=False),
+        Binding("f1", "keys", "Keys"),
         Binding("q", "quit", "Quit"),
     ]
+
+    def action_keys(self): self.push_screen(Reader("keys", KEYS_HELP, end=False))
     # which actions show in the footer on which tab
     TAB_ACTIONS = {"agents": {"new_agent", "close_agent", "start", "type"}, "tasks": {"add_task", "night", "del_task"},
                    "team": {"write"}, "deploys": {"redeploy", "rollback", "applogs"}}
@@ -402,6 +434,27 @@ class Raid(App):
                 if v.pid == had_focus: self.call_after_refresh(v.focus)
         self.live()
 
+    def global_key(self, key):
+        kind, arg = GLOBAL_KEYS[key]
+        on_agent = isinstance(self.screen, AgentScreen)
+        if kind == "agent":
+            pids = [x["id"] for x in self.d.get("panes", [])]
+            if not pids: return self.notify("no agents in this project")
+            cur = self.screen.pid if on_agent else self.tile_pid()
+            nxt = pids[(pids.index(cur) + arg) % len(pids)] if cur in pids else pids[0]
+            if on_agent:
+                self.screen.back(); self.call_after_refresh(self.open_agent_screen, nxt)
+            else:
+                if self.section != "agents": self.action_section("agents")
+                def focus():
+                    for v in self.query(PaneView):
+                        if v.pid == nxt: v.focus()
+                self.call_after_refresh(focus)
+            return
+        if on_agent: self.screen.back()
+        if kind == "project": self.call_after_refresh(self.action_move_project, arg)
+        else: self.call_after_refresh(self.action_section, arg)
+
     def open_agent_screen(self, pid):
         pn = next((x for x in self.d.get("panes", []) if x["id"] == pid), None)
         self.push_screen(AgentScreen(self.proj, pid, pn["title"] if pn else pid))
@@ -429,6 +482,8 @@ class Raid(App):
         """type mode: every key goes to the agent's pane; Ctrl+] gives the keyboard back"""
         if e.key in LEAVE_TYPING:
             self._stop_typing(); return
+        if e.key in GLOBAL_KEYS:
+            self._stop_typing(); return self.global_key(e.key)
         send_key(self.proj, self._typing, e)
         self.set_timer(0.08, self.live)
 
@@ -581,6 +636,10 @@ class Raid(App):
     def on_key(self, e):
         nav = self.query_one("#nav", Tree)
         if self.screen is not self.screen_stack[0]: return
+        if e.key in GLOBAL_KEYS:
+            e.stop(); e.prevent_default(); return self.global_key(e.key)
+        if e.key in ("f1", "question_mark") and not isinstance(self.focused, Input):
+            e.stop(); return self.push_screen(Reader("keys", KEYS_HELP, end=False))
         if self._typing:
             e.stop(); e.prevent_default(); self._type(e); return
         if isinstance(self.focused, PaneView) and e.key in ("left", "right", "up", "down", "enter"):
