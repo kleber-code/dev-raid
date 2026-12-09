@@ -110,3 +110,25 @@ the pty with a seq and ACKed, re-sent after a reconnect, applied once. Code: `ra
 Credits: the batching, synchronized output and seq/ACK input design follow
 [Codeman](https://github.com/Ark0N/Codeman) by Ark0N (MIT); the local echo overlay is its npm package
 [`xterm-zerolag-input`](https://www.npmjs.com/package/xterm-zerolag-input) (MIT).
+
+## Autonomy that saves the plan usage (phase 3, `raidpoint/autonomy.py`)
+
+Kleber codes on the same Claude plan, so the crew spends model calls only when they are worth it:
+
+- **Check before wake**: before Luna's heartbeat round a deterministic check looks for open tasks, queued inbox,
+  undelivered worker results, queued reviews, an idle leader whose HANDOVER has a "Next", a failed CI or deploy, or no
+  round for `patrol_idle_hours`. Nothing -> no model call, the skip is recorded in `data/crew/autonomy.json` and it
+  checks again in `patrol_recheck_min`. `[crew] patrol_check = "script"` runs per project (argv[1] = project, cwd = its
+  folder) and prints `{"wake": false}` to veto or `{"wake": true, "reason": "..."}` to add a reason.
+- **Finish check**: a worker's DONE (or a leader's `RESULT done`) is compared by a cheap one-shot model (`[crew] cheap`
+  chain, default the worker chain) with the task text and the git diffstat; `{"done": false, "missing": ...}` puts
+  "finish check: missing ..." in the leader's inbox, at most `finish_check_bounces` (1) times per task.
+- **Memory review**: every `memory_review_turns` (10) leader turns and when a leader is put to sleep, a cheap pass over
+  the tail of its Claude transcript adds up to `memory_review_max` (3) deduped memories and refreshes a stale HANDOVER.md.
+- **Auto-resume**: a limit banner with a reset time ("resets 8pm (America/Sao_Paulo)", "resets at 15:00", "resets in
+  2h") locks the provider until reset + `resume_grace_s` (120 s) and then sends Escape + `continue` to the agent that was
+  cut off if it still runs that model, every `resume_retry_min` (5) up to `resume_max_tries` (12). Survives restarts.
+- **Quiet runs**: `HEARTBEAT_OK` / `ACK` / "nothing to do" are logged, not posted to #main (`quiet_runs = false` turns it off).
+
+Switches (all on by default): `patrol_precheck`, `finish_check`, `memory_review`, `auto_resume`, `quiet_runs`.
+Heavy work runs in `autonomy.tick()` from `crew watch`, never inside an agent's tool call.

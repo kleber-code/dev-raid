@@ -465,6 +465,10 @@ def cmd_crew(a):
         from raidpoint import satela
         n = 0
         while True:
+            try:                                                  # resumes after usage limits, finish checks, memory reviews
+                from raidpoint import autonomy
+                for line in autonomy.tick(): print(time.strftime("%H:%M:%S"), "autonomy:", line, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "autonomy:", e, flush=True)
             for p in core.load_projects():
                 if crew.enabled(p):
                     for line in crew.supervise(p): print(time.strftime("%H:%M:%S"), f"#{p}:", line, flush=True)
