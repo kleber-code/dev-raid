@@ -7,8 +7,9 @@ Serves on 127.0.0.1 only. In production Caddy maps https://dashboard.satela.com.
 sends the Satela session cookie (Google login) and every request is checked against Satela: the cookie must open the
 admin-only /console/ page ([web] auth_url). Not logged in -> Satela's login page; logged in but not an admin -> 403.
 --no-auth is for trying it on your own machine (loopback only). Writes need the X-Raid header (no cross-site forms).
-Stdlib only; the page is plain HTML/JS/CSS in raidpoint/webui."""
-import hashlib, json, mimetypes, os, re, subprocess, sys, threading, time, urllib.error, urllib.request
+Stdlib only; the page is the Svelte app in webapp/, compiled into raidpoint/webui (committed, so no Node is needed
+here). Live terminals: GET /api/term upgrades to a WebSocket that mirrors one tmux pane (no tmux client is attached)."""
+import base64, hashlib, json, mimetypes, os, re, struct, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -22,8 +23,14 @@ AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agen
 KEYS = {"enter": "Enter", "esc": "Escape", "up": "Up", "down": "Down", "left": "Left", "right": "Right", "tab": "Tab",
         "ctrl-c": "C-c", "backspace": "BSpace", "y": "y", "n": "n", **{str(i): str(i) for i in range(10)}}
 MAX_TEXT = 4000
-CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; "
-       "manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+MAX_BODY = 64_000
+MAX_UPLOAD = 8 * 1024 * 1024                     # bytes of the image itself (the JSON carries it as base64)
+CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; "
+       "manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+# the live terminal is its own page in a frame of the app: xterm.js writes inline styles (cell metrics, 24-bit colors),
+# so only that page allows them; the app, where every agent message is shown, keeps the strict policy
+CSP_TERM = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'").replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+TERM_PAGE = "term.html"
 
 
 def settings():
@@ -134,7 +141,7 @@ def _night_cmd(p, agent):
     return core._q([sys.executable, str(core.APP_ROOT / "bin" / "raidpoint"), "work", p, "--agent", agent, "--parallel", "2"])
 
 def act(path, b):
-    p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat") else None
+    p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload") else None
     if path == "/api/send":
         text = str(b.get("text", "")).strip()[:MAX_TEXT]
         if not text: raise ValueError("empty message")
@@ -196,11 +203,106 @@ def act(path, b):
         ch = str(b.get("channel", ""))
         if ch not in (crew.GENERAL, crew.DEPLOY, crew.TASKS): ch = _proj(ch)
         return {"ok": True, "result": crew.chat(ch, str(b.get("text", ""))[:MAX_TEXT], core.HUMAN)}
+    if path == "/api/upload":
+        return {"ok": True, **save_upload(_proj(str(b.get("project", ""))), str(b.get("name", "")), str(b.get("data", "")))}
     if path == "/api/approve":
         r = core.answer_request(str(b.get("id", "")), bool(b.get("ok")))
         if not r: raise ValueError("that request is gone (answered or expired)")
         return {"ok": True}
     raise LookupError("not found")
+
+
+# ---------------------------------------------------------------- images pasted in the web app
+IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"))
+UPLOADS = Path(".raid") / "uploads"
+
+def image_kind(raw):
+    """'png' | 'jpg' | 'gif' | 'webp' from the file's first bytes (never from its name), or None"""
+    for magic, kind in IMAGE_TYPES:
+        if raw.startswith(magic): return kind
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP": return "webp"
+    return None
+
+def save_upload(p, name, data):
+    """an image (base64 or a data: URL) -> <project>/.raid/uploads/<timestamp>-<name>.<ext>, never outside the
+    project folder. Returns {path (relative to the project), abs, bytes, type}."""
+    if data.startswith("data:") and "," in data[:200]: data = data.split(",", 1)[1]
+    if len(data) > MAX_UPLOAD * 4 // 3 + 8: raise ValueError("image too big (max 8 MB)")
+    try: raw = base64.b64decode(data, validate=True)
+    except ValueError: raise ValueError("the image is not valid base64")
+    if not raw: raise ValueError("empty image")
+    if len(raw) > MAX_UPLOAD: raise ValueError("image too big (max 8 MB)")
+    kind = image_kind(raw)
+    if not kind: raise ValueError("only png, jpg, webp or gif images")
+    d = core.pdir(p)
+    if not d or not os.path.isdir(d): raise ValueError("this project has no folder here")
+    root = Path(d).resolve()
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(name.replace("\\", "/")).stem).strip("-")[:48] or "image"
+    folder = root / UPLOADS
+    folder.mkdir(parents=True, exist_ok=True)
+    if not folder.resolve().is_relative_to(root): raise ValueError("the uploads folder points outside the project")
+    folder = folder.resolve()
+    ign = folder / ".gitignore"                                          # never committed into the project by accident
+    if not ign.exists(): ign.write_text("*\n")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for i in range(100):
+        f = folder / f"{stamp}{'-' + str(i) if i else ''}-{stem}.{kind}"
+        try: fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        except FileExistsError: continue
+        with os.fdopen(fd, "wb") as fh: fh.write(raw)
+        return {"path": str(f.relative_to(root)), "abs": str(f), "bytes": len(raw), "type": kind}
+    raise ValueError("could not name the file")
+
+
+# ---------------------------------------------------------------- static files (the Vite build in webui/)
+PUBLIC = {"manifest.webmanifest", "icon.svg", "sw.js"}            # the install files; the app itself needs the login
+HASHED = re.compile(r"-[A-Za-z0-9_-]{8}\.(js|css|woff2)$")             # Vite's content-hashed names: cached for good
+
+def _static_file(path):
+    rel = "index.html" if path in ("", "/") else path.lstrip("/")
+    try: f = (UI / rel).resolve()
+    except (OSError, ValueError): return None
+    if not f.is_relative_to(UI.resolve()): return None                  # ../ tricks
+    return f if f.is_file() else None
+
+
+# ---------------------------------------------------------------- live terminal over a WebSocket
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+TERM_TICK = 0.1                                                        # seconds between screen checks
+TERM_RECHECK_S = 60                                                     # the login is asked again this often
+
+def ws_accept(key):
+    return base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+
+def _ws_recv(rfile):
+    """one client frame -> (opcode, payload), or None when the socket closes or breaks the rules
+    (client frames must be masked; at most 1 MB)"""
+    h = rfile.read(2)
+    if len(h) < 2 or not h[1] & 0x80: return None
+    op, ln = h[0] & 0x0F, h[1] & 0x7F
+    if ln == 126: ln = struct.unpack(">H", rfile.read(2))[0]
+    elif ln == 127: ln = struct.unpack(">Q", rfile.read(8))[0]
+    if ln > 1 << 20: return None
+    mask = rfile.read(4); data = rfile.read(ln)
+    if len(mask) < 4 or len(data) < ln: return None
+    if not ln: return op, b""
+    k = int.from_bytes((mask * (ln // 4 + 1))[:ln], "big")
+    return op, (int.from_bytes(data, "big") ^ k).to_bytes(ln, "big")
+
+def _ws_frame(payload, op=1):
+    n = len(payload)
+    head = bytes([0x80 | op]) + (bytes([n]) if n < 126 else (bytes([126]) + struct.pack(">H", n) if n < 65536 else bytes([127]) + struct.pack(">Q", n)))
+    return head + payload
+
+def pane_screen(p, pid):
+    """(header, screen text with colors) of a pane's visible screen as tmux sees it, secrets masked; (None, None) if gone"""
+    info = core.run_tmux(p, "display-message", "-p", "-t", pid,
+                         "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag} #{pane_dead}").stdout.split()
+    if len(info) < 6: return None, None
+    scr = core.run_tmux(p, "capture-pane", "-p", "-e", "-N", "-t", pid).stdout
+    scr = core.redact(scr, [core.secret_get(p, s) or "" for s in core.secret_names(p)])
+    w, h, cx, cy, cf, dead = (int(x) if x.isdigit() else 0 for x in info)
+    return {"w": w, "h": h, "cx": cx, "cy": cy, "cursor": cf == 1, "dead": dead == 1}, scr
 
 
 # ---------------------------------------------------------------- HTTP
@@ -211,13 +313,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *a):
         if os.environ.get("DEVRAID_WEB_LOG"): sys.stderr.write("web: " + (fmt % a) + "\n")
 
-    def _send(self, code, body=b"", ctype="application/json", extra=None):
+    def _send(self, code, body=b"", ctype="application/json", extra=None, csp=None):
         if isinstance(body, (dict, list)): body = json.dumps(body, ensure_ascii=False, default=str).encode()
         elif isinstance(body, str): body = body.encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", CSP); self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "same-origin"); self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", csp or CSP); self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        if "Cache-Control" not in (extra or {}): self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items(): self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD": self.wfile.write(body)
@@ -244,16 +347,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, q = self._path()
-        static = {"/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/sw.js": "sw.js",
-                  "/manifest.webmanifest": "manifest.webmanifest", "/icon.svg": "icon.svg"}
-        if path in ("/manifest.webmanifest", "/icon.svg", "/sw.js") or path in static and self._auth(False):
-            f = UI / static[path]
-            ctype = {"webmanifest": "application/manifest+json", "js": "text/javascript; charset=utf-8"}.get(
-                f.suffix.lstrip("."), (mimetypes.guess_type(f.name)[0] or "application/octet-stream") + ("; charset=utf-8" if f.suffix in (".html", ".css") else ""))
-            extra = {"Service-Worker-Allowed": PREFIX + "/"} if f.name == "sw.js" else None
-            return self._send(200, f.read_bytes(), ctype, extra)
-        if path in static: return                                      # _auth already answered
-        if not path.startswith("/api/"): return self._send(404, {"error": "not found"})
+        if not path.startswith("/api/"):
+            name = "index.html" if path in ("", "/") else path.lstrip("/")
+            if name not in PUBLIC and not self._auth(False): return            # the install files are public, the app is not
+            f = _static_file(path)
+            if f is None: return self._send(404, {"error": "not found"})
+            ctype = {".webmanifest": "application/manifest+json", ".js": "text/javascript; charset=utf-8",
+                     ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".svg": "image/svg+xml",
+                     ".woff2": "font/woff2"}.get(f.suffix, mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+            extra = {"Service-Worker-Allowed": PREFIX + "/"} if f.name == "sw.js" else {}
+            if HASHED.search(f.name): extra["Cache-Control"] = "private, max-age=31536000, immutable"
+            return self._send(200, f.read_bytes(), ctype, extra, CSP_TERM if f.name == TERM_PAGE else None)
+        if path == "/api/term": return self._terminal(q)
         if not self._auth(True): return
         try:
             if path == "/api/state": return self._send(200, state())
@@ -278,17 +383,77 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e: return self._send(400, {"error": str(e)})
         except Exception as e: return self._send(500, {"error": str(e)[:300]})
 
+    def _terminal(self, q):
+        """WebSocket: push the pane's screen (colors + cursor) when it changes; type every byte the browser sends.
+        It mirrors tmux and never attaches a client, so the layout seen on the PC never changes. The login is checked
+        fresh on connect and again every minute; a page from another site can't open it (Origin must be this host)."""
+        if not self._auth(True, cached=False): return
+        origin = self.headers.get("Origin", ""); host = self.headers.get("Host", "")
+        if (origin or not self.no_auth) and urlsplit(origin).netloc != host:
+            return self._send(403, {"error": "cross-site WebSocket refused"})
+        try:
+            p = _proj(q.get("project", "")); pid = _pane(p, q.get("pane", ""), agent_only=False)["id"]
+        except ValueError as e: return self._send(400, {"error": str(e)})
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
+            return self._send(400, {"error": "WebSocket upgrade expected"})
+        self.send_response(101); self.send_header("Upgrade", "websocket"); self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", ws_accept(key)); self.end_headers(); self.wfile.flush()
+        self.close_connection = True
+        lock = threading.Lock(); alive = [True]; wake = threading.Event()
+        def send(obj, op=1):
+            data = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode()
+            with lock: self.wfile.write(_ws_frame(data, op)); self.wfile.flush()
+        def reader():
+            try:
+                while alive[0]:
+                    fr = _ws_recv(self.rfile)
+                    if fr is None or fr[0] == 8: break
+                    op, data = fr
+                    if op == 9: send(data, 10); continue                         # ping -> pong
+                    if op not in (1, 2): continue
+                    try: msg = json.loads(data)
+                    except ValueError: continue
+                    if isinstance(msg, dict) and msg.get("t") == "in" and isinstance(msg.get("d"), str) and msg["d"]:
+                        raw = msg["d"].encode("utf-8")[:4096]
+                        core.run_tmux(p, "send-keys", "-t", pid, "-H", *[f"{c:02x}" for c in raw])
+                        wake.set()
+            except (OSError, ValueError): pass
+            alive[0] = False; wake.set()
+        threading.Thread(target=reader, daemon=True).start()
+        last = None; idle = 0; checked = time.time()
+        try:
+            while alive[0]:
+                if not self.no_auth and time.time() - checked > TERM_RECHECK_S:
+                    checked = time.time()
+                    if check_session(self.headers.get("Cookie", ""), self.cfg) != "ok": send({"t": "login"}); break
+                head, scr = pane_screen(p, pid)
+                if head is None: send({"t": "gone"}); break
+                cur = (scr, head["cx"], head["cy"], head["w"], head["h"], head["cursor"])
+                if cur != last:
+                    send({"t": "screen", **head, "data": scr}); last = cur; idle = 0
+                else:
+                    idle += 1
+                    if idle % 150 == 0: send({"t": "ping"})                    # keeps proxies from closing a quiet socket
+                wake.wait(TERM_TICK); wake.clear()
+            send(b"", 8)
+        except OSError: pass
+        alive[0] = False
+
     def do_POST(self):
         path, _ = self._path()
         if not self._auth(True, cached=False): return
         if self.headers.get("X-Raid") != "1" or "application/json" not in (self.headers.get("Content-Type") or ""):
             return self._send(403, {"error": "missing X-Raid header"})          # a cross-site form can't send these
         try:
-            n = min(int(self.headers.get("Content-Length") or 0), 64_000)
+            n = max(0, int(self.headers.get("Content-Length") or 0))
+            cap = MAX_UPLOAD * 4 // 3 + 4096 if path == "/api/upload" else MAX_BODY
+            if n > cap: return self._send(413, {"error": "too big" + (" (max 8 MB)" if path == "/api/upload" else "")})
             b = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(b, dict): raise ValueError("bad body")
             return self._send(200, act(path, b))
         except LookupError: return self._send(404, {"error": "not found"})
+        except PermissionError as e: return self._send(403, {"error": str(e)})
         except ValueError as e: return self._send(400, {"error": str(e)})
         except Exception as e: return self._send(500, {"error": str(e)[:300]})
 

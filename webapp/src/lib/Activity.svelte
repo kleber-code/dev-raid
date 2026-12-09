@@ -1,0 +1,142 @@
+<script>
+  // The right side: what is happening in the open channel's project now (leader, workers and their task, other
+  // terminals, open tasks, the app); in #main the whole crew, in #deploy the apps. Click an agent to open its terminal.
+  import { S, GENERAL, DEPLOY, isProject, select, openTerm, chat, answerPrivilege } from "./store.svelte.js";
+  import Icon from "./Icon.svelte";
+
+  const a = $derived(S.activity);
+  const ago = ts => {
+    if (!ts) return "";
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+  };
+  const stClass = s => ({ todo: "muted", doing: "info", blocked: "warn" }[s] || "muted");
+  const apps = $derived(S.projects.filter(p => p.app));
+
+  function redeploy(alias, app) {
+    if (confirm(`Redeploy ${app} (@${alias}) now?`)) chat(`/redeploy @${alias}`, S.channel);
+  }
+</script>
+
+<div class="act-scroll">
+  {#if isProject(S.channel)}
+    {#if !a}
+      <p class="act-empty">Loading…</p>
+    {:else}
+      <section class="act-sec">
+        <h3>Leader</h3>
+        <button class="agent big" disabled={!a.leader.pane} onclick={() => openTerm(a.project, a.leader.pane, "@" + a.alias)}
+          title={a.leader.pane ? "open its terminal" : "asleep: a message wakes it"}>
+          <span class="dot {a.leader.state}"></span>
+          <span class="agent-main">
+            <span class="agent-name">@{a.alias} <span class="state {a.leader.state}">{a.leader.state}</span></span>
+            <span class="agent-sub">{a.leader.model || (a.leader.state === "asleep" ? "sleeps until a message" : "not started")}{#if a.leader.queued}{" · "}{a.leader.queued} queued{/if}</span>
+          </span>
+          {#if a.leader.pane}<Icon name="term" size={18} />{/if}
+        </button>
+        <div class="btn-row">
+          {#if a.leader.pane}
+            <button class="btn small" onclick={() => chat(`/sleep @${a.alias}`)}>Sleep</button>
+          {:else}
+            <button class="btn small" onclick={() => chat(`/wake @${a.alias}`)}>Wake</button>
+          {/if}
+          <button class="btn small" onclick={() => { S.draft = "/worker "; S.focusComposer++; S.view = "chat"; }}>New worker</button>
+          <button class="btn small" onclick={() => { S.draft = "/task "; S.focusComposer++; S.view = "chat"; }}>New task</button>
+        </div>
+      </section>
+
+      <section class="act-sec">
+        <h3>Workers <span class="count">{a.workers.length}</span></h3>
+        {#each a.workers as w (w.pane)}
+          <button class="agent" onclick={() => openTerm(a.project, w.pane, w.name)}>
+            <span class="dot {w.state}"></span>
+            <span class="agent-main">
+              <span class="agent-name">{w.name} <span class="agent-meta">{w.model}{#if w.since}{" · "}{ago(w.since)}{/if}</span></span>
+              {#if w.task}<span class="agent-task">{w.task}</span>{/if}
+            </span>
+            <Icon name="term" size={18} />
+          </button>
+        {:else}
+          <p class="act-none">No workers running.</p>
+        {/each}
+      </section>
+
+      {#if a.terminals.length}
+        <section class="act-sec">
+          <h3>Terminals <span class="count">{a.terminals.length}</span></h3>
+          {#each a.terminals as t (t.pane)}
+            <button class="agent" onclick={() => openTerm(a.project, t.pane, t.name)}>
+              <span class="dot {t.state}"></span>
+              <span class="agent-main"><span class="agent-name">{t.name}</span><span class="agent-sub">{t.cmd}</span></span>
+              <Icon name="term" size={18} />
+            </button>
+          {/each}
+        </section>
+      {/if}
+
+      <section class="act-sec">
+        <h3>Open tasks <span class="count">{a.tasks.length}</span></h3>
+        {#each a.tasks as t (t.id)}
+          <div class="task">
+            <span class="badge {stClass(t.status)}">{t.status}</span>
+            <span class="task-title">{t.title}<span class="task-id">{t.id}{#if t.owner}{" · "}{t.owner}{/if}</span></span>
+            <button class="icon-btn small" title="Mark done" aria-label="Mark task {t.id} done" onclick={() => chat(`/done ${t.id}`)}><Icon name="check" size={16} /></button>
+          </div>
+        {:else}
+          <p class="act-none">Nothing open.</p>
+        {/each}
+      </section>
+
+      {#if a.app}
+        <section class="act-sec">
+          <h3>App</h3>
+          <div class="app-row"><Icon name="rocket" size={18} /><span class="app-name">{a.app}</span></div>
+          <div class="btn-row">
+            <button class="btn small" onclick={() => redeploy(a.alias, a.app)}>Redeploy</button>
+            <button class="btn small" onclick={() => chat(`/log @${a.alias}`, S.channel, `Deploy log of ${a.app}`)}>Last deploy log</button>
+          </div>
+        </section>
+      {/if}
+    {/if}
+  {:else if S.channel === GENERAL}
+    {#if S.privileges.length}
+      <section class="act-sec">
+        <h3>PC privileges waiting</h3>
+        {#each S.privileges as r (r.id)}
+          <div class="priv">
+            <p><b>@{r.alias}</b> wants a privileged worker: {r.task}</p>
+            <div class="btn-row"><button class="btn small ok" onclick={() => answerPrivilege(r, true)}>Allow</button>
+              <button class="btn small bad" onclick={() => answerPrivilege(r, false)}>Deny</button></div>
+          </div>
+        {/each}
+      </section>
+    {/if}
+    <section class="act-sec">
+      <h3>The crew <span class="count">{S.projects.length}</span></h3>
+      {#each S.projects as p (p.project)}
+        <button class="agent" onclick={() => select(p.project)}>
+          <span class="dot {p.leader}"></span>
+          <span class="agent-main">
+            <span class="agent-name">@{p.alias} <span class="state {p.leader}">{p.leader}</span></span>
+            <span class="agent-sub">{p.project}{#if p.workers}{" · "}{p.workers} workers{/if}{#if p.open}{" · "}{p.open} open{/if}</span>
+          </span>
+        </button>
+      {/each}
+    </section>
+  {:else if S.channel === DEPLOY}
+    <section class="act-sec">
+      <h3>Apps <span class="count">{apps.length}</span></h3>
+      {#each apps as p (p.project)}
+        <div class="deploy-app">
+          <div class="app-row"><Icon name="rocket" size={18} /><span class="app-name">{p.app}</span><span class="agent-meta">@{p.alias}</span></div>
+          <div class="btn-row">
+            <button class="btn small" onclick={() => redeploy(p.alias, p.app)}>Redeploy</button>
+            <button class="btn small" onclick={() => chat(`/log @${p.alias}`, DEPLOY, `Deploy log of ${p.app}`)}>Log</button>
+          </div>
+        </div>
+      {:else}
+        <p class="act-none">No project is linked to a Satela app.</p>
+      {/each}
+    </section>
+  {/if}
+</div>
