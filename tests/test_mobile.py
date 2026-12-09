@@ -1,4 +1,4 @@
-"""`raidpoint rpc`: o que o app do celular pede por SSH, contra um tmux de verdade num socket próprio."""
+"""`devraid rpc`: o que o app do celular pede por SSH, contra um tmux de verdade num socket próprio."""
 import io, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 

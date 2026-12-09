@@ -1,9 +1,9 @@
--- /dev/raid for Neovim (`raidpoint nvim`): channels on the left; a project opens straight into its agent (the crew's tmux
+-- /dev/raid for Neovim (`devraid nvim`): channels on the left; a project opens straight into its agent (the crew's tmux
 -- session: the leader's Claude, real colours), Alt+c cycles it to the leader "live" (its transcript: words, tool lines,
 -- coloured diffs) and to the project's chat; #main and #deploy are a chat. Fast over ssh/mosh. Everything comes from
--- `raidpoint view` (the same view model as the TUI and the web app). Self-contained: no plugin manager, Neovim >= 0.10.
+-- `devraid view` (the same view model as the TUI and the web app). Self-contained: no plugin manager, Neovim >= 0.10.
 
-local RAID = vim.env.RAIDPOINT_BIN or "raidpoint"
+local RAID = vim.env.RAIDPOINT_BIN or "devraid"
 local SOCKET = vim.env.RAIDPOINT_SOCKET or "tp"
 local ns = vim.api.nvim_create_namespace("raid")
 
@@ -215,7 +215,7 @@ local function term_buf(c)
   return b
 end
 
--- ---------------------------------------------------------------- the leader live (its transcript: `raidpoint view live`)
+-- ---------------------------------------------------------------- the leader live (its transcript: `devraid view live`)
 local ICONS = { Read = "▤", Write = "✎", Edit = "✎", MultiEdit = "✎", NotebookEdit = "✎", Bash = "$", Grep = "⌕", Glob = "⌕",
                 Task = "⚇", Agent = "⚇", WebFetch = "◍", WebSearch = "◍", TodoWrite = "☐", AskUserQuestion = "?" }
 local function tool_icon(t) return ICONS[t] or ((t or ""):find("^mcp__") and "⌁" or "⚙") end

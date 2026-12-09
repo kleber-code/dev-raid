@@ -76,7 +76,7 @@ Per-tier chains, a provider out of quota is locked until it resets (`raidpoint/c
 
 All five steps are built and running on the VPS: aliases, durable inbox, @ wake and sleeping leaders
 (`devraid-crew.service`); the worker watchdog and typed results; the IRC chat in the TUI (#general, channels, nick
-list, /commands); privileged PC workers (`raidpoint node`, needs `[node] folders` on the PC); Luna as master of
+list, /commands); privileged PC workers (`devraid node`, needs `[node] folders` on the PC); Luna as master of
 #general (orchestrator provider `http` -> her `/api/chat`, her `@alias` lines wake leaders).
 
 ## Build order
@@ -129,11 +129,11 @@ idea comes from Codeman.
 
 Push to GitHub and the VPS follows by itself:
 
-- Every ~2 minutes `crew watch` fetches each project checkout and fast-forwards it (`raidpoint crew sync` does it now).
+- Every ~2 minutes `crew watch` fetches each project checkout and fast-forwards it (`devraid crew sync` does it now).
   A checkout with local changes or local commits is never touched; its channel is told once.
 - A pull of /dev/raid itself reinstalls it, keeps the last 5 installs in `~/.local/lib/devraid.versions/`, checks that
   the new copy starts and rolls back by itself if it does not, then restarts crew, hub and web.
-  `raidpoint crew rollback` goes back one version by hand.
+  `devraid crew rollback` goes back one version by hand.
 - The nodes (root on the VPS, the PC) install GitHub `main` themselves every ~30 minutes and restart on the new code
   (`[crew] node_auto_update = false` turns it off).
 

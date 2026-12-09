@@ -56,8 +56,8 @@ CONFIG_DEFAULT = {
     # the AI you chat with: "claude-code" (headless Claude Code), "openrouter" (any model by slug; key in
     # OPENROUTER_API_KEY) or "http" (see docs/orchestrator.md)
     "orchestrator": {"provider": "claude-code", "url": "", "model": "", "token_secret": "", "token_file": "", "token_env": ""},
-    # `raidpoint agent` (docs/agent.md): any OpenRouter model by slug (default: DeepSeek, cheap and good with tools); mode "ask" | "auto" | "yolo". The key comes from
-    # OPENROUTER_API_KEY or the keyring (`raidpoint openrouter key`); token_* override it like in [orchestrator]
+    # `devraid agent` (docs/agent.md): any OpenRouter model by slug (default: DeepSeek, cheap and good with tools); mode "ask" | "auto" | "yolo". The key comes from
+    # OPENROUTER_API_KEY or the keyring (`devraid openrouter key`); token_* override it like in [orchestrator]
     "agent": {"model": "deepseek/deepseek-v4.1-flash", "mode": "ask", "token_secret": "", "token_file": "", "token_env": ""},
     # Satela PaaS bridge (raidpoint/satela.py): the /manage/v1 base and the API key as a Project secret "<project>/<NAME>"
     # (empty = the calling project's SATELA_API_KEY, else the 'satela' project's)
@@ -65,12 +65,12 @@ CONFIG_DEFAULT = {
     # the crew (raidpoint/crew.py): yolo = agents start without permission prompts; the model chains (leader / worker /
     # thinker = ["provider:model", ...]) can be set here by hand, the defaults are in crew.DEFAULT_CHAINS
     "crew": {"yolo": False, "master": "", "briefing": True, "review": True},  # review: Luna checks every task marked done  # briefing: paste the crew status into every #main message   # master = "orchestrator": #general goes to the orchestrator provider (Luna)
-    # the PC node (raidpoint node): the hub it lends privileged workers to (an ssh alias) and, by hand, the folders those
+    # the PC node (devraid node): the hub it lends privileged workers to (an ssh alias) and, by hand, the folders those
     # workers may use: folders = ["~/Games", "~/Projects/varredura"] (default: your home)
     "node": {"hub": ""},
     # the hub API for Luna (raidpoint/hub.py): it listens on the Docker bridge address only
     "hub": {"host": "10.0.0.1", "port": 8116},
-    # the terminal app (raidpoint tui): its color theme (any Textual theme; Ctrl+P "Theme:" changes and saves it)
+    # the terminal app (devraid tui): its color theme (any Textual theme; Ctrl+P "Theme:" changes and saves it)
     "tui": {"theme": "catppuccin-mocha"},
     # GTK format: "<Alt>d", "<Control><Shift>p"...  ("" disables)
     "keys": {
@@ -643,11 +643,11 @@ def open_in_tmux_fm(project, cwd=None, layout="tiled", cfg=None, wt_label=None):
     return spawn_pane(project, title, cmd, worktree=False, layout=layout, cwd=d)
 
 # ---------------------------------------------------------------- orchestration
-PROMPT_ARG = {"claude", "agy", "codex", "gemini", "cursor-agent", "opencode", "raidpoint"}   # CLIs that accept the task as an initial argument
+PROMPT_ARG = {"claude", "agy", "codex", "gemini", "cursor-agent", "opencode", "raidpoint", "devraid"}   # CLIs that accept the task as an initial argument
 PROMPT_FLAG = {"agy": "-i", "opencode": "--prompt"}      # ...through a flag (opencode's positional argument is a folder)
 
 def _agy_has_hooks():
-    """True when ~/.gemini/config/hooks.json has an enabled raidpoint hook"""
+    """True when ~/.gemini/config/hooks.json has an enabled devraid hook"""
     try:
         d = json.loads((Path.home() / ".gemini" / "config" / "hooks.json").read_text())
         rp = d.get("raidpoint")
@@ -661,12 +661,13 @@ def agent_launch_cmd(ag, prompt="", project=None):
     With `project`, an agent WITHOUT hooks (Codex, OpenCode, Gemini, Aider, or agy without hooks) is pointed at the project briefing;
     Claude Code (and agy with hooks) get it through the SessionStart hook instead."""
     cmd = (ag.get("cmd") or "").strip()
+    if cmd == "raidpoint" or cmd.startswith("raidpoint "): cmd = "devraid" + cmd[len("raidpoint"):]   # one command now: devraid
     if not cmd: return cmd, False
     mode = ag.get("prompt")
     try: first = os.path.basename(shlex.split(cmd)[0])
     except (ValueError, IndexError): first = ""
     takes_arg = mode == "arg" or (mode is None and first in PROMPT_ARG)
-    has_hook = first in ("claude", "raidpoint") or (first == "agy" and _agy_has_hooks())   # raidpoint agent loads the briefing itself
+    has_hook = first in ("claude", "raidpoint", "devraid") or (first == "agy" and _agy_has_hooks())   # devraid agent loads the briefing itself
     if project and not has_hook and not load_projects().get(project, {}).get("host"):
         try:
             f = write_briefing(project)
@@ -772,7 +773,7 @@ import contextvars as _cv
 CALLER = _cv.ContextVar("devraid_caller", default=None)     # set by servers that act for someone (the hub: "luna")
 
 def whoami(project=None):
-    """the name of the agent calling a tool: MCP servers and `raidpoint agent` run inside the agent's tmux pane, so
+    """the name of the agent calling a tool: MCP servers and `devraid agent` run inside the agent's tmux pane, so
     $TMUX_PANE says which pane it is. A server acting for someone sets CALLER. Otherwise it is the human."""
     if CALLER.get(): return CALLER.get()
     pid = os.environ.get("TMUX_PANE")
@@ -812,7 +813,7 @@ ROLE_MAX = 4000
 def role_prompt(name, role, prompt="", project=None):
     """first message of a named agent: who it is in the team, how to talk to the others, its own memory, then the task"""
     head = [f"Your name in this /dev/raid team is \"{name}\"" + (f". Your role: {role.strip()}" if role else ".")]
-    head.append("Talk to the human and the other agents with the raidpoint tools: `team_post` (to='human' to report or "
+    head.append("Talk to the human and the other agents with the devraid tools: `team_post` (to='human' to report or "
                 "ask me something, or to an agent name), `team_read` for replies, `ask_agent` to ask another agent and get "
                 "its answer, `spawn_agent`/`create_agent` to bring in helpers.")
     if project:
@@ -887,7 +888,7 @@ WORKER_PREFIX = "task-"            # panes the worker opens are named task-<id>
 def task_prompt(t):
     return (f"Task {t['id']} from the /dev/raid task board: {t['title']}" + (f"\n\n{t['detail']}" if t.get("detail") else "") +
             f"\n\nYou are working alone (the human may be asleep): do not wait for answers. Work in this folder (your own git "
-            f"worktree), commit and push your branch. When finished call the raidpoint tool task_finish(id=\"{t['id']}\", "
+            f"worktree), commit and push your branch. When finished call the devraid tool task_finish(id=\"{t['id']}\", "
             "result=<2-4 lines: what you did, the branch, anything to check>). If you cannot finish, call "
             f"task_finish(id=\"{t['id']}\", status=\"blocked\", result=<why and what you need>).")
 
@@ -1043,7 +1044,7 @@ TEAM_PROTOCOL = (
     "The project has a task board: `task_list`, `task_add` (queue work), `task_take` (claim one) and `task_finish` "
     "(done/blocked + a short result) — finishing posts the result to the human.")
 CLI_FALLBACK = ("If the `raidpoint` MCP tools are not available in your harness, use the CLI: "
-                "`raidpoint mem search|add|recent <project> ...`, `raidpoint secret list <project>`.")
+                "`devraid mem search|add|recent <project> ...`, `devraid secret list <project>`.")
 
 GIT_PROTOCOL = {
     "commit": ("Git protocol: commit your work as you go, in small logical commits with a clear message, and never end a task "
@@ -1365,7 +1366,7 @@ def answer_request(rid, ok):
     return r
 
 def ask_approval(kind, project, detail, timeout=120):
-    """ask the human for approval: a dialog in the /dev/raid app, or `raidpoint approvals` on a machine without the app.
+    """ask the human for approval: a dialog in the /dev/raid app, or `devraid approvals` on a machine without the app.
     Nobody answering = denied."""
     rid = uuid.uuid4().hex[:10]
     f = REQDIR / f"{rid}.json"
@@ -1533,7 +1534,7 @@ def fmt_tokens(n):
 PLAN_FILE = DATA / "plan.json"
 
 def plan_status():
-    """latest 5h/7d percentages written by `raidpoint statusline`; expired windows are dropped"""
+    """latest 5h/7d percentages written by `devraid statusline`; expired windows are dropped"""
     try: d = json.loads(PLAN_FILE.read_text())
     except Exception: return None
     now = time.time()

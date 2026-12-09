@@ -27,14 +27,14 @@ in parallel, one set of terminals per project, that **survives** when you close 
 - **Parallel tasks and orchestrator:** the same task across several agents, each in its own worktree, or a Claude
   that splits the work and opens subagents over MCP. You review in **Changes** (`Ctrl+G`); nothing is merged on its own.
 - **Credits:** plan usage (5-hour and weekly) for **Claude** and **Codex**, credit balance and tokens per project.
-- **Its own coding agent, on any model** (`raidpoint agent`, the *Raid* presets): files, shell, search, web, task list and
+- **Its own coding agent, on any model** (`devraid agent`, the *Raid* presets): files, shell, search, web, task list and
   every /dev/raid tool, with approvals, sessions and automatic compaction. It runs on OpenRouter (DeepSeek by default, plus
-  Qwen, Kimi, GLM, MiniMax, Claude, GPT...). Set it up with `raidpoint openrouter key`. See `docs/agent.md`.
+  Qwen, Kimi, GLM, MiniMax, Claude, GPT...). Set it up with `devraid openrouter key`. See `docs/agent.md`.
 - **Orchestrator chat** (`Ctrl+Shift+K`): talk to the AI of your choice (headless Claude Code, any OpenRouter model, or any
   service that speaks a small REST contract), approve or reject what it asks for. See `docs/orchestrator.md`.
 - **Agents panel** (`Ctrl+J`): panes, AI sessions and **subagents** (via Claude Code hooks),
   with status; click to open the transcript.
-- **MCP (`raidpoint mcp`)**: agents list/spawn/message other agents, read output, and use project **memory** and
+- **MCP (`devraid mcp`)**: agents list/spawn/message other agents, read output, and use project **memory** and
   **secrets**.
 - **Memory** per project in markdown + FTS5 search; loaded into context when a Claude Code session starts.
 - **Secrets**: stored in the system keyring. Agents only see the *names*; to use one, you approve it in a
@@ -71,14 +71,14 @@ the project **memory**, and the rule for recording new memories.
 - **Codex, OpenCode, Gemini** opened from /dev/raid get a first prompt pointing at the briefing file
   (`~/.raid_point/data/briefing/<project>.md`); **Aider** gets it with `--read`. Remote projects and plain shells are left alone.
 - See exactly what an agent will be told: palette → *Project: show what agents are told at start*.
-- `raidpoint agents-md [project]` (palette: *Project: write AGENTS.md…*) adds a managed block to `<project>/AGENTS.md`, for any
+- `devraid agents-md [project]` (palette: *Project: write AGENTS.md…*) adds a managed block to `<project>/AGENTS.md`, for any
   agent that reads that file even outside /dev/raid. It is opt-in because it edits your repo; `--remove` takes it out again.
 
 **Memory** is markdown in `~/.raid_point/data/memory/<project>/` with a full-text index. Agents rarely record anything on their own,
 so /dev/raid also keeps an **automatic log**: when a session ends it stores what was asked, the commits made and how many files are
-changed (facts only, no model involved). `raidpoint mem backfill` turns the sessions already in the event log into entries (it skips
+changed (facts only, no model involved). `devraid mem backfill` turns the sessions already in the event log into entries (it skips
 live ones and never repeats). Decisions and bug causes are written by the agent through `memory_add`, following the briefing.
-`raidpoint mem search|recent|add <project> …` works from the terminal.
+`devraid mem search|recent|add <project> …` works from the terminal.
 
 ## As your everyday terminal
 
@@ -149,8 +149,8 @@ curl -fsSL https://kleber-code.github.io/dev-raid/install.sh | sh
 ```
 
 It installs the missing dependencies, pins the download to an exact commit (and records it, so the app knows what it has),
-repairs the integrations with the **health check** (`raidpoint doctor --fix`) and, if the app is open, restarts it into the new
-version. The health check (also available alone: `raidpoint doctor`) verifies GTK/VTE, tmux, git, ssh, gh and its login,
+repairs the integrations with the **health check** (`devraid doctor --fix`) and, if the app is open, restarts it into the new
+version. The health check (also available alone: `devraid doctor`) verifies GTK/VTE, tmux, git, ssh, gh and its login,
 the keyring, the editor and file manager you configured (nvim, ranger…), `config.toml`, `projects.json`, and that the Claude
 Code hooks, statusLine and MCP point to **this** install (stale paths after a migration are the classic breakage).
 
@@ -199,9 +199,9 @@ The app used to be called Raid Point. The command is `devraid` (no arguments ope
 
 ## Moving secrets to another machine
 
-`raidpoint secret sync <host>` copies every project secret from this keyring to the other machine's keyring over ssh. Values go
+`devraid secret sync <host>` copies every project secret from this keyring to the other machine's keyring over ssh. Values go
 through stdin (never argv, never printed; only the names are listed) and arrive byte-for-byte identical. Needs `raidpoint` installed
-on the other side and a running Secret Service there (`raidpoint doctor` checks it). Extra ssh options: `DEVRAID_SSH_OPTS="-i ~/.ssh/key"`.
+on the other side and a running Secret Service there (`devraid doctor` checks it). Extra ssh options: `DEVRAID_SSH_OPTS="-i ~/.ssh/key"`.
 
 ## Data
 

@@ -199,11 +199,11 @@ class AgyProvider(Provider):
         return self.log[-limit:]
 
 
-# ---------------------------------------------------------------- OpenRouter (any model, with the raidpoint tools)
+# ---------------------------------------------------------------- OpenRouter (any model, with the devraid tools)
 class OpenRouterProvider(Provider):
     """Chats with any model on OpenRouter (raidpoint.llm) and lets it act on /dev/raid through the same tools the
     `raidpoint` MCP server exposes (and the same human approvals). Key: OPENROUTER_API_KEY, the machine keyring
-    (`raidpoint openrouter key`), or token_secret / token_file / token_env; never config.toml."""
+    (`devraid openrouter key`), or token_secret / token_file / token_env; never config.toml."""
     MAX_ROUNDS = 16              # model <-> tools round trips per message
     MAX_TOOL_OUT = 20_000        # chars of one tool result sent back to the model
 

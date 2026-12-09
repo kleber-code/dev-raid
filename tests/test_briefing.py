@@ -34,7 +34,7 @@ class T(unittest.TestCase):
         self.assertIn("project 'p'", b); self.assertIn("primeiro commit", b); self.assertIn("README.md", b)
         for tool in ("memory_add", "memory_search", "spawn_agent", "run_with_secrets"): self.assertIn(f"`{tool}`", b)
         self.assertIn("[decision] usar sqlite", b); self.assertIn("Memory protocol", b)
-        self.assertNotIn("SEGREDO", b); self.assertIn("raidpoint mem", b)             # credentials never leak; CLI fallback present
+        self.assertNotIn("SEGREDO", b); self.assertIn("devraid mem", b)             # credentials never leak; CLI fallback present
 
     def test_empty_memory_tells_the_agent_to_start_it(self):
         self.assertIn("No memories recorded yet", core.briefing("p"))

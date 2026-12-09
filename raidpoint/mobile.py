@@ -1,4 +1,4 @@
-"""O /dev/raid visto pelo app do celular por SSH: `raidpoint rpc` recebe um pedido em JSON no stdin e responde JSON no stdout.
+"""O /dev/raid visto pelo app do celular por SSH: `devraid rpc` recebe um pedido em JSON no stdin e responde JSON no stdout.
 Projetos, agentes (painéis do tmux), a tela de um agente, envio de texto, teclas e abrir agente. Só digita em painel de agente."""
 import json, os, shlex, shutil, sys, time
 from urllib.parse import parse_qsl, urlsplit
@@ -134,7 +134,7 @@ class Raid:
         if p is None:
             raise RaidError("projeto desconhecido")
         if not p.get("host") and core.sess(project) not in core.alive():
-            # projeto fechado: abre a sessão dele (sem janela), como `raidpoint up <projeto>`
+            # projeto fechado: abre a sessão dele (sem janela), como `devraid up <projeto>`
             st = dict(core.up([project])).get(project, "")
             if core.sess(project) not in core.alive():
                 raise RaidError("não deu para abrir o projeto %s: %s" % (project, st or "falhou"))

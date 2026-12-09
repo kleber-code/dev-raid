@@ -5,7 +5,7 @@ address only (default 10.0.0.1:8116, never 0.0.0.0), needs `Authorization: Beare
 suna-v2/DEVRAID_HUB_TOKEN) and speaks JSON-RPC 2.0 like MCP (`tools/list`, `tools/call`) on POST /mcp. Every call is made
 as "luna" (core.CALLER): she can never /allow privileged workers (only Kleber can) and only the tools in HUB_TOOLS exist.
 
-    raidpoint hub serve [--host 10.0.0.1] [--port 8116] | token | service install"""
+    devraid hub serve [--host 10.0.0.1] [--port 8116] | token | service install"""
 import hmac, json, os, secrets, subprocess, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -114,7 +114,7 @@ def main(argv):
     if argv[:1] == ["serve"]:
         host = argv[argv.index("--host") + 1] if "--host" in argv else None
         port = int(argv[argv.index("--port") + 1]) if "--port" in argv else None
-        if not token(): sys.exit("no hub token yet: raidpoint hub token")
+        if not token(): sys.exit("no hub token yet: devraid hub token")
         srv = make_server(host, port)
         print(f"/dev/raid hub for Luna on http://{srv.server_address[0]}:{srv.server_address[1]}/mcp", flush=True)
         try: srv.serve_forever()

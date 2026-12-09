@@ -1,10 +1,10 @@
 """/dev/raid bridge: lets an agent running on a remote host (ssh/mosh project) talk to /dev/raid on this machine.
 
     remote agent -> devraid-bridge (stdio MCP shim on the remote) -> unix socket on the remote
-                 -> ssh -R (reverse tunnel, opened from here) -> bridge socket here -> same tool catalog as `raidpoint mcp`
+                 -> ssh -R (reverse tunnel, opened from here) -> bridge socket here -> same tool catalog as `devraid mcp`
 
 Why a tunnel and not mosh: mosh carries only the terminal; the reverse forward is a separate ssh connection that
-`raidpoint bridge up <host>` keeps alive (and reconnects).
+`devraid bridge up <host>` keeps alive (and reconnects).
 
 Trust model: the remote machine is less trusted than this one, so a bridge session gets a RESTRICTED catalog
 (BRIDGE_TOOLS: talk to agents, read their output, memory). No spawning, no repo cloning, no secrets execution, no
@@ -108,7 +108,7 @@ def run(host, log=print):
         srv.shutdown(); srv.path.unlink(missing_ok=True)
 
 def start_detached(host):
-    """for the GUI: start `raidpoint bridge up <host>` in the background unless one is already running"""
+    """for the GUI: start `devraid bridge up <host>` in the background unless one is already running"""
     if serving(sock_path(host)): return False
     log = open(core.CM / f"bridge-{host}.log", "ab")
     subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent.parent / "bin" / "raidpoint"), "bridge", "up", host],
@@ -118,11 +118,11 @@ def start_detached(host):
 # ---------------------------------------------------------------- remote side: the stdio shim
 SHIM = r'''#!/usr/bin/env python3
 """devraid-bridge: stdio MCP server that forwards every message to /dev/raid on the user's machine (through the ssh
-reverse tunnel). Installed by `raidpoint bridge install <host>`. Standard library only."""
+reverse tunnel). Installed by `devraid bridge install <host>`. Standard library only."""
 import json, os, socket, sys
 SOCK = os.environ.get("DEVRAID_BRIDGE_SOCK") or os.path.join(os.path.expanduser("~"), ".raid_point", "bridge.sock")
 OFFLINE = ("the /dev/raid bridge is offline: the tunnel to the user's machine is down. Ask the user to open this "
-           "project in /dev/raid (or run `raidpoint bridge up <host>` there).")
+           "project in /dev/raid (or run `devraid bridge up <host>` there).")
 def ask(line, want_reply):
     s = socket.socket(socket.AF_UNIX); s.settimeout(130)
     try:

@@ -1,5 +1,5 @@
 """Dictation on this computer for anything, including a TUI over SSH: the audio never leaves the PC as audio, only the
-text does (typed into the focused window, so ssh just carries keystrokes). `raidpoint dictate` toggles: the first
+text does (typed into the focused window, so ssh just carries keystrokes). `devraid dictate` toggles: the first
 call starts recording (PipeWire), the second transcribes (same model and glossary as the web mic) and types the text
 with wtype, or copies it (wl-copy) and says so when wtype is missing. Bind it to a key in the compositor."""
 import base64, os, shutil, signal, subprocess, time

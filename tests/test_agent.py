@@ -1,4 +1,4 @@
-"""/dev/raid coding agent (raidpoint agent): python3 tests/test_agent.py"""
+"""/dev/raid coding agent (devraid agent): python3 tests/test_agent.py"""
 import json, os, sys, tempfile, threading, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -125,7 +125,7 @@ class LoopTests(unittest.TestCase):
         self.assertAlmostEqual(a.cost, 0.001)
         body = STATE["bodies"][-1]
         self.assertIn("write_file", [t["function"]["name"] for t in body["tools"]])
-        self.assertIn("spawn_agent", [t["function"]["name"] for t in body["tools"]])      # raidpoint tools too
+        self.assertIn("spawn_agent", [t["function"]["name"] for t in body["tools"]])      # devraid tools too
         self.assertTrue(agent.load_session(a.s["id"])["messages"])
 
     def test_non_interactive_ask_mode_denies_and_explains(self):
@@ -157,7 +157,7 @@ class IntegrationTests(unittest.TestCase):
         core.save_agents([{"name": "Claude", "cmd": "claude"}])                           # the user removes them
         self.assertEqual([a["name"] for a in core.agents_cfg()], ["Claude"])               # ...and they stay removed
         cmd, keys = core.agent_launch_cmd({"name": "Raid", "cmd": "raidpoint agent"}, "fix the bug")
-        self.assertEqual((cmd, keys), ("raidpoint agent 'fix the bug'", False))
+        self.assertEqual((cmd, keys), ("devraid agent 'fix the bug'", False))
 
     def test_cache_marks_only_for_anthropic(self):
         m = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]

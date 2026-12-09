@@ -106,7 +106,7 @@ def available(link):
             from . import llm
             ok = bool(os.environ.get(llm.KEY_NAME, "").strip()) or llm.has_global_key()
         except Exception: ok = False
-        return (True, "") if ok else (False, "no OpenRouter key (raidpoint openrouter key)")
+        return (True, "") if ok else (False, "no OpenRouter key (devraid openrouter key)")
     return False, f"unknown provider {prov!r}"
 
 def pick(tier):
@@ -134,7 +134,7 @@ def oneshot_argv(link, prompt):
     prov, _, model = link.partition(":")
     if prov == "claude": return ["claude", "-p", "--model", model, prompt]
     if prov == "agy": return ["agy", "-p", "--model", model, prompt]
-    if prov == "openrouter": return ["raidpoint", "ask", "--model", model, "--no-tools", prompt]
+    if prov == "openrouter": return ["devraid", "ask", "--model", model, "--no-tools", prompt]
     if prov == "cmd": return shlex.split(model) + [prompt]
     raise ValueError(f"unknown provider {prov!r}")
 
@@ -1119,7 +1119,7 @@ PRIV_STATES = ("pending", "allowed", "denied", "running", "done")
 
 def is_human():
     """True when the caller is a person, not an agent: outside tmux, or in a pane that is not an agent's. An agent that
-    runs `raidpoint crew say /allow` from its own shell is still an agent (its TMUX_PANE is an agent pane)."""
+    runs `devraid crew say /allow` from its own shell is still an agent (its TMUX_PANE is an agent pane)."""
     if core.CALLER.get(): return False                       # the hub acting for Luna (or any server for an agent)
     pid = os.environ.get("TMUX_PANE")
     if not pid: return True
@@ -1303,8 +1303,8 @@ def node_cfg():
     return {"hub": str(n.get("hub") or ""), "folders": folders, "targets": targets}
 
 def hub_rpc(hub, path, body):
-    """one request to the hub's `raidpoint rpc` over ssh (the PC connects OUT; the hub never reaches the PC)"""
-    cmd = 'PATH="$HOME/.local/bin:$PATH" exec raidpoint rpc'
+    """one request to the hub's `devraid rpc` over ssh (the PC connects OUT; the hub never reaches the PC)"""
+    cmd = 'PATH="$HOME/.local/bin:$PATH" exec devraid rpc'
     if hub.startswith("local:"):                                  # the root node on the VPS itself: the hub's user, locally
         ru = shutil.which("runuser") or next((x for x in ("/usr/sbin/runuser", "/sbin/runuser") if os.path.exists(x)), "runuser")
         argv = [ru, "-u", hub.split(":", 1)[1], "--", "bash", "-lc", cmd]
@@ -1338,7 +1338,7 @@ def _priv_prompt(req, folder):
             f"@{req.get('alias')}. Work in {folder}. Use this PC's files and SSH only as far as the task needs, nothing else; "
             f"never delete things you did not create unless the task says so. TASK: {req['task']}"
             + (f" (why: {req['why']})" if req.get("why") else "") +
-            f"\n\nWhen finished run exactly: raidpoint node report {req['id']} 'DONE: <2-4 line summary>'  "
+            f"\n\nWhen finished run exactly: devraid node report {req['id']} 'DONE: <2-4 line summary>'  "
             f"(or 'FAILED: <why>'). That ends your permission and your terminal.")
 
 def node_start(req, folders):
@@ -1365,7 +1365,7 @@ def _super_prompt(req, deadline):
             f"{time.strftime('%H:%M', time.localtime(deadline))}. This is production: explain what you will do before anything "
             "destructive, make a backup before changing configuration, never print secrets. Kleber (and Luna) may write to "
             f"you while you work. TASK: {req['task']}" + (f" (why: {req['why']})" if req.get("why") else "") +
-            f"\n\nWhen finished run exactly: raidpoint node report {req['id']} 'DONE: <what you did, 3-6 lines>' "
+            f"\n\nWhen finished run exactly: devraid node report {req['id']} 'DONE: <what you did, 3-6 lines>' "
             "(or 'FAILED: <why>'). Your session ends then, or at the deadline.")
 
 def node_start_super(req):
@@ -1406,7 +1406,7 @@ def _audit(st):
     return ("\n\nCommands run:\n" + "\n".join("$ " + c for c in cmds[-60:])) if cmds else ""
 
 def node_report(rid, text):
-    """called by the privileged worker itself: `raidpoint node report <id> 'DONE: ...'`"""
+    """called by the privileged worker itself: `devraid node report <id> 'DONE: ...'`"""
     if not (NODE_DIR / f"{rid}.json").exists(): raise ValueError("no privileged worker with that id on this PC")
     st = "failed" if text.strip().upper().startswith(("FAILED", "BLOCKED")) else "completed"
     core.write_json_atomic(NODE_DIR / f"{rid}.report", {"text": text.strip()[:4000], "status": st})
@@ -1477,7 +1477,7 @@ WantedBy=default.target
 
 # ---------------------------------------------------------------- run the supervisor at boot
 def install_service():
-    """`raidpoint crew watch` as a systemd --user service (needs linger, like `raidpoint service install`)"""
+    """`devraid crew watch` as a systemd --user service (needs linger, like `devraid service install`)"""
     import sys
     unit = core.Path.home() / ".config" / "systemd" / "user" / "devraid-crew.service"
     unit.parent.mkdir(parents=True, exist_ok=True)
@@ -1574,7 +1574,7 @@ def self_update(src, project=None, restart=True):
         _sh.rmtree(lib, ignore_errors=True); _sh.copytree(keep, lib, symlinks=True)
         msg = f"✗ /dev/raid update to {new} FAILED, rolled back to {old}: {err.strip()[:200]}"
         core.team_post(project or GENERAL, "crew", "all", msg, kind="crew"); return msg
-    msg = f"✓ /dev/raid updated {old} → {new} (previous {KEEP_VERSIONS} kept; `raidpoint crew rollback` goes back)"
+    msg = f"✓ /dev/raid updated {old} → {new} (previous {KEEP_VERSIONS} kept; `devraid crew rollback` goes back)"
     core.team_post(project or GENERAL, "crew", "all", msg, kind="crew")
     if restart and not os.environ.get("RAIDPOINT_TESTING"):
         subprocess.run(["systemctl", "--user", "restart", "devraid-hub", "devraid-web"], capture_output=True, timeout=60)

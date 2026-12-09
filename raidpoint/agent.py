@@ -1,14 +1,14 @@
-"""`raidpoint agent`: the /dev/raid coding agent. Runs in a terminal (or a /dev/raid pane) with any model on OpenRouter.
+"""`devraid agent`: the /dev/raid coding agent. Runs in a terminal (or a /dev/raid pane) with any model on OpenRouter.
 
-  raidpoint agent [prompt]                 interactive; starts with `prompt` if given
-  raidpoint agent -p "task"                one task, non-interactive (prints the answer and exits)
-  raidpoint agent -c | --resume <id>       continue the last session in this folder / a given session
-  raidpoint agent --model <slug> --mode ask|auto|yolo
+  devraid agent [prompt]                 interactive; starts with `prompt` if given
+  devraid agent -p "task"                one task, non-interactive (prints the answer and exits)
+  devraid agent -c | --resume <id>       continue the last session in this folder / a given session
+  devraid agent --model <slug> --mode ask|auto|yolo
 
 Tools: read_file, write_file, edit_file, list_dir, glob, grep, bash, web_fetch, todo_write, plus every tool of the
 `raidpoint` MCP server (agents, memory, secrets, CI). Permissions: `ask` asks before writing files, running commands that
 are not read-only, and fetching URLs; `auto` edits files inside the working folder without asking; `yolo` never asks.
-Key: OPENROUTER_API_KEY, or the machine keyring (`raidpoint openrouter key`). Settings: [agent] in config.toml.
+Key: OPENROUTER_API_KEY, or the machine keyring (`devraid openrouter key`). Settings: [agent] in config.toml.
 """
 import difflib, fnmatch, html, json, os, re, shlex, shutil, signal, subprocess, sys, threading, time, uuid
 import urllib.error, urllib.parse, urllib.request
@@ -743,7 +743,7 @@ def repl(ag, first=None):
             continue
         ag.turn(line); footer(ag)
     ag.event("SessionEnd")
-    out(DIM(f"session {ag.s['id']} saved · resume with: raidpoint agent --resume {ag.s['id']}"))
+    out(DIM(f"session {ag.s['id']} saved · resume with: devraid agent --resume {ag.s['id']}"))
 
 def _save_hist(readline):
     try: HIST_FILE.parent.mkdir(parents=True, exist_ok=True); readline.write_history_file(HIST_FILE)

@@ -54,12 +54,12 @@ Servers rarely have a Secret Service. Choose the file backend:
 
 Secrets then live in `~/.raid_point/secrets/<project>.json`, mode 0600 inside a 0700 folder: plain text, protected by file
 permissions only, like a `.env`. Anyone who becomes that user (or root) can read them, so keep production credentials out of a
-development server. From your desktop, `raidpoint secret sync <host>` copies your secrets over ssh into whichever backend the
+development server. From your desktop, `devraid secret sync <host>` copies your secrets over ssh into whichever backend the
 server uses. Agents still only ever see names; `run_with_secrets` still asks.
 
 ## Working from your desktop
 
-Add the server as a remote project in the app (ssh or mosh). The panes you see are the server's tmux; `raidpoint bridge install
+Add the server as a remote project in the app (ssh or mosh). The panes you see are the server's tmux; `devraid bridge install
 <host>` lets the agents there use your desktop's /dev/raid (other agents, memory). See [bridge.md](bridge.md).
 
 ## Agents and git

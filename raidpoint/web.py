@@ -1,7 +1,7 @@
 """/dev/raid web panel (PWA) for the phone and any browser: projects, live agent screens, tasks and the night shift,
 team chat, approvals and Satela deploys, with big touch targets.
 
-    raidpoint web [--port 8115] [--no-auth]
+    devraid web [--port 8115] [--no-auth]
 
 Serves on 127.0.0.1 only. In production Caddy maps https://dashboard.satela.com.br/raid/* here, so the browser
 sends the Satela session cookie (Google login) and every request is checked against Satela: the cookie must open the
@@ -20,7 +20,7 @@ from . import core
 UI = Path(__file__).resolve().parent / "webui"
 PREFIX = "/raid"
 WORKER = "worker"
-AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agent", "raidpoint", "ollama"}
+AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agent", "raidpoint", "devraid", "ollama"}
 KEYS = {"enter": "Enter", "esc": "Escape", "up": "Up", "down": "Down", "left": "Left", "right": "Right", "tab": "Tab",
         "ctrl-c": "C-c", "backspace": "BSpace", "y": "y", "n": "n", **{str(i): str(i) for i in range(10)}}
 MAX_TEXT = 4000
@@ -749,7 +749,7 @@ def make_server(port=None, no_auth=False, host="127.0.0.1"):
 UNIT = Path.home() / ".config" / "systemd" / "user" / "devraid-web.service"
 
 def install_service():
-    """run the panel at boot as this user (systemd --user; needs linger, like `raidpoint service install`)"""
+    """run the panel at boot as this user (systemd --user; needs linger, like `devraid service install`)"""
     exe = core.APP_ROOT / "bin" / "raidpoint"
     UNIT.parent.mkdir(parents=True, exist_ok=True)
     UNIT.write_text(f"""[Unit]
