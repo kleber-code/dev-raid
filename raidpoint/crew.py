@@ -1024,7 +1024,8 @@ def hub_rpc(hub, path, body):
     """one request to the hub's `raidpoint rpc` over ssh (the PC connects OUT; the hub never reaches the PC)"""
     cmd = 'PATH="$HOME/.local/bin:$PATH" exec raidpoint rpc'
     if hub.startswith("local:"):                                  # the root node on the VPS itself: the hub's user, locally
-        argv = ["runuser", "-u", hub.split(":", 1)[1], "--", "bash", "-lc", cmd]
+        ru = shutil.which("runuser") or next((x for x in ("/usr/sbin/runuser", "/sbin/runuser") if os.path.exists(x)), "runuser")
+        argv = [ru, "-u", hub.split(":", 1)[1], "--", "bash", "-lc", cmd]
     else:
         argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", hub, cmd]
     r = subprocess.run(argv, input=json.dumps({"path": path, "body": body}), capture_output=True, text=True, timeout=60)
