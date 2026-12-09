@@ -370,7 +370,8 @@ def _team_line(m):
 
 def cmd_team(a):
     follow = "-f" in a; a = [x for x in a if x != "-f"]
-    projs = core.load_projects()
+    projs = dict(core.load_projects()); projs["_general"] = {}
+    a = ["_general" if x in ("general", "#general") else x for x in a]
     proj = a[0] if a and a[0] in projs else core.project_for_cwd(os.getcwd())
     if a and a[0] == proj: a = a[1:]
     if not proj: sys.exit("no project: run inside a project folder or pass its name (raidpoint team <project> [message])")

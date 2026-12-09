@@ -693,7 +693,9 @@ NODE_DIR = core.DATA / "node"
 
 def node_cfg():
     n = core.load_config().get("node") or {}
-    folders = [os.path.realpath(os.path.expanduser(f)) for f in (n.get("folders") or [])] or [str(core.Path.home())]
+    home = os.path.realpath(str(core.Path.home()))
+    folders = [os.path.realpath(os.path.expanduser(f)) for f in (n.get("folders") or [])]
+    folders = [f for f in folders if f not in ("/", home)]       # never the whole disk or the whole home (Suna's jail rule)
     return {"hub": str(n.get("hub") or ""), "folders": folders}
 
 def hub_rpc(hub, path, body):
@@ -711,6 +713,7 @@ def _inside(path, folders):
     return rp not in ("/", os.path.realpath(os.sep)) and any(rp == f or rp.startswith(f.rstrip("/") + "/") for f in folders)
 
 def _node_folder(req, folders):
+    if not folders: raise ValueError("no folders allowed on this PC yet: set [node] folders in ~/.raid_point/config.toml")
     """where a privileged worker works: the requested folder if allowed, else the local project with that alias/name,
     else the first allowed folder. Never outside the allowed folders."""
     cands = []

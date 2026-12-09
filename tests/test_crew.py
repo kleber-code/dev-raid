@@ -218,6 +218,8 @@ class Crew(unittest.TestCase):
     def test_node_folder_jail_and_deny(self):
         safe = self.tmp / "safe"; safe.mkdir()
         with self.assertRaises(ValueError): crew._node_folder({"folder": "/etc", "alias": "x"}, ["/nonexistent"])   # nowhere allowed
+        with self.assertRaises(ValueError): crew._node_folder({"folder": "", "alias": "x"}, [])                     # none set: refuse
+        self.conf["node"] = {"folders": ["~", "/"]}; self.assertEqual(crew.node_cfg()["folders"], [])            # never home or /
         self.assertEqual(crew._node_folder({"folder": "/etc", "alias": "x"}, [str(safe)]), str(safe))  # falls back inside
         self.assertFalse(crew._inside("/", ["/"]))
         crew.set_alias("scm", "demo")

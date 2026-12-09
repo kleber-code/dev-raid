@@ -72,6 +72,13 @@ Per-tier chains, a provider out of quota is locked until it resets (`raidpoint/c
 `@scm <text>` wake/talk to a leader · `/allow @scm` · `/deny @scm` · `/task <text>` · `/workers` · `/stop <worker>` ·
 `/think <question>` · `/night on|off` · `/alias scm neodelta-next`
 
+## Status (2026-12-09)
+
+All five steps are built and running on the VPS: aliases, durable inbox, @ wake and sleeping leaders
+(`devraid-crew.service`); the worker watchdog and typed results; the IRC chat in the TUI (#general, channels, nick
+list, /commands); privileged PC workers (`raidpoint node`, needs `[node] folders` on the PC); Suna as master of
+#general (orchestrator provider `http` -> her `/api/chat`, her `@alias` lines wake leaders).
+
 ## Build order
 
 1. Aliases + inbox + wake by `@` + sleeping leaders (on top of the crew engine already built).
