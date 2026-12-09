@@ -22,7 +22,7 @@ AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agen
 KEYS = {"enter": "Enter", "esc": "Escape", "up": "Up", "down": "Down", "left": "Left", "right": "Right", "tab": "Tab",
         "ctrl-c": "C-c", "backspace": "BSpace", "y": "y", "n": "n", **{str(i): str(i) for i in range(10)}}
 MAX_TEXT = 4000
-CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; "
+CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; "
        "manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
@@ -198,6 +198,51 @@ def act(path, b):
     raise LookupError("not found")
 
 
+# ---------------------------------------------------------------- static files (the Vite build in webui/)
+PUBLIC = {"manifest.webmanifest", "icon.svg", "sw.js"}
+
+def _static_file(path):
+    rel = "index.html" if path in ("", "/") else path.lstrip("/")
+    f = (UI / rel).resolve()
+    try: f.relative_to(UI.resolve())
+    except ValueError: return None                                      # ../ tricks
+    return f if f.is_file() else None
+
+
+# ---------------------------------------------------------------- live terminal over a WebSocket
+import base64, struct, socket
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+TERM_FPS = 0.1                                                          # seconds between screen checks
+
+def _ws_recv(rfile):
+    """one client frame -> (opcode, payload) or None when the socket closes"""
+    h = rfile.read(2)
+    if len(h) < 2: return None
+    op, ln = h[0] & 0x0F, h[1] & 0x7F
+    if ln == 126: ln = struct.unpack(">H", rfile.read(2))[0]
+    elif ln == 127: ln = struct.unpack(">Q", rfile.read(8))[0]
+    if ln > 1 << 20: return None
+    mask = rfile.read(4) if h[1] & 0x80 else b""
+    data = bytearray(rfile.read(ln))
+    if mask:
+        for i in range(len(data)): data[i] ^= mask[i % 4]
+    return op, bytes(data)
+
+def _ws_frame(payload, op=1):
+    n = len(payload)
+    head = bytes([0x80 | op]) + (bytes([n]) if n < 126 else (bytes([126]) + struct.pack(">H", n) if n < 65536 else bytes([127]) + struct.pack(">Q", n)))
+    return head + payload
+
+def pane_screen(p, pid):
+    """(header dict, screen text with colors) of a pane's visible screen, as tmux sees it"""
+    info = core.run_tmux(p, "display-message", "-p", "-t", pid,
+                         "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag} #{pane_dead}").stdout.split()
+    if len(info) < 6: return None, None
+    scr = core.run_tmux(p, "capture-pane", "-p", "-e", "-N", "-t", pid).stdout
+    w, h, cx, cy, cf, dead = (int(x) if x.isdigit() else 0 for x in info)
+    return {"w": w, "h": h, "cx": cx, "cy": cy, "cursor": cf == 1, "dead": dead == 1}, scr
+
+
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
     server_version = "devraid-web"
@@ -212,7 +257,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
         self.send_header("Content-Security-Policy", CSP); self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "same-origin"); self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "same-origin")
+        if "Cache-Control" not in (extra or {}): self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items(): self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD": self.wfile.write(body)
@@ -239,15 +285,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, q = self._path()
-        static = {"/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/sw.js": "sw.js",
-                  "/manifest.webmanifest": "manifest.webmanifest", "/icon.svg": "icon.svg"}
-        if path in ("/manifest.webmanifest", "/icon.svg", "/sw.js") or path in static and self._auth(False):
-            f = UI / static[path]
-            ctype = {"webmanifest": "application/manifest+json", "js": "text/javascript; charset=utf-8"}.get(
-                f.suffix.lstrip("."), (mimetypes.guess_type(f.name)[0] or "application/octet-stream") + ("; charset=utf-8" if f.suffix in (".html", ".css") else ""))
+        if not path.startswith("/api/"):
+            f = _static_file(path)
+            if f is None: return self._send(404, {"error": "not found"})
+            if f.name not in PUBLIC and not self._auth(False): return       # the install files are public, the app is not
+            ctype = {".webmanifest": "application/manifest+json", ".js": "text/javascript; charset=utf-8",
+                     ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".svg": "image/svg+xml",
+                     ".woff2": "font/woff2"}.get(f.suffix, mimetypes.guess_type(f.name)[0] or "application/octet-stream")
             extra = {"Service-Worker-Allowed": PREFIX + "/"} if f.name == "sw.js" else None
+            if "/assets/" in str(f): extra = {**(extra or {}), "Cache-Control": "public, max-age=31536000, immutable"}
             return self._send(200, f.read_bytes(), ctype, extra)
-        if path in static: return                                      # _auth already answered
+        if path == "/api/term":
+            return self._terminal(q)
         if not path.startswith("/api/"): return self._send(404, {"error": "not found"})
         if not self._auth(True): return
         try:
@@ -263,6 +312,62 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         except ValueError as e: return self._send(400, {"error": str(e)})
         except Exception as e: return self._send(500, {"error": str(e)[:300]})
+
+    def _terminal(self, q):
+        """WebSocket: push the pane's screen (colors + cursor) when it changes; type every byte the browser sends.
+        It mirrors tmux, it never attaches a client, so the layout seen on the PC never changes."""
+        if not self._auth(True, cached=False): return
+        origin = self.headers.get("Origin", ""); host = self.headers.get("Host", "")
+        if origin and urlsplit(origin).netloc != host:
+            return self._send(403, {"error": "cross-site WebSocket refused"})
+        try:
+            p = _proj(q.get("project", "")); pid = _pane(p, q.get("pane", ""), agent_only=False)["id"]
+        except ValueError as e: return self._send(400, {"error": str(e)})
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
+            return self._send(400, {"error": "WebSocket upgrade expected"})
+        acc = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+        self.send_response(101); self.send_header("Upgrade", "websocket"); self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", acc); self.end_headers(); self.wfile.flush()
+        self.close_connection = True
+        lock = threading.Lock(); alive = [True]
+        def send(obj):
+            with lock:
+                self.wfile.write(_ws_frame(json.dumps(obj).encode())); self.wfile.flush()
+        def reader():
+            try:
+                while alive[0]:
+                    fr = _ws_recv(self.rfile)
+                    if fr is None or fr[0] == 8: break
+                    op, data = fr
+                    if op == 9:
+                        with lock: self.wfile.write(_ws_frame(data, 10)); self.wfile.flush()
+                        continue
+                    if op not in (1, 2): continue
+                    try: msg = json.loads(data)
+                    except ValueError: continue
+                    if msg.get("t") == "in" and isinstance(msg.get("d"), str) and msg["d"]:
+                        raw = msg["d"].encode("utf-8")[:4096]
+                        core.run_tmux(p, "send-keys", "-t", pid, "-H", *[f"{b:02x}" for b in raw])
+                        wake.set()
+            except (OSError, ValueError): pass
+            alive[0] = False; wake.set()
+        wake = threading.Event()
+        threading.Thread(target=reader, daemon=True).start()
+        last = None; idle = 0
+        try:
+            while alive[0]:
+                head, scr = pane_screen(p, pid)
+                if head is None: send({"t": "gone"}); break
+                cur = (scr, head["cx"], head["cy"], head["w"], head["h"], head["cursor"])
+                if cur != last:
+                    send({"t": "screen", **head, "data": scr}); last = cur; idle = 0
+                else:
+                    idle += 1
+                    if idle % 150 == 0: send({"t": "ping"})                 # keeps proxies from closing a quiet socket
+                wake.wait(TERM_FPS); wake.clear()
+        except OSError: pass
+        alive[0] = False
 
     def do_POST(self):
         path, _ = self._path()
