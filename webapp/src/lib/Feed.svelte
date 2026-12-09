@@ -2,7 +2,7 @@
   // The conversation as cards: your messages, leader replies, worker results, tasks, deploys, Luna's answers, and the
   // crew's system lines (dimmed). Every text is inserted as text (links are made only from http(s) URLs).
   import { tick } from "svelte";
-  import { S, isProject, label } from "./store.svelte.js";
+  import { S, isProject, label, openDiff, openCompare } from "./store.svelte.js";
 
   let box = $state(), atBottom = $state(true), expanded = $state({}), newBelow = $state(false);
   const CLAMP = 900;
@@ -15,7 +15,13 @@
     return String(text).split(URL_RE).map((t, i) => (i % 2 ? { url: t, t } : { t })).filter(p => p.t);
   }
   const statusClass = s => ({ completed: "ok", done: "ok", live: "ok", allowed: "ok", failed: "bad", denied: "bad",
-    interrupted: "warn", stalled: "warn", unknown: "warn", building: "info", doing: "info", todo: "muted", blocked: "warn" }[s] || "muted");
+    interrupted: "warn", stalled: "warn", partial: "warn", unknown: "warn", building: "info", doing: "info", todo: "muted", blocked: "warn" }[s] || "muted");
+  // a worker's result (to you, or the copy its leader got): its branch opens the Diff view, its variant group Compare
+  function reviewOf(c) {
+    if (!isProject(S.channel) || !String(c.text).startsWith("[worker ")) return null;
+    const b = c.text.match(/^branch: (\S+)/m), g = c.text.match(/^group: (\S+)/m);
+    return b || g ? { branch: b?.[1], group: g?.[1] } : null;
+  }
   const typeLabel = { reply: "", result: "worker result", task: "task", deploy: "deploy", privilege: "privilege", think: "think" };
 
   // rows: day separators + cards, consecutive messages of one sender within 5 min stacked
@@ -71,6 +77,7 @@
       {:else}
         {@const c = r.c}
         {@const long = c.text.length > CLAMP && !expanded[c.id]}
+        {@const rv = reviewOf(c)}
         <article class="card t-{c.type}" class:mine={c.from === "you"} class:cont={r.cont}>
           {#if !r.cont}
             <header class="card-head">
@@ -84,6 +91,12 @@
           <div class="card-text" class:clamped={long}>{#each parts(long ? c.text.slice(0, CLAMP) + "…" : c.text) as p}{#if p.url}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.t}</a>{:else}{p.t}{/if}{/each}</div>
           {#if c.text.length > CLAMP}
             <button class="link-btn" onclick={() => (expanded[c.id] = !expanded[c.id])}>{long ? "show all" : "show less"}</button>
+          {/if}
+          {#if rv}
+            <div class="btn-row">
+              {#if rv.branch}<button class="btn small" onclick={() => openDiff(S.channel, rv.branch)}>Diff</button>{/if}
+              {#if rv.group}<button class="btn small" onclick={() => openCompare(S.channel, rv.group)}>Compare variants</button>{/if}
+            </div>
           {/if}
         </article>
       {/if}

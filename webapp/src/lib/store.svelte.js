@@ -27,6 +27,8 @@ export const S = $state({
   focusComposer: 0,                 // bumped to ask the composer for focus
   tab: load("tab", "live"),         // a project channel: live (the leader working) | channel (the relayed conversation)
   live: { events: [], offset: 0, transcript: null, state: "none", loading: true },
+  review: null,                     // {mode: "diff"|"compare", project, branch | group}: the Diff / Compare panel
+  notify: typeof Notification !== "undefined" ? Notification.permission : "unsupported",
 });
 
 export const isProject = ch => !String(ch).startsWith("_");        // #main, #deploy, #root, #home are not projects
@@ -168,7 +170,8 @@ let tick = 0;
 export function startPolling() {
   const loop = async () => {
     const hidden = document.visibilityState === "hidden";
-    await Promise.all([refreshFeed(), tick % 2 === 0 ? refreshOverview() : null, tick % 2 === 1 ? refreshActivity() : null]);
+    await Promise.all([refreshFeed(), tick % 2 === 0 ? refreshOverview() : null, tick % 2 === 1 ? refreshActivity() : null,
+      tick % 3 === 0 ? pollNotifications() : null]);
     tick++;
     setTimeout(loop, hidden ? 12000 : 1500);
   };
@@ -223,4 +226,61 @@ export function upload(file, project) {
 
 export function setTheme(t) {
   S.theme = t; save("theme", t);
+}
+
+// ---------------------------------------------------------------- review: diffs, comments, variants
+export function openDiff(project, branch) { S.review = { mode: "diff", project, branch }; S.palette = false; }
+export function openCompare(project, group) { S.review = { mode: "compare", project, group }; S.palette = false; }
+export const closeReview = () => { S.review = null; S.focusComposer++; };
+
+export async function comment(project, branch, file, line, text) {
+  try {
+    const r = await post("diff-comment", { project, branch, file, line, comment: text });
+    toast(`sent to ${r.to}`); return true;
+  } catch (e) { toast(e.message, "error"); return false; }
+}
+
+export async function pickVariant(group, winner) {
+  try {
+    const r = await post("pick", { group, winner });
+    toast(`variant ${r.picked} kept` + (r.removed_worktrees.length ? `; removed ${r.removed_worktrees.join(", ")}` : ""));
+    return true;
+  } catch (e) { toast(e.message, "error"); return false; }
+}
+
+// ---------------------------------------------------------------- notifications (Approve / Deny)
+// The page polls /api/notifications; while it is hidden, a new item with actions becomes a system notification (through
+// the service worker, so its Approve / Deny buttons work even after the tab is closed). With Web Push subscribed, the
+// server also wakes the service worker when the page is not open at all (sw.js fetches the same list).
+const shown = new Set();
+const b64ToBytes = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+
+export async function pollNotifications() {
+  if (S.notify !== "granted") return;
+  try {
+    const { items } = await get("notifications");
+    const reg = await navigator.serviceWorker?.getRegistration();
+    for (const n of items || []) {
+      if (shown.has(n.id)) continue;
+      shown.add(n.id);
+      if (document.visibilityState === "visible" || !reg) continue;     // the banner shows it while you look
+      reg.showNotification(n.title, { body: n.body, tag: n.id, data: { id: n.id },
+        actions: (n.actions || []).map(a => ({ action: a, title: a === "approve" ? "Approve" : "Deny" })) });
+    }
+  } catch { /* the next poll tries again */ }
+}
+
+export async function enableNotifications() {
+  if (typeof Notification === "undefined") { toast("this browser has no notifications", "error"); return; }
+  S.notify = await Notification.requestPermission();
+  if (S.notify !== "granted") { toast("notifications are blocked for this site", "error"); return; }
+  try {                                                // Web Push (needs https and a browser push service)
+    const reg = await navigator.serviceWorker.ready;
+    const { key } = await get("push-key");
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+    await post("push-subscribe", { subscription: sub.toJSON() });
+    toast("notifications on (push too)");
+  } catch { toast("notifications on while the app is open (push is not available here)"); }
+  const { items } = await get("notifications").catch(() => ({ items: [] }));
+  for (const n of items || []) shown.add(n.id);        // only what comes next
 }

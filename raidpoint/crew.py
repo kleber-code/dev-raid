@@ -212,12 +212,14 @@ def _worker_budget(): return int(cfg().get("worker_max_min") or 45)
 
 def worker_prompt(project, task, by):
     return (f"You are a WORKER of the project '{project}' in /dev/raid, started by {by}. Do exactly this task, in this folder "
-            "(your own git worktree): commit and push your branch, then post your result with team_post(to='"
-            f"{LEADER}', text='DONE: ...') in at most 6 lines (RESULT/DID/NEXT/NEED/REF) — that message is your result and "
-            "your terminal closes after it. Put long details in NOTES.md in your worktree and point to it (REF). Stay small: "
-            f"one task, about {_worker_budget()} minutes; if it is bigger, do the first useful part, push it and say what is left. "
-            f"If you cannot finish, post team_post(to='{LEADER}', text='FAILED: <why>'). You cannot start workers, write "
-            "memory or message anyone else. " + CHANNEL_STYLE + "\n\nTASK: " + task)
+            "(your own git worktree): commit and push your branch, then report with task_report(status='done'|'partial'|"
+            "'failed'|'blocked', result='<at most 6 lines: what you did>', evidence=['tests and commands you ran, with their "
+            "outcome', 'links'], next='<what is left, or ->'). That report is your result and your terminal closes after it; "
+            "if the project has checks they run first and a failure comes back to you to fix. Put long details in NOTES.md "
+            f"in your worktree and point to it. Stay small: one task, about {_worker_budget()} minutes; if it is bigger, do "
+            "the first useful part, push it and report status='partial' with what is left. If you cannot finish, "
+            "task_report(status='failed' or 'blocked', result='<why>'). You cannot start workers, write memory or message "
+            "anyone else. " + CHANNEL_STYLE + "\n\nTASK: " + task)
 
 
 # ---------------------------------------------------------------- actions
@@ -278,12 +280,13 @@ def _free_mb():
     except OSError: return None
     return None
 
-def spawn_worker(project, task, name="", by="human"):
+def spawn_worker(project, task, name="", by="human", kind="work", review_of="", group="", variant=""):
+    """kind='review' + review_of=<branch>: a review worker (raidpoint/review.py); group/variant: one of spawn_variants"""
     task = (task or "").strip()
     if not task: raise ValueError("empty task")
     c = cfg(); per_p, total, min_mb = int(c.get("max_workers") or 2), int(c.get("max_workers_total") or 5), int(c.get("min_free_mb") or 1500)
     running = {p: sum(1 for m in members(p) if m.get("role") == "worker" and m["state"] != "gone") for p in core.load_projects() if roster().get(p)}
-    if running.get(project, 0) >= per_p:
+    if running.get(project, 0) >= per_p and not group:          # variants check their own room (review.spawn_variants)
         raise RuntimeError(f"UNABLE: {per_p} workers already run in this project (max_workers). Wait for one to finish or stop one.")
     if sum(running.values()) >= total:
         raise RuntimeError(f"UNABLE: {total} workers already run on this machine (max_workers_total). Try again later.")
@@ -299,9 +302,15 @@ def spawn_worker(project, task, name="", by="human"):
     blank = None
     if core.sess(project) not in core.alive():
         core.up([project], bare=True); blank = next((x["id"] for x in core.list_panes(project)), None)
-    pid, d = _spawn(project, nm, link, worker_prompt(project, task, by), worktree=True)
+    if kind == "review":
+        from . import review
+        prompt = review.review_prompt(project, review_of, by, task)
+    else: prompt = worker_prompt(project, task, by)
+    pid, d = _spawn(project, nm, link, prompt, worktree=True)
     if blank and blank != pid: core.run_tmux(project, "kill-pane", "-t", blank)
-    _set(project, nm, {"role": "worker", "link": link, "since": time.time(), "task": task[:300], "by": by, "dir": d})
+    _set(project, nm, {"role": "worker", "link": link, "since": time.time(), "task": task[:300], "by": by, "dir": d,
+                       **({"kind": kind, "review_of": review_of} if kind == "review" else {}),
+                       **({"group": group, "variant": variant} if group else {})})
     core.team_post(project, "crew", "all", f"{by} started worker {nm} on {link}: {task[:120]}", kind="crew")
     return {"name": nm, "pane": pid, "dir": d, "model": link}
 
@@ -316,9 +325,10 @@ def _git_state(d):
     dirty = bool(subprocess.run(["git", "-C", d, "status", "--porcelain"], capture_output=True, text=True).stdout.strip())
     return {"branch": br, "uncommitted": dirty}
 
-def finish_worker(project, name, status, summary="", exit_reason=None, kill=True):
+def finish_worker(project, name, status, summary="", exit_reason=None, kill=True, report=None):
     """record a worker's typed result FIRST, then wake its leader with it, then let the worker go (its pane closes).
-    status: completed | failed | interrupted | stalled"""
+    status: completed | partial | failed | blocked | interrupted | stalled; report: its task_report (review.py), else
+    one is synthesized; the branch diffstat is added either way"""
     info = roster().get(project, {}).get(name)
     if not info: return None
     pn = next((x for x in core.list_panes(project) if x["title"] == name), None) if core.sess(project) in core.alive() else None
@@ -329,6 +339,10 @@ def finish_worker(project, name, status, summary="", exit_reason=None, kill=True
          "summary": (summary or "").strip()[:1200], "model": info.get("link"), "by": info.get("by", LEADER),
          "duration_s": int(time.time() - info.get("since", time.time())), "ts": time.time(), "delivered": False,
          **_git_state(info.get("dir")), **({"screen_tail": tail} if tail else {})}
+    try:
+        from . import review
+        r.update(review.result_extras(project, info, r, report))
+    except Exception as e: r["report_error"] = str(e)[:200]
     d = CREWDIR / core.safe_name(project); d.mkdir(parents=True, exist_ok=True)
     rs = results(project); rs.append(r); core.write_json_atomic(d / "results.json", rs[-300:])        # written first
     rost = roster(); rost.get(project, {}).pop(name, None); _save(rost)
@@ -342,6 +356,10 @@ def _result_text(r):
     if r.get("branch"): parts.append(f"branch: {r['branch']}" + (" (uncommitted changes!)" if r.get("uncommitted") else ""))
     if r.get("summary"): parts.append(f"summary: {r['summary']}")
     if r.get("screen_tail"): parts.append("its last screen (end):\n" + "\n".join(r["screen_tail"].splitlines()[-4:]))
+    try:
+        from . import review
+        parts += review.result_lines(r)
+    except Exception: pass
     parts.append(f"({r.get('model')}, {r['duration_s']}s)")
     return "\n".join(parts)
 
@@ -354,6 +372,11 @@ def _deliver_results(project):
             else core.team_post(project, r["worker"], r.get("by") or core.HUMAN, _result_text(r), kind="result")
         r["delivered"] = True; changed = True
     if changed: core.write_json_atomic(CREWDIR / core.safe_name(project) / "results.json", rs)
+
+def spawn_variants(project, task, n=2, by="human"):
+    """n workers on one task with different hints, grouped (raidpoint/review.py: compare, pick)"""
+    from . import review
+    return review.spawn_variants(project, task, n, by)
 
 def steer(project, name, text):
     pn = next((x for x in core.list_panes(project) if x["title"] == name), None)
@@ -379,7 +402,7 @@ def _watch_worker(project, m):
         finish_worker(project, m["name"], "interrupted", "", exit_reason="timeout"); return f"{m['name']} over its time budget: finished"
     if info.get("since") and now - info["since"] > budget and not info.get("wrapup"):
         core.type_into(project, m["pane"], f"[from the crew] Your {_worker_budget()} min are over: commit and push what works now and "
-                       f"post your RESULT (partial is fine) with team_post(to='{LEADER}'). You have 10 minutes.")
+                       "call task_report (status='partial' is fine). You have 10 minutes.")
         info["wrapup"] = now; _save(rost); return f"{m['name']} told to wrap up (time budget)"
     if info.get("hash") != h:
         info.update(hash=h, changed=now); info.pop("stalling", None); _save(rost); return ""
@@ -1056,7 +1079,7 @@ def patrol(now=None):
 
 def queue_review(project, task, who=""):
     """a task was marked done: queue it for the master's review (the supervisor sends it; nothing blocks the caller)"""
-    if not cfg().get("master") or cfg().get("review", True) is False: return
+    if (not cfg().get("master") and cfg().get("review_mode") != "worker") or cfg().get("review", True) is False: return
     try: items = json.loads(REVIEWS.read_text())
     except Exception: items = []
     items.append({"project": project, "id": task.get("id"), "title": task.get("title", ""), "result": task.get("result", ""),
@@ -1069,6 +1092,9 @@ def process_reviews(limit=2):
     except Exception: return []
     did = []
     for r in [i for i in items if i["status"] == "queued"][:limit]:
+        if cfg().get("review_mode") == "worker":                     # a review worker instead of Luna (review.py)
+            from . import review
+            did.append(review.review_task(r)); core.write_json_atomic(REVIEWS, items); continue
         a = alias_of(r["project"])
         msg = (f"REVIEW: the task \"{r['title']}\" of @{a} ({r['project']}) was marked done by {r['by'] or 'its leader'}. "
                f"Result given: {r['result'] or '(none)'}. Check whether it is really finished (look at the channel and the "
