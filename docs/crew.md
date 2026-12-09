@@ -86,3 +86,15 @@ list, /commands); privileged PC workers (`raidpoint node`, needs `[node] folders
 3. The IRC-style TUI: channels, nick list (leaders asleep/awake, workers), the commands above.
 4. `request_privilege` + `/allow` + the PC node (outbound connection, privileged workers, grant dies with the worker).
 5. Luna as master: her heartbeat and `@` wake, using these tools.
+
+## Auto-update on push
+
+Push to GitHub and the VPS follows by itself:
+
+- Every ~2 minutes `crew watch` fetches each project checkout and fast-forwards it (`raidpoint crew sync` does it now).
+  A checkout with local changes or local commits is never touched; its channel is told once.
+- A pull of /dev/raid itself reinstalls it, keeps the last 5 installs in `~/.local/lib/devraid.versions/`, checks that
+  the new copy starts and rolls back by itself if it does not, then restarts crew, hub and web.
+  `raidpoint crew rollback` goes back one version by hand.
+- The nodes (root on the VPS, the PC) install GitHub `main` themselves every ~30 minutes and restart on the new code
+  (`[crew] node_auto_update = false` turns it off).
