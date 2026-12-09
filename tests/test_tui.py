@@ -34,10 +34,10 @@ class TUI(unittest.TestCase):
         self.addCleanup(lambda: subprocess.run(core.TMUX + ["kill-server"], capture_output=True))
         core.team_post("alpha", "Bob", "human", "finished the login fix")
 
-    def run_app(self, steps):
+    def run_app(self, steps, size=(120, 36)):
         async def go():
             app = tui_app.Raid()
-            async with app.run_test(size=(120, 36)) as pilot:
+            async with app.run_test(size=size) as pilot:
                 await pilot.pause(0.6)
                 await steps(app, pilot)
         asyncio.run(go())
@@ -108,6 +108,17 @@ class TUI(unittest.TestCase):
             await pilot.press("ctrl+right_square_bracket"); self.assertIsNone(app._typing)
             await pilot.press("left"); self.assertIs(app.focused, views[0])         # arrows move between screens
         self.run_app(steps)
+
+    def test_phone_width_is_a_drill_down(self):
+        async def steps(app, pilot):
+            nav, main = app.query_one("#nav"), app.query_one("#main")
+            self.assertTrue(app.screen.has_class("compact"))
+            self.assertTrue(nav.display and nav.region.width > 40); self.assertEqual(main.region.width, 0)   # list fills the screen
+            await pilot.press("enter"); await pilot.pause(0.4)                     # into Agents
+            self.assertTrue(app.screen.has_class("content")); self.assertGreater(main.region.width, 40)
+            await pilot.press("escape"); await pilot.pause(0.3)                    # back to the list
+            self.assertFalse(app.screen.has_class("content")); self.assertIs(app.focused, nav)
+        self.run_app(steps, size=(46, 30))
 
     def test_approvals_banner_and_answer(self):
         import json, uuid

@@ -112,6 +112,13 @@ class Raid(App):
     #nav { width: 30; border-right: solid $primary-darken-2; background: $surface; padding: 0 1; }
     #title { height: 1; text-style: bold; margin-bottom: 1; }
     #main { padding: 0 1; }
+    /* narrow terminals (a phone): the sidebar fills the screen; entering a section shows only the content (Esc goes back) */
+    Screen.compact #nav { width: 100%; border-right: none; }
+    Screen.compact #main { display: none; }
+    Screen.compact.content #nav { display: none; }
+    Screen.compact.content #main { display: block; padding: 0; }
+    Screen.compact #agents-grid { grid-size: 1; }
+    Screen.compact Header { display: none; }
     #info { height: 1; text-style: bold; }
     #banner { height: 1; background: $warning; color: $background; text-style: bold; display: none; }
     #banner.show { display: block; }
@@ -202,6 +209,7 @@ class Raid(App):
         self.query_one("#deploys-t").add_columns("Version", "State", "When", "Message")
         self.reload(); self.set_interval(2, self.reload); self.set_interval(0.7, self.live)
         self.query_one("#nav").focus()
+        self._compact()
         self.call_after_refresh(self.refresh_bindings)          # footer: only the current section's keys
 
     # ---------------- data
@@ -293,7 +301,8 @@ class Raid(App):
             return
         had_focus = isinstance(self.focused, PaneView) and self.focused.pid
         self._tiles_sig = sig; grid.remove_children()
-        n = len(panes); grid.styles.grid_size_columns = 1 if n == 1 else (2 if n <= 4 else 3)
+        n = len(panes)
+        grid.styles.grid_size_columns = 1 if (n == 1 or self.screen.has_class("compact")) else (2 if n <= 4 else 3)
         views = [PaneView(pn["id"], pn["title"] + ("" if pn["agent"] else f" · {pn['cmd']}")) for pn in panes]
         grid.mount_all(views)
         if had_focus:
@@ -446,6 +455,22 @@ class Raid(App):
         if opened: node.expand(); (self._expanded or set()).add(name)
         else: node.collapse(); (self._expanded or set()).discard(name)
 
+    COMPACT_W = 80
+
+    def _compact(self):
+        self.screen.set_class(self.size.width < self.COMPACT_W, "compact")
+
+    def on_resize(self, e):
+        self._compact()
+
+    def on_descendant_focus(self, e):
+        """compact mode: show the content while something in it has the focus, the sidebar otherwise"""
+        node, inside = e.widget, False
+        while node is not None:
+            if getattr(node, "id", None) == "main": inside = True; break
+            node = node.parent
+        self.screen.set_class(inside, "content")
+
     def on_key(self, e):
         nav = self.query_one("#nav", Tree)
         if self.screen is not self.screen_stack[0]: return
@@ -525,7 +550,7 @@ class Raid(App):
             core.run_tmux(p, "resize-pane", "-Z", "-t", pid); zoomed = True
         env = {k: v for k, v in os.environ.items() if k != "TMUX"}           # works from inside another tmux too
         with self.suspend():
-            print(f"\n  /dev/raid: opening {p}. To come back: Ctrl+b then d\n", flush=True); time.sleep(0.5)
+            print(f"\n  /dev/raid: opening {p}. To come back: Ctrl+a then d\n", flush=True); time.sleep(0.5)
             subprocess.call(core.TMUX + ["attach-session", "-t", core.sess_t(p)], env=env)
         if zoomed and core.run_tmux(p, "display-message", "-p", "-t", pid, "#{window_zoomed_flag}").stdout.strip() == "1":
             core.run_tmux(p, "resize-pane", "-Z", "-t", pid)

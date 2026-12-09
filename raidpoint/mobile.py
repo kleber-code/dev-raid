@@ -182,6 +182,20 @@ def handle(raid, req):
             if b.get("text"):
                 raid.core.team_post(proj, raid.core.HUMAN, str(b.get("para") or "all"), str(b["text"])[:MAX_SEND])
             return 200, {"ok": True, "mensagens": raid.core.team_read(proj, float(q.get("desde") or 0), 50)}
+        if url.path == "/raid/inbox":                    # o que precisa de você desde `desde` (notificações do celular)
+            desde = float(q.get("desde") or b.get("desde") or 0)
+            msgs = []
+            for proj in raid.core.load_projects():
+                if proj.startswith("_"): continue
+                for m in raid.core.team_read(proj, since=desde, limit=50):
+                    if m.get("from") != raid.core.HUMAN and m.get("to") in (raid.core.HUMAN, "all"):
+                        msgs.append({**m, "projeto": proj})
+            msgs.sort(key=lambda m: m["ts"])
+            return 200, {"ok": True, "agora": time.time(), "pedidos": raid.core.pending_requests(), "mensagens": msgs[-30:]}
+        if url.path == "/raid/approve":                  # responde um pedido de aprovação (da notificação)
+            r = raid.core.answer_request(str(b.get("id", "")), bool(b.get("ok")))
+            if not r: raise RaidError("esse pedido já foi respondido ou expirou")
+            return 200, {"ok": True}
         if url.path == "/raid/tasks":                    # quadro de tarefas: GET lista, com body.text enfileira uma
             proj = str(b.get("projeto") or q.get("projeto", ""))
             if proj not in raid.core.load_projects():
