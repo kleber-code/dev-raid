@@ -38,7 +38,9 @@ class PaneView(Static, can_focus=True):
 
     """one agent's screen, refreshed live from tmux (capture-pane, with colors). Enter: full screen; t: type into it."""
     def __init__(self, pid, title, id=None):
-        super().__init__(id=id or f"pv{pid.lstrip('%')}"); self.pid, self.title_ = pid, title; self.border_title = title
+        # no id for grid tiles: they are found by .pid, and a rebuilt grid mounts the new tiles before the old ones are
+        # gone (remove_children finishes later), so an id per pane would clash (DuplicateIds)
+        super().__init__(id=id); self.pid, self.title_ = pid, title; self.border_title = title
 
     def show(self, raw):
         h = max(1, self.size.height); w = max(10, self.size.width)

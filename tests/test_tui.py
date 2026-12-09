@@ -141,6 +141,15 @@ class TUI(unittest.TestCase):
             self.assertNotEqual(core.run_tmux("alpha", "show-window-options", "-t", win, "-v", "window-size").stdout.strip(), "manual")
         self.run_app(steps)
 
+    def test_agent_grid_rebuilds_back_to_back(self):
+        async def steps(app, pilot):                                              # crashed with DuplicateIds on the VPS
+            pid = app.d["panes"][0]["id"]
+            for title in ("one", "two", "three"):
+                core.run_tmux("alpha", "select-pane", "-t", pid, "-T", title); app.reload(); await pilot.pause(0.15)
+            await pilot.pause(0.8)
+            self.assertEqual([v.border_title for v in app.query(tui_app.PaneView)][-1:], ["three"])
+        self.run_app(steps)
+
     def test_approvals_banner_and_answer(self):
         import json, uuid
         rid = uuid.uuid4().hex[:10]
