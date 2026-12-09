@@ -117,6 +117,12 @@ class T(unittest.TestCase):
         self.assertIn("Fix the failed Satela deploy of loja", t["title"]); self.assertIn("npm ci failed", t["detail"])
         self.assertIn("failed", core.team_read("shop")[-1]["text"])
         self.assertEqual(satela.watch_tick(), [])                             # the same failure never twice
+        dep = [m["text"] for m in core.team_read("_deploy")]
+        self.assertTrue(any("FAILED" in x and "loja" in x for x in dep), dep)     # #deploy hears about it
+        STATE["releases"].insert(0, {"id": "r3", "versao": "ccc3333", "estado": "construindo", "mensagem": "retry"})
+        satela.watch_tick(); STATE["releases"][0]["estado"] = "ativa"; satela.watch_tick()
+        dep = [m["text"] for m in core.team_read("_deploy")]
+        self.assertTrue(any("building" in x for x in dep) and any("live" in x and "ccc3333" in x for x in dep), dep)
 
 if __name__ == "__main__":
     unittest.main()

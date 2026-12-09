@@ -101,6 +101,11 @@ def cmd_hook():
                         "agent_transcript": d.get("agent_transcript_path"),
                         "prompt": (d.get("prompt") or "")[:80] if ev == "UserPromptSubmit" else None,
                         "message": (d.get("message") or "")[:200] if ev == "Notification" else None})
+        if ev == "Stop" and proj and os.environ.get("TMUX_PANE"):             # a crew leader finished a turn: its answer
+            from raidpoint import crew                                          # reaches the channel, not only its terminal
+            pane = next((x for x in core.list_panes(proj) if x["id"] == os.environ["TMUX_PANE"]), None)
+            if pane and pane["title"] == crew.LEADER and d.get("transcript_path"):
+                crew.relay_reply(proj, crew.last_assistant_text(d["transcript_path"]), "transcript")
         if ev == "SessionStart" and proj and d.get("source") != "resume":      # on resume the conversation already has it
             print(core.briefing(proj))                                          # context + tools + memory (secrets come right below)
         if ev == "SessionEnd" and proj:
@@ -453,12 +458,18 @@ def cmd_crew(a):
     elif sub == "up" and len(a) == 2:
         crew.enable(a[1]); print(crew.ensure_leader(a[1]) or "leader already running")
     elif sub == "watch":
+        from raidpoint import satela
+        n = 0
         while True:
             for p in core.load_projects():
                 if crew.enabled(p):
                     for line in crew.supervise(p): print(time.strftime("%H:%M:%S"), f"#{p}:", line, flush=True)
+            if n % 2 == 0 and any(isinstance(v, dict) and v.get("satela_app") for v in core.load_projects().values()):
+                try:                                              # #deploy: every release of every linked app (~1/min)
+                    for line in satela.watch_tick(): print(time.strftime("%H:%M:%S"), "deploy:", line, flush=True)
+                except Exception as e: print(time.strftime("%H:%M:%S"), "deploy:", e, flush=True)
             if "--once" in a: return
-            time.sleep(30)
+            n += 1; time.sleep(30)
     elif sub == "service" and a[1:2] == ["install"]:
         print(crew.install_service())
     elif sub == "alias" and len(a) == 3:

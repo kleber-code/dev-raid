@@ -14,7 +14,11 @@ KEY_NAME = "SATELA_API_KEY"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 LOG_TAIL = 12_000              # characters of a deploy log handed to an agent (the failure reason is at the end)
-SEEN = core.DATA / "satela-seen.json"      # {app: [release ids already looked at]} for the watcher
+SEEN = core.DATA / "satela-seen.json"
+DEPLOY_CHANNEL = "_deploy"                        # #deploy: every deploy of every app
+
+def core_alias(project):
+    return ((core.load_projects().get(project) or {}).get("alias") or project).lower()      # {app: [release ids already looked at]} for the watcher
 
 
 class SatelaError(Exception):
@@ -207,18 +211,25 @@ def watch_tick():
         except SatelaError as e:
             did.append(f"{slug}: {e}"); continue
         known = seen.get(slug)
-        ids = [r.get("id") for r in rs if r.get("id")]
+        if isinstance(known, list): known = {i: None for i in known}            # old format: ids only
+        states = {r["id"]: r.get("estado") for r in rs if r.get("id")}
         if known is not None:
-            for r in rs:
-                if r.get("id") in known or r.get("estado") != "falhou": continue
-                try: _, log = deploy_log(slug, r["id"], proj, tail=3000)
+            for r in reversed(rs):                                              # oldest first
+                rid, st = r.get("id"), r.get("estado")
+                if not rid or (rid in known and known[rid] in (st, None)):   # seen in this state (None: old format)
+                    continue
+                ver, msg = r.get("versao", "")[:7], (r.get("mensagem") or "").split("\n")[0][:120]
+                icon = {"ativa": "✓ live", "falhou": "✗ FAILED", "construindo": "… building", "substituida": "replaced"}.get(st, st)
+                core.team_post(DEPLOY_CHANNEL, slug, "all", f"{icon}  {slug} {ver}  {msg}  (#{core_alias(proj)})", kind="deploy")
+                if st != "falhou": continue
+                try: _, log = deploy_log(slug, rid, proj, tail=3000)
                 except SatelaError as e: log = f"(could not read the log: {e})"
-                t = core.task_add(proj, f"Fix the failed Satela deploy of {slug} ({r.get('versao', '')[:7]}: {r.get('mensagem') or 'no message'})",
-                                  "satela", f"Release {r['id']} of the Satela app '{slug}' failed. End of its deploy log:\n\n{log}\n\n"
+                t = core.task_add(proj, f"Fix the failed Satela deploy of {slug} ({ver}: {msg or 'no message'})",
+                                  "satela", f"Release {rid} of the Satela app '{slug}' failed. End of its deploy log:\n\n{log}\n\n"
                                   "Find the cause, fix it in the code, commit and push (the PaaS deploys the branch again). Use "
                                   "satela_deploy_log / satela_releases to follow the new deploy.")
-                core.team_post(proj, "satela", core.HUMAN, f"Deploy of {slug} failed (release {r['id']}); queued task {t['id']} to fix it.", kind="satela")
-                did.append(f"{slug}: release {r['id']} failed -> task {t['id']} on {proj}")
-        seen[slug] = sorted(set(ids) | set(known or []))[-50:]
+                core.team_post(proj, "satela", core.HUMAN, f"Deploy of {slug} failed (release {rid}); queued task {t['id']} to fix it.", kind="satela")
+                did.append(f"{slug}: release {rid} failed -> task {t['id']} on {proj}")
+        seen[slug] = dict(list({**(known or {}), **states}.items())[-60:])
     core.write_json_atomic(SEEN, seen)
     return did

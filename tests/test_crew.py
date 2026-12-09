@@ -243,5 +243,48 @@ class Crew(unittest.TestCase):
         self.assertEqual(core.team_read(crew.GENERAL)[-1]["from"], "suna")          # her answer on #general
         self.assertTrue(any(i["from"] == "suna" for i in crew.inbox("demo")))      # her @scm line woke the leader
 
+    def test_leader_replies_reach_the_channel(self):
+        import io, contextlib, importlib.util
+        from importlib.machinery import SourceFileLoader
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        crew.wake("demo", "suna", "@scm what is the status?"); time.sleep(1)
+        lead = crew._leader_pane("demo")
+        tr = self.tmp / "t.jsonl"
+        tr.write_text("\n".join(json.dumps(e) for e in [
+            {"type": "user", "message": {"content": "Messages for you: what is the status?"}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "Checking the board."}, {"type": "tool_use", "name": "x"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "Status: 2 tasks open, CI green."}]}}]))
+        self.assertEqual(crew.last_assistant_text(str(tr)), "Checking the board.\n\nStatus: 2 tasks open, CI green.")
+        cli = SourceFileLoader("raidpoint_cli_hook", str(ROOT / "bin" / "raidpoint")).load_module()
+        os.environ["TMUX_PANE"] = lead["id"]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                sys.stdin = io.StringIO(json.dumps({"hook_event_name": "Stop", "cwd": self.dir, "session_id": "s1", "transcript_path": str(tr)}))
+                cli.cmd_hook()
+        finally:
+            del os.environ["TMUX_PANE"]; sys.stdin = sys.__stdin__
+        reply = [m for m in core.team_read("demo") if m.get("kind") == "reply"]
+        self.assertEqual(reply[-1]["from"], crew.LEADER); self.assertIn("CI green", reply[-1]["text"])
+        self.assertTrue(any("CI green" in m["text"] for m in core.team_read(crew.GENERAL)))      # Suna asked: #main too
+        self.assertEqual(crew.relay_reply("demo", "again"), "")                                 # once per turn
+
+    def test_no_duplicate_when_the_leader_already_posted_and_screen_fallback(self):
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        crew.ensure_leader("demo"); time.sleep(0.5)
+        crew.wake("demo", "human", "hello"); time.sleep(0.3)
+        core.team_post("demo", crew.LEADER, "human", "hi, I am on it")                          # it spoke on the channel itself
+        self.assertEqual(crew.relay_reply("demo", "hi, I am on it (terminal)"), "")
+        noisy = "● Here is the plan:\n  1. fix\n────────\n❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n✻ Baked for 6s · done\n  ⎿  Read 2 files"
+        self.assertEqual(crew.clean_screen(noisy), "Here is the plan:\n  1. fix")
+        core.update_projects(lambda db: db.__setitem__("demo2", {"dir": self.dir})); crew.enable("demo2")
+        crew.ensure_leader("demo2"); time.sleep(0.5); pn = crew._leader_pane("demo2")
+        core.type_into("demo2", pn["id"], "the answer is 42"); time.sleep(0.3)               # what the agent "said"
+        st = crew._state("demo2"); st["turn"] = {"since": time.time() - 30, "before": "", "relayed": False}; crew._save_state("demo2", st)
+        crew._idle_for("demo2", pn["id"])
+        st = crew._state("demo2"); st["since"] = time.time() - 20; crew._save_state("demo2", st)  # quiet for a while
+        self.assertEqual(crew.relay_from_screen("demo2"), "relayed (screen)")
+        self.assertIn("the answer is 42", core.team_read("demo2")[-1]["text"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -215,7 +215,10 @@ def ensure_leader(project, handover="", messages=None):
         f"(You are the leader of '{project}', woken up again.)" + (f" HANDOVER: {handover}" if handover else ""))
     if messages: prompt += "\n\nMessages for you:\n" + _brief(messages)
     pid, _ = _spawn(project, LEADER, link, prompt, worktree=False, resume=resume)
-    if messages: _mark(project, {i["id"] for i in messages}, "delivered")
+    if messages:
+        st = _state(project); st["turn"] = {"since": time.time(), "before": "", "relayed": False,
+                                            "from_suna": any(i.get("from") == "suna" for i in messages)}
+        _save_state(project, st); _mark(project, {i["id"] for i in messages}, "delivered")
     _set(project, LEADER, {"role": "leader", "link": link, "since": time.time()})
     core.team_post(project, "crew", "all", f"@{alias_of(project)} is {'awake' if resume else 'up'} on {link}" + (" (handover)" if handover else ""), kind="crew")
     return f"leader on {link}" + (" (resumed)" if resume else "")
@@ -397,6 +400,74 @@ def _brief(items):
     return "\n".join(f"- from {i['from']} ({time.strftime('%d/%m %H:%M', time.localtime(i['ts']))}): {i['text']}" for i in items)
 
 
+# ---------------------------------------------------------------- replies: what a leader says in its own terminal reaches the channel
+TUI_NOISE = re.compile(r"^\s*([─━═│╭╮╰╯▔▁]+.*|❯.*|>\s*$|.*(bypass permissions|esc to interrupt|for shortcuts|shift\+tab|ctrl\+[a-z] |"
+                       r"tokens\)|/effort|Update installed|focus-events).*|[✻✽✶✳✢·*◐◓◑◒⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏].*(…|\.\.\.|for \d+s|\d+s ·).*|\s*⎿.*)\s*$")
+
+def _turn_start(project, pn_id, items):
+    st = _state(project)
+    st["turn"] = {"since": time.time(), "before": core.pane_text(project, pn_id, 200), "relayed": False,
+                  "from_suna": any(i.get("from") == "suna" for i in items)}
+    _save_state(project, st)
+
+def clean_screen(text):
+    """an agent's terminal output -> just what it said (no boxes, prompts, spinners, tool-call lines)"""
+    out = []
+    for l in text.splitlines():
+        if TUI_NOISE.match(l): continue
+        l = l.rstrip()
+        out.append(l[2:] if l.startswith(("● ", "⏺ ")) else l)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+def relay_reply(project, text, source=""):
+    """post the leader's answer on its channel (and on #main when Suna asked), once per turn, unless the leader already
+    posted on the channel during this turn"""
+    text = (text or "").strip()
+    st = _state(project); turn = st.get("turn") or {}
+    if not text or turn.get("relayed"): return ""
+    since = turn.get("since", 0)
+    if any(m["from"] == LEADER and m.get("kind") != "reply" for m in core.team_read(project, since=since, limit=50)):
+        turn["relayed"] = True; st["turn"] = turn; _save_state(project, st); return ""   # it already spoke on the channel
+    text = text[:3500]
+    core.team_post(project, LEADER, "all", text, kind="reply")
+    if turn.get("from_suna"): core.team_post(GENERAL, f"@{alias_of(project)}", "suna", text, kind="reply")
+    turn["relayed"] = True; st["turn"] = turn; _save_state(project, st)
+    return f"relayed ({source or 'screen'})"
+
+def last_assistant_text(transcript):
+    """the assistant's text since the last real user message of a Claude Code transcript (JSONL)"""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2); n = f.tell(); f.seek(max(0, n - 400_000)); lines = f.read().decode("utf-8", "ignore").splitlines()
+    except OSError:
+        return ""
+    texts = []
+    for l in reversed(lines):
+        try: e = json.loads(l)
+        except ValueError: continue
+        msg = e.get("message") or {}
+        content = msg.get("content")
+        if e.get("type") == "user":
+            real = isinstance(content, str) or any(isinstance(c, dict) and c.get("type") == "text" for c in content or [])
+            if real: break                                         # the prompt that started this turn
+            continue
+        if e.get("type") == "assistant" and isinstance(content, list):
+            t = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text").strip()
+            if t: texts.append(t)
+    return "\n\n".join(reversed(texts)).strip()
+
+def relay_from_screen(project):
+    """fallback for agents without a transcript hook: the leader went quiet after a message -> its new screen text"""
+    st = _state(project); turn = st.get("turn") or {}
+    if not turn or turn.get("relayed") or time.time() - turn.get("since", 0) < 15: return ""
+    pn = _leader_pane(project)
+    if pn is None or _idle_for(project, pn["id"]) < 8: return ""
+    said = clean_screen(core.new_output(turn.get("before", ""), core.pane_text(project, pn["id"], 200), keep=80))
+    if not said:
+        turn["relayed"] = True; st["turn"] = turn; _save_state(project, st); return ""
+    return relay_reply(project, said, "screen")
+
+
 # ---------------------------------------------------------------- waking and sleeping
 def _state(project):
     try: return json.loads((CREWDIR / core.safe_name(project) / "state.json").read_text())
@@ -436,6 +507,7 @@ def deliver(project, settle=3.0):
         return r or "leader could not start"
     done, _ = core.wait_settled(project, pn["id"], quiet=settle, timeout=settle + 1, min_wait=0.5)
     if not done: return "leader busy: queued"
+    _turn_start(project, pn["id"], q)
     core.type_into(project, pn["id"], " ".join(("Messages for you:\n" + _brief(q)).split()))
     _mark(project, {i["id"] for i in q}, "delivered")
     return f"delivered {len(q)}"
@@ -492,6 +564,11 @@ def supervise(project):
                                                              "Read the channel (team_read), the task board and the memory, and continue its work."))
             except Exception as e: did.append(f"handover failed: {e}")
     try:
+        r = relay_from_screen(project)
+        if r: did.append(r)
+    except Exception as e:
+        did.append(f"relay: {e}")
+    try:
         r = sleep_if_idle(project)
         if r: did.append(r)
     except Exception as e:
@@ -509,11 +586,27 @@ def status():
 
 
 # ---------------------------------------------------------------- the channel commands (TUI, CLI, phone)
-GENERAL = "_general"                              # the #general channel (Kleber + Suna)
+GENERAL = "_general"                              # #main (Kleber + Suna + the leaders); the file keeps its old name
+DEPLOY = "_deploy"                                # #deploy: every deploy of every app
+TASKS = "_tasks"                                  # #tasks: one board for every project (a view, not a log)
+CHANNEL_NAMES = {GENERAL: "main", DEPLOY: "deploy", TASKS: "tasks"}
+
+def channel_name(ch):
+    return CHANNEL_NAMES.get(ch) or alias_of(ch)
+
+def all_tasks():
+    """every project's board in one list, tagged with the project's alias"""
+    out = []
+    for p in core.load_projects():
+        if p.startswith("_"): continue
+        for t in core.task_list(p): out.append({**t, "project": p, "tag": alias_of(p)})
+    return sorted(out, key=lambda t: ({"doing": 0, "todo": 1, "blocked": 2, "done": 3}.get(t["status"], 4), -t.get("updated", 0)))
 CHAT_HELP = """commands:
   <text>             in #project: to its leader (wakes it) · in #general: to Suna
   @scm <text>        wake/talk to a leader (any channel)
-  /task <text>       queue a task on the board          /worker <text>   start a worker now
+  /task <text>       a task for this channel's project  /task @scm <text> a task for any project
+  /done <id>         close a task                       /worker <text>   start a worker now
+  /redeploy @x  /log @x  /rollback @x <release>         deploys (posted on #deploy)
   /steer w-x <text>  correct a worker                   /stop w-x        stop a worker
   /think <question>  a deeper answer (Opus first)       /night on|off    the night shift
   /wake @scm  /sleep @scm      /alias <name> <project>
@@ -524,8 +617,11 @@ def chat(channel, text, who=core.HUMAN):
     """one line typed in a channel -> what it did (a short text). channel: a project or GENERAL"""
     text = (text or "").strip()
     if not text: return ""
-    proj = None if channel == GENERAL else channel
+    proj = None if channel in (GENERAL, DEPLOY, TASKS) else channel
     if not text.startswith("/"):
+        if channel == TASKS: raise ValueError("in #tasks use /task @alias <text>, /done <id> (or talk in a channel)")
+        if channel == DEPLOY and not mentions(text):
+            core.team_post(DEPLOY, who, "all", text, kind="note"); return "noted on #deploy"
         targets = mentions(text)
         if targets:
             for t in targets: enable(t); wake(t, who, text)
@@ -539,8 +635,33 @@ def chat(channel, text, who=core.HUMAN):
     cmd, _, rest = text[1:].partition(" "); cmd = cmd.lower(); rest = rest.strip()
     need = lambda: proj or (_ for _ in ()).throw(ValueError("use this in a project channel"))
     if cmd == "help": return CHAT_HELP
-    if cmd == "task":
-        t = core.task_add(need(), rest, who); return f"task {t['id']} queued"
+    if cmd == "task":                                          # /task text (here) or /task @scm text (anywhere)
+        tags = mentions(rest.split()[0]) if rest.startswith("@") else []
+        target = tags[0] if tags else proj
+        if not target: raise ValueError("/task @alias <text>")
+        body = rest.split(" ", 1)[1].strip() if tags and " " in rest else (rest if not tags else "")
+        t = core.task_add(target, body, who); return f"task {t['id']} queued on @{alias_of(target)}"
+    if cmd == "done":
+        hit = next((t for t in all_tasks() if t["id"] == rest.strip()), None)
+        if not hit: raise ValueError(f"no task {rest}")
+        core.task_finish(hit["project"], hit["id"], who, "done"); return f"task {hit['id']} done"
+    if cmd in ("redeploy", "log", "rollback"):
+        from . import satela
+        parts = rest.split(); t = project_of(parts[0]) if parts else proj
+        app = (core.load_projects().get(t or "") or {}).get("satela_app")
+        if not app: raise ValueError(f"/{cmd} @alias (a project linked to a Satela app)")
+        if cmd == "log":
+            rs = satela.releases(app, t)
+            if not rs: return "no releases yet"
+            info, txt = satela.deploy_log(app, rs[0]["id"], t, tail=6000)
+            return f"{app} {rs[0].get('versao', '')[:7]} {rs[0].get('estado')}\n\n{txt}"
+        if cmd == "redeploy":
+            satela.call("POST", f"/apps/{app}/redeploy", {}, project=t)
+            core.team_post(DEPLOY, who, "all", f"↻ redeploy of {app} requested", kind="deploy"); return f"redeploy of {app} requested"
+        rid = parts[1] if len(parts) > 1 else ""
+        if not satela.ID_RE.match(rid): raise ValueError("/rollback @alias <release id> (see /log)")
+        satela.call("POST", f"/apps/{app}/rollback", {"release": rid}, project=t)
+        core.team_post(DEPLOY, who, "all", f"⟲ rollback of {app} to {rid} requested", kind="deploy"); return "rollback requested"
     if cmd == "worker":
         w = spawn_worker(need(), rest, "", by=who); return f"started {w['name']} on {w['model']}"
     if cmd == "steer":
