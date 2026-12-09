@@ -1,9 +1,14 @@
-// The live terminal page (shown in a frame of the app): xterm.js mirroring one tmux pane over a WebSocket. The server
-// pushes the pane's screen (colors, cursor) when it changes; every key typed here goes to the pane byte for byte.
+// The live terminal page (shown in a frame of the app): xterm.js on a byte stream from a real tmux client of the
+// agent's window (raidpoint/web.py TermStream). Output arrives as raw bytes (batched by the server, written here once
+// per animation frame); every key goes straight to the server's pty with a seq number and stays queued until ACKed,
+// so nothing typed is lost across a reconnect. Typed characters are painted at once by a local-echo overlay
+// (xterm-zerolag-input, MIT, by the Codeman authors) and confirmed when the real echo lands.
 // The agent keeps its own size (the layout on the PC never changes): the font scales so its grid fills the frame.
 // Esc goes to the agent; Esc twice quickly closes the panel (tells the app).
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { PredictiveEchoAddon } from "xterm-zerolag-input";
+import { InputQueue, chunks, frameBatcher, heartbeat, isReply, withCtrl, KEYS } from "./lib/termio.js";
 import "./term.css";
 
 const q = new URLSearchParams(location.search);
@@ -21,10 +26,17 @@ const THEME = { background: "#11111b", foreground: "#cdd6f4", cursor: "#f5e0dc",
 const term = new Terminal({ fontFamily: '"JetBrains Mono", "Fira Code", "DejaVu Sans Mono", ui-monospace, Menlo, monospace',
   fontSize: 14, theme: THEME, scrollback: 0, cursorBlink: false, allowProposedApi: false, cols: 80, rows: 24 });
 term.open(box);
+const echo = new PredictiveEchoAddon({ foregroundColor: THEME.foreground, backgroundColor: THEME.background });
+term.loadAddon(echo);
 
-let ws, retry, size = { w: 80, h: 24 }, done = false, ctrl = false, lastEsc = 0;
+let ws, retry, backoff = 300, size = { w: 80, h: 24 }, done = false, ctrl = false, lastEsc = 0;
+const cid = "t" + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+const input = new InputQueue(cid);
+const out = frameBatcher(buf => term.write(buf));
 const tell = msg => parent !== window && parent.postMessage(msg, location.origin);
 const setStatus = (text, cls = "") => { statusEl.textContent = text; statusEl.className = "status " + cls; statusEl.hidden = !text; };
+const live = () => ws && ws.readyState === 1;
+const hb = heartbeat({ ping: () => live() && ws.send('{"t":"ping"}'), onDead: () => { setStatus("no answer, reconnecting…"); ws?.close(); } });
 
 // Font size that makes the agent's fixed grid fill the frame: measured from the rendered screen (not a guessed cell
 // ratio), redone whenever the frame changes size, so the terminal grows with the window instead of staying small.
@@ -38,30 +50,61 @@ function doFit() {
   if (!scr || availW <= 0 || availH <= 0 || !scr.offsetWidth || !scr.offsetHeight) return;
   const cellW = scr.offsetWidth / term.cols / fs, cellH = scr.offsetHeight / term.rows / fs;   // per 1px of font
   const next = Math.max(MIN_FS, Math.min(MAX_FS, Math.floor(availW / (size.w * cellW)), Math.floor(availH / (size.h * cellH))));
-  if (next !== fs) { term.options.fontSize = next; if (++fitPass < 3) fitRaf = requestAnimationFrame(doFit); }
+  if (next !== fs) { term.options.fontSize = next; echo.refreshFont(); if (++fitPass < 3) fitRaf = requestAnimationFrame(doFit); }
 }
 new ResizeObserver(fit).observe(box);
 document.fonts?.ready.then(fit);
 
-function send(d) { if (ws && ws.readyState === 1 && d) ws.send(JSON.stringify({ t: "in", d })); }
+// every key: queued with a seq (kept until the server ACKs it), sent now if the socket is up
+function send(d) {
+  if (!d) return;
+  if (!live() && isReply(d)) return;                       // an answer for a tmux client that is gone
+  for (const piece of chunks(d)) { const m = input.push(piece); if (live()) ws.send(JSON.stringify(m)); }
+}
+
+function resize(w, h) { if (w !== size.w || h !== size.h) { size = { w, h }; echo.clearPredictions(); fit(); } }
 
 function connect() {
   if (done) return;
+  clearTimeout(retry);
   setStatus("connecting…");
-  ws = new WebSocket(url);
-  ws.onopen = () => setStatus("");
-  ws.onmessage = ev => {
-    const m = JSON.parse(ev.data);
-    if (m.t === "gone") { done = true; setStatus("this terminal was closed", "big"); tell({ t: "gone" }); return; }
-    if (m.t === "login") { done = true; setStatus("logged out: reload the page", "big"); return; }
-    if (m.t !== "screen") return;
-    if (m.w !== size.w || m.h !== size.h) { size = { w: m.w, h: m.h }; fit(); }
-    const lines = m.data.replace(/\n$/, "").split("\n");
-    term.write("\x1b[?25l\x1b[H" + lines.map(l => l + "\x1b[0m\x1b[K").join("\r\n") + "\x1b[0m\x1b[J" +
-      `\x1b[${m.cy + 1};${m.cx + 1}H` + (m.cursor ? "\x1b[?25h" : ""));
+  ws = new WebSocket(url); ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    setStatus(""); backoff = 300; hb.start();
+    for (const m of input.pending) ws.send(JSON.stringify(m));          // whatever was typed while offline
   };
-  ws.onclose = () => { if (!done) { setStatus("offline, reconnecting…"); retry = setTimeout(connect, 1500); } };
+  ws.onmessage = ev => {
+    hb.seen();
+    if (typeof ev.data !== "string") { out.push(new Uint8Array(ev.data)); return; }
+    const m = JSON.parse(ev.data);
+    if (m.t === "ia") input.ack(m.seq);
+    else if (m.t === "hello") {                                         // a fresh tmux client: it repaints everything
+      out.clear(); echo.clearPredictions(); term.reset(); resize(m.w, m.h);
+    }
+    else if (m.t === "size") resize(m.w, m.h);
+    else if (m.t === "gone") { done = true; setStatus("this terminal was closed", "big"); tell({ t: "gone" }); }
+    else if (m.t === "login") { done = true; setStatus("logged out: reload the page", "big"); }
+  };
+  ws.onclose = () => {
+    hb.stop();
+    if (done) return;
+    setStatus(input.size ? `offline, ${input.size} key(s) waiting, reconnecting…` : "offline, reconnecting…");
+    retry = setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 4000);
+  };
 }
+
+function predict(d) {
+  const cps = Array.from(d);
+  if (cps.length === 1) {
+    const cp = cps[0].codePointAt(0);
+    if (cp === 0x7f) echo.predictBackspace();
+    else if (cp >= 0x20) echo.predictChar(d);
+    else echo.clearPredictions();                          // Enter, Ctrl+C, ...
+  } else if (d.charCodeAt(0) === 0x1b) echo.clearPredictions();   // arrows, replies, bracketed paste
+}
+
+function setCtrl(on) { ctrl = on; ctrlBtn.classList.toggle("on", on); ctrlBtn.setAttribute("aria-pressed", String(on)); }
+const disarmCtrl = () => setCtrl(false);
 
 term.onData(d => {
   if (d === "\x1b") {                                      // Esc reaches the agent; a second one quickly closes
@@ -69,26 +112,35 @@ term.onData(d => {
     if (now - lastEsc < 450) { lastEsc = 0; tell({ t: "close" }); return; }
     lastEsc = now;
   }
-  if (ctrl && d.length === 1) {                            // phone key bar: Ctrl armed
-    const c = d.toUpperCase().charCodeAt(0);
-    if (c >= 64 && c <= 95) d = String.fromCharCode(c - 64);
-    ctrl = false; ctrlBtn.classList.remove("on");
-  }
+  if (ctrl && !isReply(d)) { d = withCtrl(d); disarmCtrl(); }   // phone key bar: Ctrl armed for one key
+  if (!isReply(d)) predict(d);
   send(d);
 });
 
-const KEYS = { esc: "\x1b", tab: "\t", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D", enter: "\r", "ctrl-c": "\x03" };
-if (matchMedia("(pointer: coarse)").matches) keysEl.hidden = false;
-keysEl.addEventListener("click", e => {
-  const k = e.target.closest("button")?.dataset.k;
-  if (!k) return;
-  if (k === "ctrl") { ctrl = !ctrl; ctrlBtn.classList.toggle("on", ctrl); }
-  else send(KEYS[k]);
-  term.focus();
+// Phone key bar: Esc, Tab, one-shot Ctrl, arrows (hold to repeat), ^C, Enter. Buttons never take the focus, so the
+// phone keyboard stays as it is (open or closed) while they are used.
+if (matchMedia("(pointer: coarse)").matches || q.get("keys") === "1") keysEl.hidden = false;
+let repeat = 0, repeatDelay = 0;
+const stopRepeat = () => { clearTimeout(repeatDelay); clearInterval(repeat); };
+function press(k) {
+  if (k === "ctrl") { setCtrl(!ctrl); return; }
+  let d = KEYS[k]; if (!d) return;
+  if (ctrl && k !== "ctrl-c") { d = withCtrl(d); disarmCtrl(); }
+  predict(d); send(d);
+}
+keysEl.addEventListener("pointerdown", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  e.preventDefault();                                       // keep the focus (and the keyboard) where it is
+  const k = b.dataset.k; press(k);
+  if (b.dataset.repeat) { stopRepeat(); repeatDelay = setTimeout(() => { repeat = setInterval(() => press(k), 60); }, 400); }
 });
+for (const ev of ["pointerup", "pointercancel", "pointerleave"]) keysEl.addEventListener(ev, stopRepeat);
+keysEl.addEventListener("click", e => e.preventDefault());
+keysEl.addEventListener("contextmenu", e => e.preventDefault());   // a long press repeats, it does not open a menu
 
 addEventListener("message", e => { if (e.origin === location.origin && e.data?.t === "focus") term.focus(); });
-new ResizeObserver(fit).observe(box);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) live() ? hb.poke() : connect(); });
+addEventListener("online", () => live() ? hb.poke() : connect());
 connect();
 term.focus();
-addEventListener("pagehide", () => { done = true; clearTimeout(retry); ws?.close(); });
+addEventListener("pagehide", () => { done = true; clearTimeout(retry); hb.stop(); ws?.close(); });

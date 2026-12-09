@@ -9,9 +9,11 @@
 <div id="term"></div>
 <div id="status" class="status">connecting…</div>
 <div id="keys" class="keys" hidden>
-  <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="ctrl" id="ctrl">Ctrl</button>
-  <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
-  <button data-k="ctrl-c">^C</button><button data-k="enter">⏎</button>
+  <button type="button" data-k="esc">Esc</button><button type="button" data-k="tab">Tab</button>
+  <button type="button" data-k="ctrl" id="ctrl" aria-pressed="false">Ctrl</button>
+  <button type="button" data-k="left" data-repeat="1" aria-label="left">←</button><button type="button" data-k="down" data-repeat="1" aria-label="down">↓</button>
+  <button type="button" data-k="up" data-repeat="1" aria-label="up">↑</button><button type="button" data-k="right" data-repeat="1" aria-label="right">→</button>
+  <button type="button" data-k="ctrl-c" aria-label="Ctrl C">^C</button><button type="button" data-k="enter" class="enter" aria-label="Enter">⏎</button>
 </div>
 <script type="module" src="/src/term.js"></script>
 </body>
