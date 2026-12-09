@@ -403,6 +403,7 @@ def list_panes(project):
 # ---------------------------------------------------------------- sessions (the Sessions tab)
 SESS_FMT = "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}\t#{session_activity}"
 SESS_PANE_FMT = "#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{window_index}"
+WEB_VIEW_PREFIX = "rpweb-"          # grouped sessions the web terminal attaches to (one per browser tab, short-lived)
 SHELLS = {"bash", "zsh", "fish", "sh", "dash", "ksh", "nu", "tmux", "login", "-bash", "-zsh", "-fish"}
 
 def parse_sessions(sess_out, panes_out, now=None):
@@ -411,7 +412,7 @@ def parse_sessions(sess_out, panes_out, now=None):
     now = now or time.time(); by = {}
     for l in sess_out.splitlines():
         f = l.split("\t")
-        if len(f) < 5: continue
+        if len(f) < 5 or f[0].startswith(WEB_VIEW_PREFIX): continue     # the web terminal's private viewer sessions
         try: w, a, c, act = int(f[1]), int(f[2]), int(f[3]), int(f[4])
         except ValueError: continue
         by[f[0]] = {"name": f[0], "windows": w, "attached": a, "created": c, "activity": act,

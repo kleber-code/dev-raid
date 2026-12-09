@@ -262,20 +262,74 @@ class Web(unittest.TestCase):
         elif n == 127: n = int.from_bytes(f.read(8), "big")
         return h[0] & 0x0F, f.read(n)
 
-    def test_terminal_websocket_mirrors_and_types(self):
-        code, r = self.j("/api/spawn", {"project": "alpha", "agent": "Echo", "worktree": False, "prompt": ""})
-        pid = r["pane"]; time.sleep(0.5)
+    def shell_pane(self):
+        """a plain bash window in the project's session (a fixed size, so a resize would show)"""
+        r = subprocess.run(core.TMUX + ["new-window", "-t", core.tgt("alpha"), "-P", "-F", "#{pane_id}",
+                                        "env PS1='$ ' bash --norc --noprofile"], capture_output=True, text=True, check=True)
+        return r.stdout.strip()
+
+    def read_until(self, f, pred, timeout=8):
+        """read frames until pred(bytes_so_far, json_msgs) -> (bytes, msgs, binary frames)"""
+        out = b""; msgs = []; frames = []; end = time.time() + timeout
+        while time.time() < end and not pred(out, msgs):
+            op, data = self.ws_read(f)
+            if op == 2: out += data; frames.append(data)
+            elif op == 1: msgs.append(json.loads(data))
+            elif op == 8: break
+        return out, msgs, frames
+
+    def test_terminal_streams_bytes_and_types_into_the_pty(self):
+        pid = self.shell_pane(); time.sleep(0.3)
+        size = lambda: core.run_tmux("alpha", "display-message", "-p", "-t", pid, "#{window_width}x#{window_height}").stdout.strip()
+        before = size()
         status, s, f, _ = self.ws(f"/api/term?project=alpha&pane={urllib.parse.quote(pid)}")
         self.assertEqual(status, "101")
-        op, data = self.ws_read(f); m = json.loads(data)
-        self.assertEqual((op, m["t"]), (1, "screen")); self.assertIn("w", m); self.assertIn("cy", m)
-        self.ws_send(s, {"t": "in", "d": "typed-in-xterm\r"})                          # bytes go to the pane as typed
-        deadline = time.time() + 8; seen = ""
-        while time.time() < deadline and "typed-in-xterm" not in seen:
-            op, data = self.ws_read(f)
-            if op == 1: seen = json.loads(data).get("data", "") or seen
-        self.assertIn("typed-in-xterm", seen)
-        self.assertIn("typed-in-xterm", core.run_tmux("alpha", "capture-pane", "-p", "-t", pid).stdout)
+        op, data = self.ws_read(f); hello = json.loads(data)
+        self.assertEqual((op, hello["t"]), (1, "hello")); self.assertEqual(f"{hello['w']}x{hello['h']}", before)
+        out, _, frames = self.read_until(f, lambda o, m: b"$" in o)                   # tmux paints the screen itself
+        self.assertIn(b"$", out)
+        for fr in frames: self.assertTrue(fr.startswith(web.SYNC_ON) and fr.endswith(web.SYNC_OFF))
+        views = [x for x in core.tmux_local("list-sessions", "-F", "#{session_name}").stdout.split() if x.startswith(core.WEB_VIEW_PREFIX)]
+        self.assertEqual(len(views), 1)                                                # a private grouped session...
+        self.assertNotIn(views[0], [x["name"] for x in core.sessions_info()])           # ...hidden from the Sessions tab
+        self.ws_send(s, {"t": "in", "d": "echo hel''lo-stream\r", "seq": 1, "cid": "tab-test-1"})
+        out, msgs, _ = self.read_until(f, lambda o, m: b"hello-stream" in o and {"t": "ia", "seq": 1} in m)
+        self.assertIn(b"hello-stream", out); self.assertIn({"t": "ia", "seq": 1}, msgs)  # output bytes + the ACK
+        for _ in range(2):                                                             # re-sent after a reconnect: typed once
+            self.ws_send(s, {"t": "in", "d": "echo once-$((40+2))\r", "seq": 2, "cid": "tab-test-1"})
+        out, msgs, _ = self.read_until(f, lambda o, m: m.count({"t": "ia", "seq": 2}) == 2 and b"once-42" in o)
+        self.assertEqual(msgs.count({"t": "ia", "seq": 2}), 2)
+        self.ws_send(s, {"t": "ping"})
+        _, msgs, _ = self.read_until(f, lambda o, m: {"t": "pong"} in m)
+        self.assertIn({"t": "pong"}, msgs)
+        time.sleep(0.3)
+        screen = core.run_tmux("alpha", "capture-pane", "-p", "-t", pid).stdout
+        self.assertEqual(screen.count("once-42"), 1, screen)
+        self.assertEqual(size(), before)                                               # the browser never resized the agent
+        f.close(); s.close()
+        end = time.time() + 5                                                          # closing the tab cleans everything up
+        while time.time() < end and any(x.startswith(core.WEB_VIEW_PREFIX) for x in core.alive()): time.sleep(0.1)
+        self.assertFalse([x for x in core.alive() if x.startswith(core.WEB_VIEW_PREFIX)])
+        self.assertEqual(core.tmux_local("list-clients").stdout.strip(), "")
+
+    def test_terminal_says_gone_when_the_pane_closes(self):
+        pid = self.shell_pane(); time.sleep(0.3)
+        status, s, f, _ = self.ws(f"/api/term?project=alpha&pane={urllib.parse.quote(pid)}")
+        self.assertEqual(status, "101"); self.ws_read(f)
+        core.run_tmux("alpha", "kill-pane", "-t", pid)
+        _, msgs, _ = self.read_until(f, lambda o, m: {"t": "gone"} in m)
+        self.assertIn({"t": "gone"}, msgs)
+
+    def test_stream_redactor_and_input_once(self):
+        r = web.Redactor(["s3cr3t-value", "abc"])                                      # too short: never masked
+        out = r.feed(b"x s3cr3t-value y abc") + r.feed(b" tail s3cr") + r.feed(b"3t-value!") + r.flush()
+        self.assertEqual(out, b"x ************ y abc tail ************!")
+        self.assertEqual(r.feed(b"no secret here"), b"no secret here")
+        self.assertEqual(r.feed(b"ends with s3"), b"ends with "); self.assertEqual(r.flush(), b"s3")   # held, then let go
+        self.assertEqual(web.Redactor([]).feed(b"abc"), b"abc")
+        cid = f"t-{time.time()}"
+        self.assertTrue(web.input_once(cid, 1)); self.assertFalse(web.input_once(cid, 1))
+        self.assertTrue(web.input_once(cid, 2)); self.assertFalse(web.input_once(cid, 1))
 
     def test_terminal_websocket_guards(self):
         shell = core.list_panes("alpha")[0]["id"]; q = f"/api/term?project=alpha&pane={urllib.parse.quote(shell)}"
