@@ -76,7 +76,9 @@ class Web(unittest.TestCase):
         self.assertEqual(self.j("/api/state", cookie="sid=admin2")[0], 401)            # a redirect is never a pass
         code, hdr, raw = self.req("/")
         self.assertEqual(code, 200); self.assertIn(b"/dev/raid", raw)
-        self.assertIn("script-src 'self'", hdr["Content-Security-Policy"]); self.assertNotIn("unsafe-inline", hdr["Content-Security-Policy"])
+        csp = dict(d.strip().split(" ", 1) for d in hdr["Content-Security-Policy"].split(";"))
+        self.assertEqual(csp["script-src"], "'self'"); self.assertEqual(csp["style-src"], "'self'")
+        self.assertEqual(csp["style-src-attr"], "'none'")                              # no style="" (only xterm's <style>)
         self.assertEqual(self.req("/manifest.webmanifest", cookie="")[0], 200)          # the install files are public
         self.assertEqual(self.req("/app.js", cookie="")[0], 302)                        # the app itself is not
 
@@ -126,7 +128,114 @@ class Web(unittest.TestCase):
         self.assertEqual(self.j("/api/approve", {"id": rid, "ok": True})[0], 200)
         self.assertEqual(json.loads((core.REQDIR / f"{rid}.json").read_text())["status"], "approved")
 
-import urllib.parse  # noqa: E402
+    # ------------------------------------------------------------ images pasted in the web app
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+    def test_upload_saves_inside_the_project(self):
+        data = base64.b64encode(self.PNG).decode()
+        code, r = self.j("/api/upload", {"project": "alpha", "name": "../../etc/pass wd.png", "data": data})
+        self.assertEqual(code, 200, r)
+        self.assertTrue(r["path"].startswith(".raid/uploads/")); self.assertTrue(r["path"].endswith("-pass-wd.png"))
+        f = Path(r["abs"]); self.assertEqual(f.read_bytes(), self.PNG)
+        self.assertEqual(f.parent, Path(self.dir).resolve() / ".raid" / "uploads")
+        self.assertEqual((f.parent / ".gitignore").read_text(), "*\n")                  # never committed by accident
+        code, r2 = self.j("/api/upload", {"project": "alpha", "name": "shot.png", "data": "data:image/png;base64," + data})
+        self.assertEqual(code, 200); self.assertNotEqual(r2["abs"], r["abs"])           # a data: URL works, no overwrite
+        webp = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"\x00" * 16
+        code, r3 = self.j("/api/upload", {"project": "alpha", "name": "x.png", "data": base64.b64encode(webp).decode()})
+        self.assertEqual((code, r3["type"]), (200, "webp")); self.assertTrue(r3["path"].endswith(".webp"))  # type from the bytes
+
+    def test_upload_refuses_bad_input(self):
+        b64 = lambda raw: base64.b64encode(raw).decode()
+        code, r = self.j("/api/upload", {"project": "alpha", "name": "a.png", "data": b64(b"<svg onload=alert(1)>")})
+        self.assertEqual(code, 400); self.assertIn("png", r["error"])                   # svg/html/anything else: no
+        self.assertEqual(self.j("/api/upload", {"project": "alpha", "name": "a.png", "data": "not base64!!"})[0], 400)
+        self.assertEqual(self.j("/api/upload", {"project": "nope", "name": "a.png", "data": b64(self.PNG)})[0], 400)
+        self.assertEqual(self.j("/api/upload", {"project": "alpha", "name": "a.png", "data": b64(self.PNG)}, raid=False)[0], 403)
+        big = b64(self.PNG + b"\x00" * (8 * 1024 * 1024))
+        code, r = self.j("/api/upload", {"project": "alpha", "name": "a.png", "data": big})
+        self.assertEqual(code, 400); self.assertIn("8 MB", r["error"])
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)  # a huge body is refused unread
+        c.putrequest("POST", "/raid/api/upload")
+        for k, v in (("Cookie", "sid=admin"), ("X-Raid", "1"), ("Content-Type", "application/json"), ("Content-Length", str(50 << 20))):
+            c.putheader(k, v)
+        c.endheaders(); self.assertEqual(c.getresponse().status, 413); c.close()
+        self.assertFalse((Path(self.dir) / ".raid" / "uploads").exists() and
+                         [x for x in (Path(self.dir) / ".raid" / "uploads").iterdir() if x.name != ".gitignore"])
+
+    def test_upload_never_follows_a_link_out_of_the_project(self):
+        outside = self.tmp / "outside"; outside.mkdir()
+        (Path(self.dir) / ".raid").mkdir(); (Path(self.dir) / ".raid" / "uploads").symlink_to(outside)
+        code, r = self.j("/api/upload", {"project": "alpha", "name": "a.png", "data": base64.b64encode(self.PNG).decode()})
+        self.assertEqual(code, 400); self.assertEqual(list(outside.iterdir()), [])
+
+    # ------------------------------------------------------------ live terminal (WebSocket)
+    def ws(self, path, cookie="sid=admin", origin="same"):
+        s = socket.create_connection(("127.0.0.1", self.srv.server_port), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        host = f"127.0.0.1:{self.srv.server_port}"
+        hdr = [f"GET /raid{path} HTTP/1.1", f"Host: {host}", "Upgrade: websocket", "Connection: Upgrade",
+               f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13"]
+        if cookie: hdr.append(f"Cookie: {cookie}")
+        if origin: hdr.append(f"Origin: {'http://' + host if origin == 'same' else origin}")
+        s.sendall(("\r\n".join(hdr) + "\r\n\r\n").encode())
+        f = s.makefile("rb")
+        status = f.readline().split()[1].decode()
+        while f.readline() not in (b"\r\n", b""): pass
+        self.addCleanup(s.close)
+        return status, s, f, key
+
+    @staticmethod
+    def ws_send(s, obj):
+        payload = json.dumps(obj).encode(); mask = os.urandom(4)
+        n = len(payload)
+        head = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + n.to_bytes(2, "big"))
+        s.sendall(head + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(payload)))
+
+    @staticmethod
+    def ws_read(f):
+        h = f.read(2); n = h[1] & 0x7F
+        if n == 126: n = int.from_bytes(f.read(2), "big")
+        elif n == 127: n = int.from_bytes(f.read(8), "big")
+        return h[0] & 0x0F, f.read(n)
+
+    def test_terminal_websocket_mirrors_and_types(self):
+        code, r = self.j("/api/spawn", {"project": "alpha", "agent": "Echo", "worktree": False, "prompt": ""})
+        pid = r["pane"]; time.sleep(0.5)
+        status, s, f, _ = self.ws(f"/api/term?project=alpha&pane={urllib.parse.quote(pid)}")
+        self.assertEqual(status, "101")
+        op, data = self.ws_read(f); m = json.loads(data)
+        self.assertEqual((op, m["t"]), (1, "screen")); self.assertIn("w", m); self.assertIn("cy", m)
+        self.ws_send(s, {"t": "in", "d": "typed-in-xterm\r"})                          # bytes go to the pane as typed
+        deadline = time.time() + 8; seen = ""
+        while time.time() < deadline and "typed-in-xterm" not in seen:
+            op, data = self.ws_read(f)
+            if op == 1: seen = json.loads(data).get("data", "") or seen
+        self.assertIn("typed-in-xterm", seen)
+        self.assertIn("typed-in-xterm", core.run_tmux("alpha", "capture-pane", "-p", "-t", pid).stdout)
+
+    def test_terminal_websocket_guards(self):
+        shell = core.list_panes("alpha")[0]["id"]; q = f"/api/term?project=alpha&pane={urllib.parse.quote(shell)}"
+        self.assertEqual(self.ws(q, cookie="")[0], "401")                                # no login
+        self.assertEqual(self.ws(q, cookie="sid=user")[0], "403")                        # not an admin
+        self.assertEqual(self.ws(q, origin="https://evil.example")[0], "403")            # another site's page
+        self.assertEqual(self.ws(q, origin="")[0], "403")                                # no Origin: not a browser tab of ours
+        self.assertEqual(self.ws("/api/term?project=alpha&pane=%2599")[0], "400")         # unknown pane
+        self.assertEqual(self.ws("/api/term?project=nope&pane=%250")[0], "400")
+        self.assertEqual(self.ws(q)[0], "101")                                           # a plain terminal opens too
+
+    def test_ws_frames(self):
+        import io
+        payload = b"x" * 300; mask = b"\x01\x02\x03\x04"
+        masked = bytes(c ^ mask[i % 4] for i, c in enumerate(payload))
+        self.assertEqual(web._ws_recv(io.BytesIO(bytes([0x81, 0x80 | 126]) + (300).to_bytes(2, "big") + mask + masked)), (1, payload))
+        self.assertIsNone(web._ws_recv(io.BytesIO(bytes([0x81, 5]) + b"hello")))      # unmasked client frame: refused
+        self.assertIsNone(web._ws_recv(io.BytesIO(bytes([0x81, 0x80 | 127]) + (1 << 30).to_bytes(8, "big"))))  # too big
+        self.assertEqual(web._ws_frame(b"hi"), b"\x81\x02hi")
+        self.assertEqual(web.ws_accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")   # RFC 6455 example
+
+import base64, socket, urllib.parse  # noqa: E402
 
 if __name__ == "__main__":
     unittest.main()
