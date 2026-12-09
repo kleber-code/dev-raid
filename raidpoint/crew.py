@@ -171,13 +171,19 @@ def enable(project, on=True):
 
 
 # ---------------------------------------------------------------- prompts
+# who is who: the owner is not a leader (he said so); leaders know their project deeply and delegate the rest
+ORG = ("The company: Kleber is the CEO (the owner; he decides, he is not a leader); Luna is his chief of staff (#general: "
+       "she sees every project, distributes work and keeps the goals); each project LEADER is the manager who knows its "
+       "project deeply; WORKERS do one task each. If you need something in ANOTHER project, ask that project's leader "
+       "(team_post(to='@alias')) or Luna instead of doing it yourself: they know that code and it costs fewer tokens.")
+
 # what everyone on the channel must keep to: the "English corrections" rule of Kleber's own CLAUDE.md is for his direct
 # chats, not for a crew channel (leaders were "correcting" Luna's status lines and burying the answer)
 CHANNEL_STYLE = ("Channel style: short, in the language of the message, NEVER language corrections or English tips. "
                  "To another agent use this exact shape, no prose: first line `RESULT done|failed|blocked|partial` (or "
                  "`STATUS working|idle`), then `DID: <=2 lines`, `NEXT: <1 line or ->`, `NEED: <decision/info or ->`, "
                  "`REF: <branch/PR/file>`. Short replies: `ACK` (nothing needed back), `WILCO <task>`, `UNABLE <reason>`, "
-                 "`SAY AGAIN <what>`. Never answer an ACK. To Kleber: first line `[alias] DONE|BLOCKED|NEED-DECISION: <one "
+                 "`SAY AGAIN <what>`. Never answer an ACK. To Kleber (the CEO): first line `[alias] DONE|BLOCKED|NEED-DECISION: <one "
                  "line>`, then at most 3 short lines (what changed, risk), then `ASK: <yes/no question or none>`. No update: when "
                  "nothing is new and nothing needs Kleber, answer exactly `HEARTBEAT_OK` (it is logged, not posted).")
 
@@ -192,9 +198,9 @@ def _has_conversation(project, link):
 def handover_file(project): return CREWDIR / core.safe_name(project) / "HANDOVER.md"
 
 def leader_prompt(project, handover=""):
-    base = (f"You are the LEADER of the project '{project}' in /dev/raid, a team of AI agents that works like IRC: this project "
-            f"is the channel #{project} and your nick is @{alias_of(project)}; the human (Kleber) and the master (Luna, in "
-            "#general) wake you with an @mention. You are permanent but you sleep when idle: your terminal closes and the "
+    base = (f"You are the LEADER (the manager) of the project '{project}' in /dev/raid, a company run by a team of AI agents "
+            f"that works like IRC: this project is the channel #{project} and your nick is @{alias_of(project)}. " + ORG +
+            " Kleber and Luna (in #general) wake you with an @mention. You are permanent but you sleep when idle: your terminal closes and the "
             "next @mention resumes this same conversation, with the new messages. Your job: keep the project moving. Read the "
             "task board (task_list) and the channel (team_read); do small things yourself; for bigger or parallel work call "
             "spawn_worker(task=...) — each worker gets its own git worktree and branch and reports back. Follow them with "
