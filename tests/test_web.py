@@ -77,8 +77,13 @@ class Web(unittest.TestCase):
         code, hdr, raw = self.req("/")
         self.assertEqual(code, 200); self.assertIn(b"/dev/raid", raw)
         csp = dict(d.strip().split(" ", 1) for d in hdr["Content-Security-Policy"].split(";"))
-        self.assertEqual(csp["script-src"], "'self'"); self.assertEqual(csp["style-src"], "'self'")
-        self.assertEqual(csp["style-src-attr"], "'none'")                              # no style="" (only xterm's <style>)
+        self.assertEqual(csp["script-src"], "'self'"); self.assertNotIn("unsafe-inline", hdr["Content-Security-Policy"])
+        self.assertEqual(csp["frame-ancestors"], "'none'")
+        if (web.UI / web.TERM_PAGE).exists():                                          # the terminal page (xterm.js) alone
+            code, hdr, _ = self.req("/" + web.TERM_PAGE)                                 # may use inline styles, in our frame
+            csp = dict(d.strip().split(" ", 1) for d in hdr["Content-Security-Policy"].split(";"))
+            self.assertEqual((code, csp["style-src"], csp["frame-ancestors"], csp["script-src"]),
+                             (200, "'self' 'unsafe-inline'", "'self'", "'self'"))
         self.assertEqual(self.req("/manifest.webmanifest", cookie="")[0], 200)          # the install files are public
         self.assertEqual(self.req("/app.js", cookie="")[0], 302)                        # the app itself is not
 

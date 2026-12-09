@@ -25,10 +25,12 @@ KEYS = {"enter": "Enter", "esc": "Escape", "up": "Up", "down": "Down", "left": "
 MAX_TEXT = 4000
 MAX_BODY = 64_000
 MAX_UPLOAD = 8 * 1024 * 1024                     # bytes of the image itself (the JSON carries it as base64)
-# xterm.js writes its cell metrics into a <style> element, so <style> elements may be inline; style="" attributes may not
-CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
-       "style-src-attr 'none'; script-src 'self'; connect-src 'self'; "
-       "manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; "
+       "manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+# the live terminal is its own page in a frame of the app: xterm.js writes inline styles (cell metrics, 24-bit colors),
+# so only that page allows them; the app, where every agent message is shown, keeps the strict policy
+CSP_TERM = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'").replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+TERM_PAGE = "term.html"
 
 
 def settings():
@@ -311,12 +313,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *a):
         if os.environ.get("DEVRAID_WEB_LOG"): sys.stderr.write("web: " + (fmt % a) + "\n")
 
-    def _send(self, code, body=b"", ctype="application/json", extra=None):
+    def _send(self, code, body=b"", ctype="application/json", extra=None, csp=None):
         if isinstance(body, (dict, list)): body = json.dumps(body, ensure_ascii=False, default=str).encode()
         elif isinstance(body, str): body = body.encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", CSP); self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", csp or CSP); self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
         if "Cache-Control" not in (extra or {}): self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items(): self.send_header(k, v)
@@ -355,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
                      ".woff2": "font/woff2"}.get(f.suffix, mimetypes.guess_type(f.name)[0] or "application/octet-stream")
             extra = {"Service-Worker-Allowed": PREFIX + "/"} if f.name == "sw.js" else {}
             if HASHED.search(f.name): extra["Cache-Control"] = "private, max-age=31536000, immutable"
-            return self._send(200, f.read_bytes(), ctype, extra)
+            return self._send(200, f.read_bytes(), ctype, extra, CSP_TERM if f.name == TERM_PAGE else None)
         if path == "/api/term": return self._terminal(q)
         if not self._auth(True): return
         try:
