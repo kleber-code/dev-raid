@@ -477,6 +477,10 @@ def cmd_crew(a):
                 if r: print(time.strftime("%H:%M:%S"), "heartbeat round:", r, flush=True)
                 for line in crew.sync_workspaces(): print(time.strftime("%H:%M:%S"), "github:", line, flush=True)
             except Exception as e: print(time.strftime("%H:%M:%S"), "to luna:", e, flush=True)
+            try:                                                  # issues labelled `raid` and failed CI on main (every 5 min)
+                from raidpoint import review
+                for line in review.github_tick(): print(time.strftime("%H:%M:%S"), "github:", line, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "github:", e, flush=True)
             if n % 2 == 0 and any(isinstance(v, dict) and v.get("satela_app") for v in core.load_projects().values()):
                 try:                                              # #deploy: every release of every linked app (~1/min)
                     for line in satela.watch_tick(): print(time.strftime("%H:%M:%S"), "deploy:", line, flush=True)

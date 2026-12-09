@@ -465,7 +465,7 @@
   "name": "run_with_secrets"
  },
  {
-  "description": "Start a WORKER for one task (the crew's worker model chain: Claude Sonnet first, then the next one with quota), in its own git worktree; it reports back to you on the team channel and stops",
+  "description": "Start a WORKER for one task (the crew's worker model chain: Claude Sonnet first, then the next one with quota), in its own git worktree; it reports back to you on the team channel and stops. review_of=<branch>: a REVIEW worker that answers approve | changes_requested (+ a list); variants=2|3: that many workers on the same task with different hints (as asked / minimal / thorough), compared with worker_control(action='compare')",
   "inputSchema": {
    "properties": {
     "name": {
@@ -475,8 +475,14 @@
      "description": "/dev/raid project name (optional if the cwd is inside one)",
      "type": "string"
     },
+    "review_of": {
+     "type": "string"
+    },
     "task": {
      "type": "string"
+    },
+    "variants": {
+     "type": "integer"
     }
    },
    "required": [
@@ -487,10 +493,13 @@
   "name": "spawn_worker"
  },
  {
-  "description": "Control your workers: action='steer' (worker, text: a correction typed into it), 'stop' (worker: interrupt and finish it), 'results' (the last typed results: status, summary, branch, model)",
+  "description": "Control your workers: action='steer' (worker, text: a correction typed into it), 'stop' (worker: interrupt and finish it), 'results' (the last typed results: status, summary, branch, model, report, diffstat), 'compare' (group: the variants side by side), 'pick' (group, worker: the winning variant letter/worker/branch; the others stop and lose their worktrees, branches stay)",
   "inputSchema": {
    "properties": {
     "action": {
+     "type": "string"
+    },
+    "group": {
      "type": "string"
     },
     "limit": {
@@ -762,5 +771,56 @@
    "type": "object"
   },
   "name": "crew_overview"
+ },
+ {
+  "description": "WORKERS: report your task (this is your result; your terminal closes after it). status done|partial|failed|blocked, result (what you did, at most 6 lines), evidence (tests run, commands, links), verdict (review workers: approve | changes_requested, with changes = the list), next (what is left). The project's checks run first when status=done; a failing check comes back to you to fix",
+  "inputSchema": {
+   "properties": {
+    "changes": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "evidence": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "next": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "result": {
+     "type": "string"
+    },
+    "status": {
+     "enum": [
+      "done",
+      "partial",
+      "failed",
+      "blocked"
+     ],
+     "type": "string"
+    },
+    "verdict": {
+     "enum": [
+      "approve",
+      "changes_requested"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "status",
+    "result"
+   ],
+   "type": "object"
+  },
+  "name": "task_report"
  }
 ]

@@ -182,9 +182,8 @@ def t_team_post(a):
     targets = [x for x in targets if not (x == p and me == crew.LEADER)]        # a leader never wakes itself
     if me.startswith(crew.WORKER_PREFIX) and me in crew.roster().get(p, {}):  # a worker's report is its typed result
         if not text.strip(): raise ValueError("empty message")
-        st = "failed" if text.strip().upper().startswith(("FAILED", "BLOCKED")) else "completed"
-        r = crew.finish_worker(p, me, st, text, kill=True)
-        return {"result": r["status"] if r else "recorded", "note": "your result reached your leader; your work is done"}
+        from . import review                                                  # the old DONE:/FAILED: text (task_report is the typed one)
+        return review.on_report(p, me, review.from_text(text))
     if to.lstrip("@").lower() in (*crew.MASTERS, "master") and me not in crew.MASTERS:    # an agent writes to Luna: she gets it
         nick = f"@{crew.alias_of(p)}" if me == crew.LEADER else me
         return {"luna": crew.to_master(p, text, frm=nick),
@@ -305,6 +304,10 @@ def t_spawn_worker(a):
     from . import crew
     p = _proj(a); me = core.whoami(p)
     if me.startswith(crew.WORKER_PREFIX): raise ValueError("workers cannot start workers (ask your leader)")
+    if a.get("variants"): return crew.spawn_variants(p, a.get("task", ""), a["variants"], me)
+    if a.get("review_of"):
+        return crew.spawn_worker(p, a.get("task", "") or f"review {a['review_of']}", a.get("name", "") or "review", me,
+                                 kind="review", review_of=str(a["review_of"]))
     return crew.spawn_worker(p, a.get("task", ""), a.get("name", ""), me)
 
 def t_worker_control(a):
@@ -315,7 +318,17 @@ def t_worker_control(a):
     if act == "steer": return crew.steer(p, name, a.get("text", ""))
     if act == "stop": return crew.stop(p, name, a.get("text") or f"stopped by {me}")
     if act == "results": return crew.results(p)[-int(a.get("limit", 10)):]
-    raise ValueError("action must be steer, stop or results")
+    from . import review
+    if act == "compare": return review.compare(a.get("group", ""))
+    if act == "pick": return review.pick(a.get("group", ""), name or a.get("text", ""), me)
+    raise ValueError("action must be steer, stop, results, compare or pick")
+
+def t_task_report(a):
+    from . import crew, review
+    p = _proj(a); me = core.whoami(p)
+    if not (me.startswith(crew.WORKER_PREFIX) and me in crew.roster().get(p, {})):
+        raise ValueError("only a running worker reports its task (leaders use task_finish)")
+    return review.on_report(p, me, review.normalize(a))
 
 def t_request_privilege(a):
     from . import crew
@@ -344,12 +357,18 @@ def t_crew_overview(a):
 
 TOOLS.update({
     "spawn_worker": ("Start a WORKER for one task (the crew's worker model chain: Claude Sonnet first, then the next one with "
-                     "quota), in its own git worktree; it reports back to you on the team channel and stops",
-                     _s({"task": {"type": "string"}, "name": {"type": "string"}}, ["task"]), t_spawn_worker),
+                     "quota), in its own git worktree; it reports back to you on the team channel and stops. "
+                     "review_of=<branch>: a REVIEW worker that answers approve | changes_requested (+ a list); "
+                     "variants=2|3: that many workers on the same task with different hints (as asked / minimal / "
+                     "thorough), compared with worker_control(action='compare')",
+                     _s({"task": {"type": "string"}, "name": {"type": "string"}, "review_of": {"type": "string"},
+                         "variants": {"type": "integer"}}, ["task"]), t_spawn_worker),
     "worker_control": ("Control your workers: action='steer' (worker, text: a correction typed into it), 'stop' (worker: "
-                       "interrupt and finish it), 'results' (the last typed results: status, summary, branch, model)",
+                       "interrupt and finish it), 'results' (the last typed results: status, summary, branch, model, "
+                       "report, diffstat), 'compare' (group: the variants side by side), 'pick' (group, worker: the "
+                       "winning variant letter/worker/branch; the others stop and lose their worktrees, branches stay)",
                        _s({"action": {"type": "string"}, "worker": {"type": "string"}, "text": {"type": "string"},
-                           "limit": {"type": "integer"}}, ["action"]), t_worker_control),
+                           "limit": {"type": "integer"}, "group": {"type": "string"}}, ["action"]), t_worker_control),
     "request_privilege": ("Ask Kleber for a PRIVILEGED worker on his PC (his files, games/mods, privileged SSH) for one task; "
                           "it runs only after he answers /allow, and the permission ends with that worker. folder= optional "
                           "PC folder", _s({"task": {"type": "string"}, "why": {"type": "string"}, "folder": {"type": "string"}},
@@ -370,6 +389,15 @@ TOOLS.update({
 
 from . import satela as _satela          # Satela PaaS tools (satela_*): the agents' only way into production
 TOOLS.update(_satela.catalog())
+
+TOOLS["task_report"] = (
+    "WORKERS: report your task (this is your result; your terminal closes after it). status done|partial|failed|blocked, "
+    "result (what you did, at most 6 lines), evidence (tests run, commands, links), verdict (review workers: approve | "
+    "changes_requested, with changes = the list), next (what is left). The project's checks run first when status=done; "
+    "a failing check comes back to you to fix",
+    _s({"status": {"type": "string", "enum": ["done", "partial", "failed", "blocked"]}, "result": {"type": "string"},
+        "evidence": {"type": "array", "items": {"type": "string"}}, "verdict": {"type": "string", "enum": ["approve", "changes_requested"]},
+        "changes": {"type": "array", "items": {"type": "string"}}, "next": {"type": "string"}}, ["status", "result"]), t_task_report)
 
 
 def mcp_dispatch(m, allow=None, plugin_host=None, instructions=MCP_INSTRUCTIONS):

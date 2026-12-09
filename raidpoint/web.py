@@ -195,6 +195,8 @@ def _night_cmd(p, agent):
     return core._q([sys.executable, str(core.APP_ROOT / "bin" / "raidpoint"), "work", p, "--agent", agent, "--parallel", "2"])
 
 def act(path, b):
+    from . import review                                                        # diff comments, variants, notifications
+    if path in review.WEB_POST: return review.web_post(path, b, _proj)
     p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload", "/api/transcribe") else None
     if path == "/api/send":
         text = str(b.get("text", "")).strip()[:MAX_TEXT]
@@ -487,6 +489,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not app or not satela.ID_RE.match(q.get("release", "")): raise ValueError("bad release")
                 info, text = satela.deploy_log(app, q["release"], p, tail=100_000)
                 return self._send(200, {"info": info, "text": text})
+            from . import review                                                    # diff, compare, notifications
+            if path in review.WEB_GET: return self._send(200, review.web_get(path, q, _proj))
             return self._send(404, {"error": "not found"})
         except ValueError as e: return self._send(400, {"error": str(e)})
         except Exception as e: return self._send(500, {"error": str(e)[:300]})
@@ -600,6 +604,8 @@ def main(argv):
     port = None; no_auth = "--no-auth" in argv
     if "--port" in argv: port = int(argv[argv.index("--port") + 1])
     srv = make_server(port, no_auth)
+    from . import review
+    review.start_push_thread()                                                  # Web Push when something waits for you
     print(f"/dev/raid web panel on http://127.0.0.1:{srv.server_port}{PREFIX}/" + ("  (NO AUTH: this machine only)" if no_auth else
           "  (Satela login; publish it with Caddy: dashboard.satela.com.br/raid/* -> this port)"), flush=True)
     try: srv.serve_forever()
