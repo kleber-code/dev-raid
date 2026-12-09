@@ -207,9 +207,20 @@ def watch_tick():
     for proj, p in core.load_projects().items():
         slug = isinstance(p, dict) and p.get("satela_app")
         if not slug: continue
+        err_key = f"_err:{slug}"
+        last_err = seen.get(err_key) or {}
+        if last_err.get("until", 0) > time.time(): continue                     # a broken link is retried every 6 h, not every minute
         try: rs = releases(slug, proj)
         except SatelaError as e:
-            did.append(f"{slug}: {e}"); continue
+            msg = str(e)
+            if "not_found" in msg or "não encontrado" in msg.lower() or "API key" in msg:
+                if last_err.get("msg") != msg:                                   # tell the people once
+                    core.team_post(proj, "satela", core.HUMAN, f"The Satela app '{slug}' is not reachable with this "
+                                   f"project's key ({msg[:160]}). Add the company's key (satela_key) or relink with "
+                                   "`raidpoint satela link`. Checking again every 6 h.", kind="satela")
+                seen[err_key] = {"msg": msg, "until": time.time() + 6 * 3600}
+            did.append(f"{slug}: {msg}"); continue
+        seen.pop(err_key, None)
         known = seen.get(slug)
         if isinstance(known, list): known = {i: None for i in known}            # old format: ids only
         states = {r["id"]: r.get("estado") for r in rs if r.get("id")}

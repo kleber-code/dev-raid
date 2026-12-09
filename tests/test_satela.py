@@ -107,6 +107,14 @@ class T(unittest.TestCase):
         self.assertEqual([p for p, _ in STATE["posts"]], ["/apps/loja/redeploy", "/apps/loja/rollback"])
         self.assertIn("error", self.call("satela_logs", app="BAD SLUG"))
 
+    def test_a_broken_app_link_is_told_once_not_every_minute(self):
+        satela.link("shop", "ghost")
+        old = satela.releases; self.addCleanup(setattr, satela, "releases", old)
+        satela.releases = lambda slug, proj=None: (_ for _ in ()).throw(satela.SatelaError("App não encontrado. [not_found]"))
+        self.assertEqual(len(satela.watch_tick()), 1)
+        self.assertIn("not reachable", core.team_read("shop")[-1]["text"]); n = len(core.team_read("shop"))
+        self.assertEqual(satela.watch_tick(), []); self.assertEqual(len(core.team_read("shop")), n)      # quiet for 6 h
+
     def test_watcher_turns_only_new_failures_into_tasks(self):
         satela.link("shop", "loja")
         STATE["releases"].insert(0, {"id": "r0", "versao": "old0000", "estado": "falhou", "mensagem": "old failure"})
