@@ -443,7 +443,10 @@ def relay_reply(project, text, source=""):
     st = _state(project); turn = st.get("turn") or {}
     if not text or turn.get("relayed"): return ""
     since = turn.get("since", 0)
-    if any(m["from"] == LEADER and m.get("kind") != "reply" for m in core.team_read(project, since=since, limit=50)):
+    spoke = any(m["from"] == LEADER and m.get("kind") != "reply" for m in core.team_read(project, since=since, limit=50))
+    spoke = spoke or any(m["from"] == f"@{alias_of(project)}" and m.get("kind") != "reply"      # it already wrote to Suna
+                         for m in core.team_read(GENERAL, since=since, limit=50))
+    if spoke:
         turn["relayed"] = True; st["turn"] = turn; _save_state(project, st); return ""   # it already spoke on the channel
     text = text[:3500]
     core.team_post(project, LEADER, "all", text, kind="reply")
