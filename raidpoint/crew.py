@@ -1289,7 +1289,7 @@ def node_start(req, folders):
     else: cmd, keys = base, True
     core.pretrust(folder, cmd)
     sess = f"priv-{req['id']}"
-    r = core.tmux_local("new-session", "-d", "-s", sess, "-c", folder, core.agent_shell_cmd(cmd))
+    r = core.tmux_local("new-session", "-d", "-s", sess, "-c", folder, core.agent_shell_cmd(cmd, folder))
     if r.returncode != 0: raise RuntimeError((r.stderr or "tmux failed").strip()[-200:])
     if keys:
         time.sleep(3); core.tmux_local("send-keys", "-t", f"={sess}:", "-l", "--", prompt); core.tmux_local("send-keys", "-t", f"={sess}:", "Enter")
@@ -1317,7 +1317,7 @@ def node_start_super(req):
     else: cmd, keys = base, True
     core.pretrust(folder, cmd)
     sess = f"super-{req['target']}-{req['id']}"
-    r = core.tmux_local("new-session", "-d", "-s", sess, "-c", folder, core.agent_shell_cmd(cmd))
+    r = core.tmux_local("new-session", "-d", "-s", sess, "-c", folder, core.agent_shell_cmd(cmd, folder))
     if r.returncode != 0: raise RuntimeError((r.stderr or "tmux failed").strip()[-200:])
     if keys:
         time.sleep(3); core.tmux_local("send-keys", "-t", f"={sess}:", "-l", "--", prompt); core.tmux_local("send-keys", "-t", f"={sess}:", "Enter")

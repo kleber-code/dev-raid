@@ -483,11 +483,12 @@ def pretrust(folder, cmd):
     except Exception:
         pass                                                     # never block opening the agent
 
-def agent_shell_cmd(cmd):
+def agent_shell_cmd(cmd, cwd=None):
     """Run cmd inside an interactive login shell so the user's PATH (~/.local/bin, nvm, etc.)
     is loaded even when the tmux server was started from a desktop launcher with a minimal PATH.
     When the agent exits (or isn't installed), the pane drops into a shell instead of vanishing."""
     sh = '"${SHELL:-/bin/sh}"'
+    if cwd: cmd = f"cd {shlex.quote(str(cwd))} && {cmd}"      # a .bashrc that cd's elsewhere must not move the agent
     return f"{sh} -lic {shlex.quote(cmd)}; exec {sh} -l"
 
 def spawn_pane(project, title, cmd="", worktree=False, layout="tiled", cwd=None):
@@ -499,7 +500,7 @@ def spawn_pane(project, title, cmd="", worktree=False, layout="tiled", cwd=None)
     a = ["split-window", "-t", tgt(project), "-P", "-F", "#{pane_id}"] + (["-c", d] if d else [])
     if cmd:
         if not load_projects().get(project, {}).get("host"): pretrust(d, cmd)
-        a.append(agent_shell_cmd(cmd))
+        a.append(agent_shell_cmd(cmd, d))
     r = run_tmux(project, *a)
     pid = r.stdout.strip()
     if not pid: return None, d, (r.stderr or "tmux did not create the pane").strip()[-200:]
@@ -537,7 +538,7 @@ def up(names=None, everything=False, bare=False):
         d = os.path.expanduser(p.get("dir") or "~")
         if not os.path.isdir(d): out.append((n, f"skipped: folder not found ({d})")); continue
         first = startup_cmd(n, st[0]) if st else None
-        a = ["new-session", "-d", "-s", sess(n), "-c", d] + ([agent_shell_cmd(first[1])] if first and first[1] else [])
+        a = ["new-session", "-d", "-s", sess(n), "-c", d] + ([agent_shell_cmd(first[1], d)] if first and first[1] else [])
         r = tmux_local(*a)
         if r.returncode != 0: out.append((n, "failed: " + (r.stderr or "tmux").strip()[-160:])); continue
         if first: tmux_local("select-pane", "-t", tgt(n), "-T", first[0])
