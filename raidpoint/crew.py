@@ -703,7 +703,8 @@ def ask_master(text, who=core.HUMAN):
     if not m: return "posted to #general (Suna is not connected yet: [crew] master)"
     try:
         from . import orchestrator
-        reply = orchestrator.get_provider().send(f"[{who} in #general] {text}\n\n{master_briefing()}")
+        brief = f"\n\n{master_briefing()}" if cfg().get("briefing", True) else ""    # off once Suna has the hub tools
+        reply = orchestrator.get_provider().send(f"[{who} in #main] {text}{brief}")
     except Exception as e:
         return f"Suna did not answer: {str(e)[:160]}"
     core.team_post(GENERAL, "suna", who, reply, kind="master")
@@ -734,6 +735,7 @@ PRIV_STATES = ("pending", "allowed", "denied", "running", "done")
 def is_human():
     """True when the caller is a person, not an agent: outside tmux, or in a pane that is not an agent's. An agent that
     runs `raidpoint crew say /allow` from its own shell is still an agent (its TMUX_PANE is an agent pane)."""
+    if core.CALLER.get(): return False                       # the hub acting for Suna (or any server for an agent)
     pid = os.environ.get("TMUX_PANE")
     if not pid: return True
     for proj in core.load_projects():

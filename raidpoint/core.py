@@ -58,10 +58,12 @@ CONFIG_DEFAULT = {
     "satela": {"url": "https://api.satela.com.br/manage/v1", "key": ""},
     # the crew (raidpoint/crew.py): yolo = agents start without permission prompts; the model chains (leader / worker /
     # thinker = ["provider:model", ...]) can be set here by hand, the defaults are in crew.DEFAULT_CHAINS
-    "crew": {"yolo": False, "master": ""},   # master = "orchestrator": #general goes to the orchestrator provider (Suna)
+    "crew": {"yolo": False, "master": "", "briefing": True},  # briefing: paste the crew status into every #main message   # master = "orchestrator": #general goes to the orchestrator provider (Suna)
     # the PC node (raidpoint node): the hub it lends privileged workers to (an ssh alias) and, by hand, the folders those
     # workers may use: folders = ["~/Games", "~/Projects/varredura"] (default: your home)
     "node": {"hub": ""},
+    # the hub API for Suna (raidpoint/hub.py): it listens on the Docker bridge address only
+    "hub": {"host": "10.0.0.1", "port": 8116},
     # GTK format: "<Alt>d", "<Control><Shift>p"...  ("" disables)
     "keys": {
         "palette": "<Alt>d", "settings": "<Alt>comma", "changes": "<Alt>g",
@@ -742,9 +744,13 @@ def register_agent(project, pid, name, role="", by=""):
         d.setdefault(project, {})[pid] = {"name": name, "role": role[:ROLE_MAX], "by": by, "ts": time.time()}
         write_json_atomic(LIVE, d)
 
+import contextvars as _cv
+CALLER = _cv.ContextVar("devraid_caller", default=None)     # set by servers that act for someone (the hub: "suna")
+
 def whoami(project=None):
     """the name of the agent calling a tool: MCP servers and `raidpoint agent` run inside the agent's tmux pane, so
-    $TMUX_PANE says which pane it is. Outside a pane (the human's CLI, the app) it is the human."""
+    $TMUX_PANE says which pane it is. A server acting for someone sets CALLER. Otherwise it is the human."""
+    if CALLER.get(): return CALLER.get()
     pid = os.environ.get("TMUX_PANE")
     if not pid: return HUMAN
     if project:

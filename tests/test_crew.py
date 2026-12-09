@@ -288,5 +288,34 @@ class Crew(unittest.TestCase):
         self.assertEqual(crew.relay_from_screen("demo2"), "relayed (screen)")
         self.assertIn("the answer is 42", core.team_read("demo2")[-1]["text"])
 
+    def test_hub_api_for_suna(self):
+        import threading, urllib.request, urllib.error
+        from raidpoint import hub
+        crew.set_alias("scm", "demo")
+        old_get = core.secret_get; self.addCleanup(setattr, core, "secret_get", old_get)
+        core.secret_get = lambda p, n: "hub-secret" if (p, n) == hub.TOKEN else None
+        srv = hub.make_server("127.0.0.1", 0); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        url = f"http://127.0.0.1:{srv.server_port}/mcp"
+        def rpc(method, params=None, tok="hub-secret"):
+            req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode(),
+                                         headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r: return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e: return e.code, {}
+        self.assertEqual(rpc("tools/list", tok="wrong")[0], 401)
+        code, j = rpc("tools/list"); names = {t["name"] for t in j["result"]["tools"]}
+        self.assertEqual(names, hub.HUB_TOOLS & names); self.assertIn("crew_status", names)
+        self.assertFalse({"spawn_agent", "run_with_secrets", "send_message", "request_privilege", "spawn_worker"} & names)
+        code, j = rpc("tools/call", {"name": "spawn_agent", "arguments": {"project": "demo", "agent": "x"}})
+        self.assertTrue(j["result"]["isError"])                                     # not hers
+        code, j = rpc("tools/call", {"name": "team_post", "arguments": {"project": "demo", "to": "@scm", "text": "run the tests"}})
+        self.assertFalse(j["result"]["isError"], j); time.sleep(1)
+        self.assertEqual(crew.inbox("demo")[-1]["from"], "suna")                    # she woke the leader, as suna
+        with self.assertRaises(ValueError): hub.make_server("0.0.0.0", 0)          # never on every interface
+        token = core.CALLER.set("suna")
+        try: self.assertFalse(crew.is_human())                                      # the hub can never /allow
+        finally: core.CALLER.reset(token)
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@
   raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
   raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
   raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
+  raidpoint hub serve | token | service install   crew tools for Suna over HTTP (Docker bridge only, Bearer token)
   raidpoint node run [--hub <ssh alias>] [--once] | report <id> <text> | service install --hub <alias>
                                  the PC node: privileged workers for the hub's leaders, only after /allow
   raidpoint crew status | say @alias <msg> | alias <alias> <project> | inbox|sleep @alias | on|off|up <project> | watch | lock|unlock <provider>
@@ -1020,6 +1021,9 @@ def main():
     elif c == "tui":
         from raidpoint import tui
         tui.launch()
+    elif c == "hub":
+        from raidpoint import hub
+        hub.main(a[1:])
     elif c == "node":
         try: cmd_node(a[1:])
         except KeyboardInterrupt: pass
