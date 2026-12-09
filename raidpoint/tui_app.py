@@ -7,7 +7,7 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
+from textual.screen import ModalScreen, Screen
 from textual.widgets import (Button, ContentSwitcher, DataTable, Footer, Header, Input, Label, OptionList, RichLog, Static,
                              Tree)
 
@@ -26,23 +26,110 @@ def _raidpoint_cmd(*args):
 
 
 # ---------------------------------------------------------------- a live agent screen
-TMUX_KEYS = {"enter": "Enter", "tab": "Tab", "backspace": "BSpace", "escape": "Escape", "delete": "DC", "up": "Up",
+TMUX_KEYS = {**{f"f{i}": f"F{i}" for i in range(1, 13)}, "insert": "IC", "enter": "Enter", "tab": "Tab", "backspace": "BSpace", "escape": "Escape", "delete": "DC", "up": "Up",
              "down": "Down", "left": "Left", "right": "Right", "home": "Home", "end": "End", "pageup": "PPage",
              "pagedown": "NPage", "shift+tab": "BTab", "space": "Space"}
 LEAVE_TYPING = ("ctrl+right_square_bracket", "ctrl+]")
 
 
 class PaneView(Static, can_focus=True):
+    def on_click(self, e):
+        if e.chain >= 2 and not isinstance(self.screen, AgentScreen): self.app.open_agent_screen(self.pid)
+
     """one agent's screen, refreshed live from tmux (capture-pane, with colors). Enter: full screen; t: type into it."""
-    def __init__(self, pid, title):
-        super().__init__(id=f"pv{pid.lstrip('%')}"); self.pid, self.title_ = pid, title; self.border_title = title
+    def __init__(self, pid, title, id=None):
+        super().__init__(id=id or f"pv{pid.lstrip('%')}"); self.pid, self.title_ = pid, title; self.border_title = title
 
     def show(self, raw):
         h = max(1, self.size.height); w = max(10, self.size.width)
         lines = raw.rstrip("\n").split("\n")
         while lines and not lines[-1].strip(): lines.pop()                # the empty bottom of a short screen
         t = Text.from_ansi("\n".join(lines[-h:])); t.no_wrap = True; t.overflow = "crop"
-        self.update(t)
+        self.last = t; self.update(t)
+
+
+def send_key(p, pid, e):
+    """one Textual key event -> the same key in the tmux pane"""
+    if e.character and e.is_printable and e.key not in TMUX_KEYS:
+        core.run_tmux(p, "send-keys", "-t", pid, "-l", "--", e.character)
+    elif e.key in TMUX_KEYS:
+        core.run_tmux(p, "send-keys", "-t", pid, TMUX_KEYS[e.key])
+    elif e.key.startswith("ctrl+") and len(e.key) == 6:
+        core.run_tmux(p, "send-keys", "-t", pid, "C-" + e.key[-1])
+    elif e.key.startswith(("alt+", "meta+")) and e.character:
+        core.run_tmux(p, "send-keys", "-t", pid, "M-" + e.key.split("+", 1)[1])
+
+
+class AgentScreen(Screen):
+    """one agent full screen, inside the TUI (no tmux to learn): every key goes to the agent; Esc twice, Ctrl+] or a tap
+    on the top bar comes back. While open, the agent's tmux window is sized to this screen (so it redraws to fit a phone)
+    and its pane zoomed; both are undone on the way out."""
+    CSS = """
+    AgentScreen { background: #11111b; }
+    #abar { height: 1; background: $accent; color: $background; text-style: bold; padding: 0 1; }
+    #aview { height: 1fr; border: none; padding: 0; background: #11111b; }
+    """
+    def __init__(self, project, pid, title):
+        super().__init__(); self.project, self.pid, self.title_ = project, pid, title
+        self._esc = None; self._win = None; self._zoomed = False
+
+    def compose(self):
+        yield Static(Text.assemble(("◀ Back", "bold"), "  (Esc twice · tap here)   ", (self.title_, "bold"),
+                                   "   everything you type goes to the agent"), id="abar")
+        yield PaneView(self.pid, self.title_, id="aview")
+
+    def on_mount(self):
+        info = core.run_tmux(self.project, "display-message", "-p", "-t", self.pid, "#{window_id} #{window_zoomed_flag} #{window_panes}").stdout.split()
+        if len(info) == 3:
+            self._win = info[0]
+            if info[1] == "0" and info[2] != "1":
+                core.run_tmux(self.project, "resize-pane", "-Z", "-t", self.pid); self._zoomed = True
+        self.call_after_refresh(self._fit)
+        self.set_interval(0.25, self.refresh_screen)
+        self.query_one("#aview").focus()
+
+    def _fit(self):
+        v = self.query_one("#aview", PaneView)
+        w, h = v.size.width, v.size.height
+        if self._win and w > 10 and h > 3:
+            core.run_tmux(self.project, "resize-window", "-t", self._win, "-x", str(w), "-y", str(h))
+        self.refresh_screen()
+
+    def on_resize(self, e): self.call_after_refresh(self._fit)
+
+    @work(thread=True, exclusive=True, group="agent-screen")
+    def refresh_screen(self):
+        raw = core.run_tmux(self.project, "capture-pane", "-p", "-e", "-t", self.pid).stdout
+        if self.is_attached: self.app.call_from_thread(self.query_one("#aview", PaneView).show, raw)
+
+    def back(self):
+        if self._esc: self._esc.stop(); self._esc = None
+        p = self.project
+        if self._zoomed and core.run_tmux(p, "display-message", "-p", "-t", self.pid, "#{window_zoomed_flag}").stdout.strip() == "1":
+            core.run_tmux(p, "resize-pane", "-Z", "-t", self.pid)
+        if self._win:                                              # give the window back to the other clients' size
+            core.run_tmux(p, "resize-window", "-t", self._win, "-A")         # (this sets window-size to manual...)
+            core.run_tmux(p, "set-window-option", "-t", self._win, "-u", "window-size")   # (...so unset it after)
+        self.app.pop_screen()
+
+    def _send_esc(self):
+        self._esc = None; core.run_tmux(self.project, "send-keys", "-t", self.pid, "Escape"); self.refresh_screen()
+
+    def on_key(self, e):
+        e.stop(); e.prevent_default()
+        if e.key in LEAVE_TYPING: return self.back()
+        if e.key == "escape":                                      # Esc twice = back; once = Esc to the agent
+            if self._esc: return self.back()
+            self._esc = self.set_timer(0.4, self._send_esc); return
+        if self._esc: self._esc.stop(); self._send_esc()
+        send_key(self.project, self.pid, e)
+        self.set_timer(0.05, self.refresh_screen)
+
+    def on_paste(self, e):
+        e.stop(); core.run_tmux(self.project, "send-keys", "-t", self.pid, "-l", "--", e.text); self.refresh_screen()
+
+    def on_click(self, e):
+        if e.widget is not None and getattr(e.widget, "id", None) == "abar": self.back()
 
 
 # ---------------------------------------------------------------- dialogs
@@ -190,7 +277,7 @@ class Raid(App):
                     with Vertical(id="agents"):
                         yield Static("", id="empty-agents")
                         yield Container(id="agents-grid")
-                        yield Static("←↑↓→ choose · Enter full screen · t type into it (Ctrl+] stops) · x close", id="agents-hint")
+                        yield Static("←↑↓→ choose · Enter (or double tap) opens the agent · x close", id="agents-hint")
                     with Vertical(id="tasks"):
                         yield Static(id="night")
                         yield Static("", id="empty-tasks")
@@ -310,8 +397,13 @@ class Raid(App):
                 if v.pid == had_focus: self.call_after_refresh(v.focus)
         self.live()
 
+    def open_agent_screen(self, pid):
+        pn = next((x for x in self.d.get("panes", []) if x["id"] == pid), None)
+        self.push_screen(AgentScreen(self.proj, pid, pn["title"] if pn else pid))
+
     def live(self):
         """refresh the visible agent screens (capture-pane in a thread, ~1.4 times a second)"""
+        if isinstance(self.screen, AgentScreen): return
         if self.section != "agents" or not self.proj or not self.d.get("panes"): return
         self._capture(self.proj, [v.pid for v in self.query(PaneView)])
 
@@ -332,13 +424,7 @@ class Raid(App):
         """type mode: every key goes to the agent's pane; Ctrl+] gives the keyboard back"""
         if e.key in LEAVE_TYPING:
             self._stop_typing(); return
-        p, pid = self.proj, self._typing
-        if e.character and e.is_printable and e.key not in TMUX_KEYS:
-            core.run_tmux(p, "send-keys", "-t", pid, "-l", "--", e.character)
-        elif e.key in TMUX_KEYS:
-            core.run_tmux(p, "send-keys", "-t", pid, TMUX_KEYS[e.key])
-        elif e.key.startswith("ctrl+") and len(e.key) == 6:
-            core.run_tmux(p, "send-keys", "-t", pid, "C-" + e.key[-1])
+        send_key(self.proj, self._typing, e)
         self.set_timer(0.08, self.live)
 
     def _stop_typing(self):
@@ -480,7 +566,7 @@ class Raid(App):
             e.stop(); e.prevent_default()
             views = list(self.query(PaneView)); i = views.index(self.focused)
             cols = self.query_one("#agents-grid").styles.grid_size_columns or 1
-            if e.key == "enter": return self.attach(self.focused.pid)
+            if e.key == "enter": return self.open_agent_screen(self.focused.pid)
             j = {"left": i - 1, "right": i + 1, "up": i - cols, "down": i + cols}[e.key]
             if e.key == "left" and i % cols == 0: return nav.focus()       # ← from the first column: back to the sidebar
             if 0 <= j < len(views): views[j].focus()
@@ -522,11 +608,13 @@ class Raid(App):
     def focus_section(self):
         if self.section == "agents":
             views = list(self.query(PaneView))
-            if views: views[0].focus()
-            return
+            if views: return views[0].focus()
+            box = self.query_one("#agents"); box.can_focus = True; return box.focus()
         w = {"tasks": "#tasks-t", "team": "#teamin", "deploys": "#deploys-t"}[self.section]
         target = self.query_one(w)
-        if getattr(target, "display", True): target.focus()
+        if getattr(target, "display", True): return target.focus()
+        box = self.query_one(f"#{self.section}")              # nothing to focus (an empty list): the section itself,
+        box.can_focus = True; box.focus()                      # so a phone still opens it and Esc comes back
 
     def action_section(self, sec):
         self._show(self.proj, sec)

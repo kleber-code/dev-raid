@@ -120,6 +120,27 @@ class TUI(unittest.TestCase):
             self.assertFalse(app.screen.has_class("content")); self.assertIs(app.focused, nav)
         self.run_app(steps, size=(46, 30))
 
+    def test_agent_full_screen_inside_the_tui(self):
+        core.run_tmux("alpha", "split-window", "-t", core.tgt("alpha"), "printf '\\033[31mRED-TEXT\\033[0m\\n'; cat")
+        async def steps(app, pilot):
+            await pilot.pause(2.5)
+            views = list(app.query(tui_app.PaneView)); views[1].focus(); await pilot.pause(0.2)
+            await pilot.press("enter"); await pilot.pause(1.2)
+            self.assertIsInstance(app.screen, tui_app.AgentScreen)                  # no tmux: a screen of the TUI
+            v = app.screen.query_one("#aview")
+            red = [sp for sp in v.last.spans if "red" in str(sp.style) or "color(1)" in str(sp.style)]
+            self.assertTrue(red, "the agent's colors must survive")
+            win = app.screen._win
+            self.assertEqual(core.run_tmux("alpha", "show-window-options", "-t", win, "-v", "window-size").stdout.strip(), "manual")
+            await pilot.press(*"typed-here", "enter"); await pilot.pause(0.8)
+            self.assertIn("typed-here", "\n".join(l.plain for l in v.last.split("\n")))
+            await pilot.press("q"); await pilot.pause(0.3)
+            self.assertIsInstance(app.screen, tui_app.AgentScreen)                  # q goes to the agent, not quit
+            await pilot.press("escape", "escape"); await pilot.pause(0.5)           # Esc twice: back
+            self.assertNotIsInstance(app.screen, tui_app.AgentScreen)
+            self.assertNotEqual(core.run_tmux("alpha", "show-window-options", "-t", win, "-v", "window-size").stdout.strip(), "manual")
+        self.run_app(steps)
+
     def test_approvals_banner_and_answer(self):
         import json, uuid
         rid = uuid.uuid4().hex[:10]
