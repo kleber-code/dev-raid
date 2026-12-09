@@ -266,7 +266,9 @@ def act(path, b):
         try: base64.b64decode(audio[:64] + "=" * (-len(audio[:64]) % 4), validate=False)
         except Exception: raise ValueError("bad audio")
         model = (core.load_config().get("web") or {}).get("stt_model") or llm.STT_MODEL
-        return {"ok": True, "text": llm.transcribe(audio, str(b.get("lang") or "pt-BR"), model)}
+        from . import crew
+        names = [f"@{r['alias']}" for r in crew.overview()] + [r["alias"] for r in crew.overview()]
+        return {"ok": True, "text": llm.transcribe(audio, str(b.get("lang") or "pt-BR"), model, words=names)}
     if path == "/api/approve":
         r = core.answer_request(str(b.get("id", "")), bool(b.get("ok")))
         if not r: raise ValueError("that request is gone (answered or expired)")

@@ -130,7 +130,7 @@ class Web(unittest.TestCase):
         from raidpoint import llm
         seen = {}
         old = llm.transcribe; self.addCleanup(setattr, llm, "transcribe", old)
-        llm.transcribe = lambda audio, lang="pt-BR", model=None: (seen.update(lang=lang, n=len(audio), model=model), "abre o projeto scm")[1]
+        llm.transcribe = lambda audio, lang="pt-BR", model=None, words=(): (seen.update(lang=lang, n=len(audio), model=model, words=words), "abre o projeto scm")[1]
         import base64
         code, r = self.j("/api/transcribe", {"audio": base64.b64encode(b"RIFF....WAVEfmt " + b"\0" * 64).decode(), "lang": "pt-BR"})
         self.assertEqual((code, r["text"]), (200, "abre o projeto scm")); self.assertEqual(seen["lang"], "pt-BR")

@@ -243,14 +243,20 @@ def with_cache_marks(messages, model):
 
 STT_MODEL = "google/gemini-3.8-flash"
 
-def transcribe(wav_b64, lang="pt-BR", model=None, client=None):
-    """speech -> text with an audio-capable OpenRouter model (the web app's microphone). wav_b64: base64 WAV."""
+STT_WORDS = ["raid", "/dev/raid", "deploy", "redeploy", "rollback", "commit", "push", "branch", "merge", "worker", "workers",
+             "leader", "Suna", "Satela", "task", "agent", "Claude", "OpenCode", "TUI", "VPS", "@root", "@home"]
+
+def transcribe(wav_b64, lang="pt-BR", model=None, client=None, words=()):
+    """speech -> text with an audio-capable OpenRouter model (the web app's microphone). wav_b64: base64 WAV.
+    words: names the speaker may say (project aliases...), spelled as they should come out."""
     c = client or OpenRouter(model=model or STT_MODEL)
     want = {"pt-BR": "Brazilian Portuguese", "en-US": "English"}.get(lang, lang)
+    vocab = ", ".join(dict.fromkeys([*STT_WORDS, *words]))
     body = {"model": model or STT_MODEL, "temperature": 0, "max_tokens": 2000, "messages": [{"role": "user", "content": [
         {"type": "text", "text": f"Transcribe this voice message exactly as spoken (mostly {want}; keep words in other languages "
                                  "as spoken, e.g. code, names and English terms). Output ONLY the transcript: no quotes, no "
-                                 "notes. If there is no speech, output nothing."},
+                                 f"notes. If there is no speech, output nothing. Words the speaker uses (spell them exactly "
+                                 f"like this): {vocab}."},
         {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}]}]}
     with c._open("POST", "/chat/completions", body) as r:
         out = json.loads(r.read())
