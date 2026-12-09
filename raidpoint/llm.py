@@ -243,23 +243,27 @@ def with_cache_marks(messages, model):
 
 STT_MODEL = "google/gemini-3.8-flash"
 
-STT_WORDS = ["raid", "/dev/raid", "deploy", "redeploy", "rollback", "commit", "push", "branch", "merge", "worker", "workers",
-             "leader", "Suna", "Satela", "task", "agent", "Claude", "OpenCode", "TUI", "VPS", "@root", "@home"]
+STT_WORDS = ["raid", "deploy", "commit", "branch", "merge", "worker", "task"]
 
 def transcribe(wav_b64, lang="pt-BR", model=None, client=None, words=()):
     """speech -> text with an audio-capable OpenRouter model (the web app's microphone). wav_b64: base64 WAV.
-    words: names the speaker may say (project aliases...), spelled as they should come out."""
+    words: a few names the speaker may say (project aliases), spelled as they should come out. A long glossary trips
+    some providers' content filter (empty answer), so it stays short and the call is retried without it if blocked."""
     c = client or OpenRouter(model=model or STT_MODEL)
     want = {"pt-BR": "Brazilian Portuguese", "en-US": "English"}.get(lang, lang)
-    vocab = ", ".join(dict.fromkeys([*STT_WORDS, *words]))
-    body = {"model": model or STT_MODEL, "temperature": 0, "max_tokens": 2000, "messages": [{"role": "user", "content": [
-        {"type": "text", "text": f"Transcribe this voice message exactly as spoken (mostly {want}; keep words in other languages "
-                                 "as spoken, e.g. code, names and English terms). Output ONLY the transcript: no quotes, no "
-                                 f"notes. If there is no speech, output nothing. Words the speaker uses (spell them exactly "
-                                 f"like this): {vocab}."},
-        {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}]}]}
-    with c._open("POST", "/chat/completions", body) as r:
-        out = json.loads(r.read())
-    try: return (out["choices"][0]["message"]["content"] or "").strip()
-    except (KeyError, IndexError, TypeError): raise LLMError(error_text(out) or "no transcript")
+    names = [w.lstrip("@") for w in dict.fromkeys([*STT_WORDS, *words]) if w][:24]
+    def ask(glossary):
+        text = (f"Transcribe this voice message exactly as spoken (mostly {want}). Output ONLY the transcript. If there is "
+                "no speech, output nothing." + (f" Glossary: {', '.join(names)}." if glossary else ""))
+        body = {"model": model or STT_MODEL, "temperature": 0, "max_tokens": 2000, "messages": [{"role": "user", "content": [
+            {"type": "text", "text": text}, {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}]}]}
+        with c._open("POST", "/chat/completions", body) as r:
+            out = json.loads(r.read())
+        try: ch = out["choices"][0]
+        except (KeyError, IndexError, TypeError): raise LLMError(error_text(out) or "no transcript")
+        return ch.get("finish_reason"), ((ch.get("message") or {}).get("content") or "").strip()
+    why, text = ask(True)
+    if not text or why == "content_filter":
+        why, text = ask(False)                                   # blocked or empty with the glossary: try plain
+    return text
 
