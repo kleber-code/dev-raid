@@ -981,6 +981,16 @@ PATROL_MSG = ("HEARTBEAT ROUND (automatic, every {h}h). Our goal is to make mone
               "branch with a PR. Ask how things are going when a leader worked recently. At most {n} wake-ups in this round, "
               "the projects that matter most for the business first. Then tell Kleber in 3-6 lines what you started.")
 
+def usage_too_high():
+    """Kleber codes on the same Claude plan usage (5h / 7 days): autonomous work stops above [crew] max_5h (80%) or
+    max_7d (85%). Unknown usage (no status line data yet) does not block."""
+    c = cfg(); pl = core.plan_status() or {}
+    for k, lim in (("five_hour", c.get("max_5h") or 80), ("seven_day", c.get("max_7d") or 85)):
+        w = pl.get(k)
+        if isinstance(w, dict) and w.get("used_percentage") is not None and float(w["used_percentage"]) >= float(lim):
+            return f"{k} usage {w['used_percentage']:.0f}% >= {lim}%"
+    return ""
+
 def patrol(now=None):
     """[crew] autonomy = true: every patrol_hours (default 3) Luna makes her round and gives the leaders work, outside
     [crew] quiet hours ("23-7" by default, local time)"""
@@ -995,6 +1005,9 @@ def patrol(now=None):
     try: last = json.loads(_patrol_file().read_text()).get("last", 0)
     except Exception: last = 0
     if now - last < h * 3600: return ""
+    busy = usage_too_high()
+    if busy: return ""                                                # Kleber's plan usage comes first: no self-started work
+
     CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_patrol_file(), {"last": now})
     return ask_master(PATROL_MSG.format(h=int(h) if h == int(h) else h, n=int(c.get("patrol_wakes") or 3)), "crew")
 

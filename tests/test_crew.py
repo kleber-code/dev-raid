@@ -383,6 +383,10 @@ class Crew(unittest.TestCase):
         self.conf["crew"]["autonomy"] = True
         self.assertTrue(crew.patrol(noon)); self.assertIn("HEARTBEAT ROUND", sent[-1])
         self.assertEqual(crew.patrol(noon + 600), "")                                   # not again within 3h
+        core.PLAN_FILE.write_text(json.dumps({"ts": time.time(), "five_hour": {"used_percentage": 91, "resets_at": time.time() + 3600}}))
+        self.assertIn("five_hour", crew.usage_too_high())
+        self.assertEqual(crew.patrol(noon + 5 * 3600), "")                             # Kleber's usage first
+        core.PLAN_FILE.unlink()
         self.assertEqual(crew.patrol(noon + 4 * 3600 + 11 * 3600), "")                 # 03:00: quiet hours
 
     def test_worker_caps_time_budget_and_fresh_leader_context(self):
