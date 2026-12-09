@@ -748,5 +748,19 @@
    "type": "object"
   },
   "name": "satela_rollback"
+ },
+ {
+  "description": "EVERYTHING about /dev/raid on the VPS in one call (start here): each project (@alias, leader awake or asleep, workers, open tasks, last activity), the machines (VPS root node, Kleber's PC node: online?), the super agents @root/@home, model locks, Kleber's Claude plan usage and what waits for his approval. The crew runs on the VPS 24/7: Kleber's PC being off does NOT mean the crew is offline.",
+  "inputSchema": {
+   "properties": {
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "crew_overview"
  }
 ]

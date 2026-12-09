@@ -1536,3 +1536,27 @@ def node_self_update(state={"last": 0}):
     if r["status"] == "updated":
         os.execv(sys.executable, [sys.executable, *sys.argv])          # come back on the new code
     return "" if r["status"] in ("current", "skipped") else f"update: {r['status']} {r.get('msg', '')[:120]}"
+
+
+# ---------------------------------------------------------------- one call for Luna: the whole state
+def overview_for_master():
+    """what Luna needs to know before answering anything about the projects: one call, small, current"""
+    rows = overview()
+    projects = [{"alias": f"@{r['alias']}", "project": r["project"], "leader": r["leader"], "workers": r["workers"],
+                 "open_tasks": r["open"], "last_activity_min": int((time.time() - r["last_ts"]) / 60) if r["last_ts"] else None,
+                 **({"satela_app": r["app"]} if r.get("app") else {})} for r in rows if enabled(r["project"])]
+    ns = nodes()
+    st = status()
+    pl = core.plan_status() or {}
+    usage = {k: round(pl[k]["used_percentage"]) for k in ("five_hour", "seven_day")
+             if isinstance(pl.get(k), dict) and pl[k].get("used_percentage") is not None}
+    return {"crew_runs_on": "the VPS, 24/7 (independent of Kleber's PC)",
+            "projects": projects,
+            "machines": {n: {"online": v["online"], "seen_min_ago": v["seen_s"] // 60, "serves": v.get("targets", [])} for n, v in ns.items()},
+            "super_agents": [{"name": f"@{x['target']}", "is": x["what"], "machine_online": x["online"], "session": x["session"] or "none"}
+                             for x in supers()],
+            "models_now": {t: st["tiers"].get(f"{t}_now") for t in ("leader", "worker", "thinker")},
+            "locked_providers": {k: v.get("reason") for k, v in st["locks"].items()},
+            "kleber_claude_usage_pct": usage or "unknown",
+            "autonomy": {"on": bool(cfg().get("autonomy")), "paused_by_usage": usage_too_high() or None},
+            "waiting_for_kleber": {"privileges": len(privileges("pending")), "approvals": len(core.pending_requests())}}

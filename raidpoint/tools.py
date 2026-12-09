@@ -338,6 +338,10 @@ def t_crew_status(a):
     from . import crew
     return crew.status()
 
+def t_crew_overview(a):
+    from . import crew
+    return crew.overview_for_master()
+
 TOOLS.update({
     "spawn_worker": ("Start a WORKER for one task (the crew's worker model chain: Claude Sonnet first, then the next one with "
                      "quota), in its own git worktree; it reports back to you on the team channel and stops",
@@ -358,6 +362,10 @@ TOOLS.update({
               "hard bugs. Returns the answer and the model used", _s({"question": {"type": "string"}, "context": {"type": "string"}}, ["question"]), t_think),
     "crew_status": ("The crew: model chains per tier (leader/worker/thinker), which link is used now, providers locked out "
                     "of quota, and each crew project's leader and workers", _s({}), t_crew_status),
+    "crew_overview": ("EVERYTHING about /dev/raid on the VPS in one call (start here): each project (@alias, leader awake or "
+                      "asleep, workers, open tasks, last activity), the machines (VPS root node, Kleber's PC node: online?), "
+                      "the super agents @root/@home, model locks, Kleber's Claude plan usage and what waits for his approval. "
+                      "The crew runs on the VPS 24/7: Kleber's PC being off does NOT mean the crew is offline.", _s({}), t_crew_overview),
 })
 
 from . import satela as _satela          # Satela PaaS tools (satela_*): the agents' only way into production

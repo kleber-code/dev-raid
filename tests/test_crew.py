@@ -456,6 +456,21 @@ class Crew(unittest.TestCase):
         self.assertIn("rolled back to", crew.self_rollback(restart=False))
         self.assertEqual((lib / "COMMIT").read_text().strip(), "aaaaaaa")
 
+    def test_overview_for_luna_in_one_call(self):
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        core.task_add("demo", "fix the login", "human")
+        crew.node_seen("satelite", ["home", "pc"])
+        nodes = json.loads(crew.NODES.read_text()); nodes["satelite"]["ts"] -= 3600; core.write_json_atomic(crew.NODES, nodes)  # the PC is off
+        crew.node_seen("srv", ["root"])
+        o = crew.overview_for_master()
+        self.assertIn("VPS", o["crew_runs_on"])
+        self.assertEqual(o["projects"][0]["alias"], "@scm"); self.assertEqual(o["projects"][0]["open_tasks"], 1)
+        self.assertFalse(o["machines"]["satelite"]["online"]); self.assertTrue(o["machines"]["srv"]["online"])
+        self.assertEqual({x["name"] for x in o["super_agents"]}, {"@root", "@home"})
+        self.assertIn("leader", o["models_now"])
+        from raidpoint import hub
+        self.assertIn("crew_overview", hub.HUB_TOOLS)
+
     def test_feed_activity_and_overview(self):
         crew.set_alias("scm", "demo"); crew.enable("demo")
         core.team_post("demo", core.HUMAN, "@scm", "please fix the login", kind="mention")
