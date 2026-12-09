@@ -1,0 +1,137 @@
+<script>
+  // The leader working, live: its Claude Code transcript (/api/live) as a chat. Its words are messages (code blocks in
+  // monospace), every tool is a compact card (icon + one line) that opens to its detail and result, edits show a coloured
+  // diff, errors are red, a question waits for you in red. Everything is inserted as text (no HTML from the transcript).
+  import { tick } from "svelte";
+  import { S, label, projectOf, statusOf, interrupt } from "./store.svelte.js";
+  import Icon from "./Icon.svelte";
+
+  let box = $state(), atBottom = $state(true), open = $state({}), newBelow = $state(false);
+
+  const hm = ts => ts ? new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
+  const ICON = { Read: "file", Write: "edit", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", Bash: "term", Grep: "search",
+    Glob: "search", Task: "agents", Agent: "agents", WebFetch: "globe", WebSearch: "globe", TodoWrite: "list", AskUserQuestion: "ask" };
+  const iconOf = t => ICON[t] || (t.startsWith("mcp__") ? "plug" : "tool");
+
+  // rows: results folded into their tool (by ref); consecutive agent texts stacked like one sender in Discord
+  const rows = $derived.by(() => {
+    const res = new Map(), calls = new Set(), out = [];
+    for (const e of S.live.events) if (e.kind === "tool_result") res.set(e.ref, e); else if (e.ref) calls.add(e.ref);
+    let prev = null;
+    for (const e of S.live.events) {
+      if (e.kind === "tool_result") { if (!calls.has(e.ref)) out.push({ e, orphan: true, key: e.id }); continue; }
+      const head = e.kind === "user" ? true : !(prev && prev.kind !== "user" && e.ts - prev.ts < 300);
+      out.push({ e, res: res.get(e.ref), head, key: e.id });
+      prev = e;
+    }
+    return out;
+  });
+  const pending = $derived(S.pending.filter(p => p.channel === S.channel));
+  const p = $derived(projectOf(S.channel));
+  const st = $derived(statusOf(p));
+  const working = $derived(S.live.state === "working" || st === "working");
+
+  // markdown-ish: ``` fences -> code blocks; `code` and **bold** inline; the rest as text (pre-wrap keeps lists)
+  function blocks(text) {
+    const out = [], parts = String(text).split(/^```[^\n]*\n?/m);
+    parts.forEach((t, i) => {
+      if (i % 2) out.push({ code: t.replace(/\n$/, "") });
+      else if (t.trim()) out.push({ spans: inline(t.replace(/^\n+|\n+$/g, "")) });
+    });
+    return out;
+  }
+  function inline(t) {
+    return t.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).filter(Boolean).map(s =>
+      s.startsWith("`") && s.endsWith("`") && s.length > 2 ? { code: s.slice(1, -1) }
+        : s.startsWith("**") && s.endsWith("**") && s.length > 4 ? { b: s.slice(2, -2) } : { t: s });
+  }
+  const diffClass = l => l.startsWith("+++") || l.startsWith("---") ? "dh" : l.startsWith("@@") ? "da" : l.startsWith("+") ? "dp" : l.startsWith("-") ? "dm" : "";
+  const isOpen = (id, bad) => open[id] ?? !!bad;            // errors start open
+  const toggle = (id, bad) => (open[id] = !isOpen(id, bad));
+
+  function onScroll() {
+    if (!box) return;
+    atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    if (atBottom) newBelow = false;
+  }
+  function toBottom(smooth = false) { box?.scrollTo({ top: box.scrollHeight, behavior: smooth ? "smooth" : "auto" }); newBelow = false; }
+  let lastLen = 0, lastKey = "";
+  $effect(() => {
+    const n = S.live.events.length + pending.length, key = S.channel + "|" + S.live.transcript;
+    tick().then(() => {
+      if (key !== lastKey) { lastKey = key; lastLen = n; atBottom = true; toBottom(); return; }
+      if (n > lastLen) { if (atBottom || pending.length) toBottom(lastLen > 0); else newBelow = true; }
+      lastLen = n;
+    });
+  });
+</script>
+
+<div class="feed live" bind:this={box} onscroll={onScroll} role="log" aria-live="polite">
+  {#if S.live.loading}
+    <div class="feed-empty">Loading…</div>
+  {:else if !S.live.events.length && !pending.length}
+    <div class="feed-empty"><p class="feed-empty-title">@{label(S.channel)}</p>
+      <p>{S.live.state === "none" ? "This leader has no conversation yet. Write below: a message wakes it and you watch it work here." : "Nothing new in this conversation yet."}</p></div>
+  {:else}
+    {#each rows as r (r.key)}
+      {@const e = r.e}
+      {#if e.kind === "user"}
+        <div class="lv-user" class:interrupted={e.summary === "interrupted"}>
+          {#if e.summary === "interrupted"}<span class="lv-int"><Icon name="stop" size={14} /> interrupted</span>
+          {:else}<div class="card mine"><div class="card-text">{e.text}</div><time class="lv-time">{hm(e.ts)}</time></div>{/if}
+        </div>
+      {:else if e.kind === "text"}
+        <div class="lv-msg" class:head={r.head}>
+          {#if r.head}<div class="lv-head"><span class="lv-avatar">{label(S.channel).slice(0, 1).toUpperCase()}</span>
+            <span class="who leader">@{label(S.channel)}</span><time>{hm(e.ts)}</time></div>{/if}
+          <div class="lv-body">
+            {#each blocks(e.text) as b}
+              {#if b.code !== undefined}<pre class="lv-code">{b.code}</pre>
+              {:else}<p class="lv-p">{#each b.spans as s}{#if s.code !== undefined}<code>{s.code}</code>{:else if s.b}<strong>{s.b}</strong>{:else}{s.t}{/if}{/each}</p>{/if}
+            {/each}
+          </div>
+        </div>
+      {:else if e.kind === "question"}
+        <div class="lv-tool lv-question" class:answered={!!r.res}>
+          <div class="lv-qhead"><Icon name="ask" size={16} /><span>{r.res ? "asked" : "asks you"}</span></div>
+          <div class="lv-qtext">{e.text}</div>
+          {#if e.detail}<pre class="lv-detail">{e.detail}</pre>{/if}
+          {#if !r.res}<p class="lv-qhint">Answer in its terminal (Activity → @{label(S.channel)}), or write below.</p>{/if}
+        </div>
+      {:else if e.kind === "tool" || e.kind === "diff"}
+        {@const bad = r.res && !r.res.ok}
+        {@const canOpen = e.detail || r.res?.text || r.res?.detail}
+        <div class="lv-tool" class:bad class:diff={e.kind === "diff"} class:running={!r.res && working}>
+          <button class="lv-tool-row" onclick={() => canOpen && toggle(e.id, bad)} disabled={!canOpen} aria-expanded={isOpen(e.id, bad)}>
+            <span class="lv-ico"><Icon name={iconOf(e.tool)} size={15} /></span>
+            <span class="lv-sum">{e.summary}</span>
+            {#if !r.res && working}<span class="lv-spin" title="running"></span>
+            {:else if bad}<span class="badge bad">error</span>
+            {:else if r.res?.summary}<span class="lv-meta">{r.res.summary}</span>{/if}
+            {#if canOpen}<span class="lv-chev" class:open={isOpen(e.id, bad)}><Icon name="down" size={14} /></span>{/if}
+          </button>
+          {#if isOpen(e.id, bad)}
+            {#if e.kind === "diff" && e.detail}
+              <pre class="lv-diff">{#each e.detail.split("\n") as l}<span class={diffClass(l)}>{l + "\n"}</span>{/each}</pre>
+            {:else if e.detail}<pre class="lv-detail">{e.detail}</pre>{/if}
+            {#if r.res && (r.res.text || r.res.detail)}<pre class="lv-result" class:bad>{r.res.detail || r.res.text}</pre>{/if}
+          {:else if e.kind === "diff" && e.detail}
+            <pre class="lv-diff preview">{#each e.detail.split("\n").slice(2, 10) as l}<span class={diffClass(l)}>{l + "\n"}</span>{/each}</pre>
+          {/if}
+        </div>
+      {:else if r.orphan}
+        <div class="lv-tool" class:bad={!e.ok}><pre class="lv-result" class:bad={!e.ok}>{e.text}</pre></div>
+      {/if}
+    {/each}
+    {#each pending as m (m.id)}
+      <div class="lv-user"><div class="card mine pending"><div class="card-text">{m.text}</div><span class="sending">sending…</span></div></div>
+    {/each}
+  {/if}
+  {#if working}
+    <div class="lv-working"><span class="lv-dots"><i></i><i></i><i></i></span> @{label(S.channel)} is working…
+      <button class="btn small bad" onclick={() => interrupt()} title="Send Esc to the leader">Interrupt</button></div>
+  {:else if st === "waiting"}
+    <div class="lv-waiting">@{label(S.channel)} is waiting for your answer.</div>
+  {/if}
+</div>
+{#if newBelow}<button class="new-below" onclick={() => toBottom(true)}>new activity ↓</button>{/if}

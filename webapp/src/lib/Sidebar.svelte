@@ -1,12 +1,11 @@
 <script>
   // The left list: #main (Luna), every project's channel (leader state, workers, open tasks, unread), #deploy.
-  import { S, GENERAL, DEPLOY, select, unread, setTheme } from "./store.svelte.js";
+  import { S, GENERAL, DEPLOY, select, unread, setTheme, statusOf, STATUS_TEXT } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
 
   const pending = $derived(S.requests.length + S.privileges.length);
-  const leaderText = { working: "working", idle: "idle", asleep: "asleep", none: "no leader" };
   function sub(p) {
-    const bits = [leaderText[p.leader] || p.leader];
+    const bits = [STATUS_TEXT[statusOf(p)]];
     if (p.workers) bits.push(`${p.workers} worker${p.workers > 1 ? "s" : ""}`);
     if (p.open) bits.push(`${p.open} task${p.open > 1 ? "s" : ""}`);
     return bits.join(" · ");
@@ -28,12 +27,13 @@
   <div class="chan-section">Projects</div>
   {#each S.projects as p (p.project)}
     <button class="chan" class:sel={S.channel === p.project} onclick={() => select(p.project)} title={p.project}>
-      <span class="dot {p.leader}" title="leader {p.leader}"></span>
+      <span class="dot {statusOf(p)}" title="leader: {STATUS_TEXT[statusOf(p)]}"></span>
       <span class="chan-main">
         <span class="chan-name">#{p.alias}{#if p.alias !== p.project}<span class="chan-full">{p.project}</span>{/if}</span>
         <span class="chan-sub">{sub(p)}</span>
       </span>
-      {#if unread(p)}<span class="pill" title="new messages">new</span>{/if}
+      {#if statusOf(p) === "attn"}<span class="pill bad" title="needs you">!</span>
+      {:else if unread(p)}<span class="pill" title="new messages">new</span>{/if}
     </button>
   {:else}
     {#if S.loaded}<p class="side-empty">No projects yet.</p>{:else}<p class="side-empty">Loading…</p>{/if}

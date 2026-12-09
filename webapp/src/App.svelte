@@ -2,9 +2,10 @@
   // /dev/raid web app: projects on the left, the open channel's conversation in the middle (message box always at the
   // bottom), what is happening on the right; live terminals open over it. On a phone: projects → chat → activity.
   import { onMount } from "svelte";
-  import { S, GENERAL, isProject, superOf, label, projectOf, step, closeTerm, startPolling } from "./lib/store.svelte.js";
+  import { S, GENERAL, isProject, superOf, label, projectOf, step, closeTerm, startPolling, statusOf, STATUS_TEXT, setTab, interrupt } from "./lib/store.svelte.js";
   import Sidebar from "./lib/Sidebar.svelte";
   import Feed from "./lib/Feed.svelte";
+  import Live from "./lib/Live.svelte";
   import Composer from "./lib/Composer.svelte";
   import Activity from "./lib/Activity.svelte";
   import Approvals from "./lib/Approvals.svelte";
@@ -24,9 +25,12 @@
     : superOf(S.channel) ? `${superOf(S.channel).what} · ${superOf(S.channel).online ? "online" : "offline"}`
       + (superOf(S.channel).session ? ` · ${superOf(S.channel).session}` : " · no session")
     : !isProject(S.channel) ? "deploys of every app"
-    : S.activity ? `leader ${S.activity.leader.state}${S.activity.leader.model ? " · " + S.activity.leader.model : ""}`
-      + (S.activity.workers.length ? ` · ${S.activity.workers.length} workers` : "")
-    : p ? `leader ${p.leader}` : "");
+    : p ? `${STATUS_TEXT[statusOf(p)]}${S.activity?.leader.model ? " · " + S.activity.leader.model : ""}`
+      + (S.activity?.workers.length ? ` · ${S.activity.workers.length} workers` : "")
+    : "");
+  const proj = $derived(isProject(S.channel));
+  const st = $derived(p ? statusOf(p) : null);
+  const awake = $derived(!!S.activity?.leader.pane || st === "working");
   const pending = $derived(S.requests.length + S.privileges.length);
 
   function onKey(e) {
@@ -57,15 +61,22 @@
       </button>
       <div class="top-title">
         <h1>#{label(S.channel)}{#if p && p.alias !== p.project}<span class="top-full">{p.project}</span>{/if}</h1>
-        <p class="top-sub">{subtitle}</p>
+        <p class="top-sub">{#if st}<span class="dot small {st}"></span>{/if}{subtitle}</p>
       </div>
+      {#if proj}
+        <div class="tabs" role="tablist" aria-label="View">
+          <button role="tab" class="tab" class:sel={S.tab === "live"} aria-selected={S.tab === "live"} onclick={() => setTab("live")}>Live</button>
+          <button role="tab" class="tab" class:sel={S.tab === "channel"} aria-selected={S.tab === "channel"} onclick={() => setTab("channel")}>Channel</button>
+        </div>
+        {#if awake}<button class="icon-btn esc-btn" title="Interrupt the leader (Esc)" aria-label="Interrupt" onclick={() => interrupt()}><Icon name="stop" size={18} /></button>{/if}
+      {/if}
       {#if S.offline}<span class="offline" title="the server does not answer; retrying">offline</span>{/if}
       <button class="icon-btn desktop-only" title="Search (Ctrl+K)" aria-label="Search" onclick={() => (S.palette = true)}><Icon name="search" /></button>
       <button class="icon-btn act-toggle" title="Activity" aria-label="Activity"
         onclick={() => { if (matchMedia("(max-width: 759px)").matches) S.view = "activity"; else S.drawer = !S.drawer; }}><Icon name="pulse" /></button>
     </header>
     <Approvals />
-    <Feed />
+    {#if proj && S.tab === "live"}<Live />{:else}<Feed />{/if}
     <Composer />
   </main>
 
