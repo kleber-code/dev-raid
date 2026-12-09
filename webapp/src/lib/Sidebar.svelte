@@ -44,6 +44,18 @@
     <span class="dot deploy"></span>
     <span class="chan-main"><span class="chan-name">#deploy</span><span class="chan-sub">every deploy of every app</span></span>
   </button>
+
+  <div class="chan-section">Super agents</div>
+  {#each S.supers as x (x.channel)}
+    <button class="chan" class:sel={S.channel === x.channel} onclick={() => select(x.channel)} title={x.what}>
+      <span class="dot {x.session === 'running' ? 'working' : x.online ? 'idle' : 'none'}"></span>
+      <span class="chan-main">
+        <span class="chan-name">#{x.target}</span>
+        <span class="chan-sub">{x.what} · {x.online ? "online" : "offline"}{x.session === "running" ? " · running" : x.session === "pending" ? " · waiting /allow" : ""}</span>
+      </span>
+      {#if x.session === "pending"}<span class="pill warn">allow?</span>{/if}
+    </button>
+  {/each}
 </nav>
 
 <div class="side-foot">

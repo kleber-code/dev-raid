@@ -2,7 +2,7 @@
   // /dev/raid web app: projects on the left, the open channel's conversation in the middle (message box always at the
   // bottom), what is happening on the right; live terminals open over it. On a phone: projects → chat → activity.
   import { onMount } from "svelte";
-  import { S, GENERAL, isProject, label, projectOf, step, closeTerm, startPolling } from "./lib/store.svelte.js";
+  import { S, GENERAL, isProject, superOf, label, projectOf, step, closeTerm, startPolling } from "./lib/store.svelte.js";
   import Sidebar from "./lib/Sidebar.svelte";
   import Feed from "./lib/Feed.svelte";
   import Composer from "./lib/Composer.svelte";
@@ -21,6 +21,8 @@
 
   const p = $derived(projectOf(S.channel));
   const subtitle = $derived(S.channel === GENERAL ? "Suna · the master"
+    : superOf(S.channel) ? `${superOf(S.channel).what} · ${superOf(S.channel).online ? "online" : "offline"}`
+      + (superOf(S.channel).session ? ` · ${superOf(S.channel).session}` : " · no session")
     : !isProject(S.channel) ? "deploys of every app"
     : S.activity ? `leader ${S.activity.leader.state}${S.activity.leader.model ? " · " + S.activity.leader.model : ""}`
       + (S.activity.workers.length ? ` · ${S.activity.workers.length} workers` : "")

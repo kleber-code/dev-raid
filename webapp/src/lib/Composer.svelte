@@ -47,6 +47,7 @@
 
   const narrow = matchMedia("(max-width: 759px)").matches;
   const placeholder = $derived(isProject(S.channel) ? `Message @${label(S.channel)}` + (narrow ? "" : " — / for commands")
+    : S.channel === "_root" || S.channel === "_home" ? `Tell @${S.channel.slice(1)} what to do (starts a 60 min session)`
     : S.channel === "_general" ? "Message Suna" + (narrow ? "" : " — @alias wakes a leader") : narrow ? "A note, or /redeploy @x" : "A note on #deploy, or /redeploy @alias");
 
   async function send() {

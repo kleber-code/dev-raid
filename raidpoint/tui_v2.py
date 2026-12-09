@@ -19,7 +19,8 @@ from textual.widgets import Footer, Input, Label, ListItem, ListView, RichLog, S
 from . import core, crew
 from .tui_app import AgentScreen, Ask, Pick, Reader, PaneView, send_key, LEAVE_TYPING
 
-SPECIAL = (crew.GENERAL, crew.DEPLOY)
+SUPERCH = {crew.super_channel(t): t for t in crew.SUPER}       # #root (the VPS as root) and #home (Kleber's PC)
+SPECIAL = (crew.GENERAL, crew.DEPLOY) + tuple(SUPERCH)
 LEADER_KEYS = [  # Ctrl+X menu: key, label, action
     ("t", "terminal of the leader (split)", "term_leader"), ("o", "open a terminal…", "terminals"),
     ("f", "terminal full screen", "term_full"), ("x", "close the terminal", "term_close"),
@@ -168,6 +169,7 @@ class Raid(App):
     @work(thread=True, group="gather")
     def _gather(self, ch, seq):
         rows = crew.overview()
+        self._supers = {x["channel"]: x for x in crew.supers()}
         for special in SPECIAL:
             last = core.team_read(special, limit=1)
             rows_last = last[-1] if last else None
@@ -184,6 +186,11 @@ class Raid(App):
         # title bar: the topic of the buffer (WeeChat)
         if ch == crew.GENERAL: topic = "you, Suna and every leader · type to talk to Suna · @alias wakes a leader"
         elif ch == crew.DEPLOY: topic = "every deploy of every app · /redeploy @x · /log @x"
+        elif ch in SUPERCH:
+            x = getattr(self, "_supers", {}).get(ch, {})
+            topic = (f"{x.get('what', '')} · machine {x.get('node') or '?'} {'online' if x.get('online') else 'OFFLINE'} · "
+                     + ({"running": "session running — type to talk to it", "allowed": "starting…", "pending": "waiting for your /allow"}
+                        .get(x.get("session"), "no session — type what it should do: that starts it for 60 min")))
         else:
             topic = f"{ch}" + (f" · app {act['app']}" if act.get("app") else "") + " · type to talk to its leader (it wakes up)"
         self.query_one("#bar", Static).update(Text.assemble((f"#{self._bufname(ch)} ", f"bold {self.c('accent')}"), (topic, "")))
@@ -222,7 +229,7 @@ class Raid(App):
         self._paint_activity(act)
 
     def _bufname(self, ch):
-        return "main" if ch == crew.GENERAL else "deploy" if ch == crew.DEPLOY else crew.alias_of(ch)
+        return "main" if ch == crew.GENERAL else "deploy" if ch == crew.DEPLOY else SUPERCH[ch] if ch in SUPERCH else crew.alias_of(ch)
 
     def _last_of(self, rows, ch):
         if ch in SPECIAL: return (self._hot.get("_special", {}).get(ch) or (0, ""))[0]
@@ -239,7 +246,10 @@ class Raid(App):
         return out
 
     def _paint_projects(self, rows):
-        chans = [(crew.GENERAL, "main", ""), (crew.DEPLOY, "deploy", "")] + [(r["project"], r["alias"], r["leader"]) for r in rows]
+        sup = getattr(self, "_supers", {})
+        chans = [(crew.GENERAL, "main", ""), (crew.DEPLOY, "deploy", "")] + [(r["project"], r["alias"], r["leader"]) for r in rows] + [
+            (c, t, "super:" + ("working" if sup.get(c, {}).get("session") == "running" else "idle" if sup.get(c, {}).get("online") else "off"))
+            for c, t in SUPERCH.items()]
         self._chans = [c for c, *_ in chans]
         unread = {c for c in self._chans if c != self.channel and self._last_of(rows, c) > self._viewed.get(c, self._start)}
         sig = tuple((c, l, c in unread) for c, _, l in chans) + (self.channel,)
@@ -247,8 +257,9 @@ class Raid(App):
         self._sig = sig; lv = self.query_one("#projects", ListView); lv.clear()
         for i, (c, name, leader) in enumerate(chans, 1):
             cur = c == self.channel
-            mark = {"working": "◆", "idle": "●", "asleep": "·"}.get(leader, " ") if c not in SPECIAL else " "
-            mcol = self.c({"working": "warning", "idle": "success"}.get(leader, "text-muted"))
+            lv_state = leader.split(":", 1)[-1]
+            mark = {"working": "◆", "idle": "●", "asleep": "·", "off": "○"}.get(lv_state, " ") if (c not in SPECIAL or c in SUPERCH) else " "
+            mcol = self.c({"working": "warning", "idle": "success", "off": "error"}.get(lv_state, "text-muted"))
             style = f"bold reverse {self.c('accent')}" if cur else (f"bold {self.c('accent')}" if c in unread else "")
             t = Text.assemble((f"{i:>2}.", "dim" if not cur else style), (mark, mcol), (f"{name}", style))
             lv.append(ListItem(Label(t), name=c))

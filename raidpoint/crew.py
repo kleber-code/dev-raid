@@ -649,6 +649,12 @@ def chat(channel, text, who=core.HUMAN):
     proj = None if channel in (GENERAL, DEPLOY, TASKS) or sup_ch else channel
     if not text.startswith("/"):
         sup_m = re.match(r"\s*@(" + "|".join(SUPER) + r")\b\s*(.*)", text, re.S)
+        tgt = sup_m.group(1) if sup_m else sup_ch
+        if (sup_m or sup_ch) and who == core.HUMAN and not any(          # Kleber typing to an idle one starts it (his /allow)
+                i.get("kind") == "super" and i.get("target") == tgt and i["status"] in ("allowed", "running") for i in privileges()):
+            task = (sup_m.group(2) if sup_m else text).strip() or text
+            r = request_super(tgt, task, minutes=60, by=who, allowed=True)
+            return f"@{tgt} starts for 60 min (its machine picks it up in a few seconds): {r['request']}"
         if sup_m or sup_ch:                                        # to a running super agent (@root / @home, or its channel)
             return super_say(sup_m.group(1) if sup_m else sup_ch, who, (sup_m.group(2) if sup_m else text) or text)
         if re.search(r"(?<![\w@])@" + MASTER + r"\b", text, re.I) and channel != GENERAL:   # @suna: the master, from anywhere
@@ -1070,22 +1076,41 @@ def answer_privilege(target, ok, who=core.HUMAN):
 NODES = CREWDIR / "nodes.json"                    # {node name: last time it checked in}
 NODE_ONLINE_S = 90
 
-def node_seen(node):
+def node_seen(node, targets=None):
     try: d = json.loads(NODES.read_text())
     except Exception: d = {}
-    d[node or "?"] = time.time(); CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(NODES, d)
+    old = d.get(node or "?")
+    d[node or "?"] = {"ts": time.time(), "targets": list(targets) if targets is not None else
+                      (old.get("targets", []) if isinstance(old, dict) else [])}
+    CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(NODES, d)
 
 def nodes():
     """PC nodes as the hub sees them: name -> {online, seen_s}"""
     try: d = json.loads(NODES.read_text())
     except Exception: d = {}
-    now = time.time()
-    return {n: {"online": now - t < NODE_ONLINE_S, "seen_s": int(now - t)} for n, t in d.items()}
+    now = time.time(); out = {}
+    for n, v in d.items():
+        t, tg = (v.get("ts", 0), v.get("targets", [])) if isinstance(v, dict) else (v, [])
+        out[n] = {"online": now - t < NODE_ONLINE_S, "seen_s": int(now - t), "targets": tg}
+    return out
+
+def supers():
+    """@root and @home for the lists: which machine serves each, is it online, is a session running or waiting"""
+    ns = nodes(); out = []
+    for t, what in SUPER.items():
+        node = next((n for n, v in ns.items() if t in v["targets"]), None)
+        r = next((i for i in reversed(privileges()) if i.get("kind") == "super" and i.get("target") == t
+                  and i["status"] in ("pending", "allowed", "running")), None)
+        last = core.team_read(super_channel(t), limit=1)
+        out.append({"target": t, "channel": super_channel(t), "what": what, "node": node,
+                    "online": bool(node and ns[node]["online"]), "session": r["status"] if r else "",
+                    "until": r.get("until") if r else None, "last_ts": last[-1]["ts"] if last else 0})
+    return out
 
 def claim_privilege(node, targets=("pc",)):
     """a node takes one allowed request for one of its targets ("pc" workers, "root"/"home" super sessions):
     allowed -> running, atomically; None when there is none. Every call is also the node's heartbeat."""
-    node_seen(node)
+    node_seen(node, targets)
     with _Priv() as items:
         for i in items:
             if i["status"] == "allowed" and (i.get("target") or "pc") in targets:

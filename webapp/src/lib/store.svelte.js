@@ -8,7 +8,7 @@ const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(KEY + k
 const save = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch { /* private mode */ } };
 
 export const S = $state({
-  projects: [], requests: [], privileges: [], loaded: false,
+  projects: [], supers: [], requests: [], privileges: [], loaded: false,
   channel: load("channel", GENERAL),
   cards: [], feedLoading: true,
   activity: null,
@@ -26,14 +26,16 @@ export const S = $state({
   focusComposer: 0,                 // bumped to ask the composer for focus
 });
 
-export const isProject = ch => ch !== GENERAL && ch !== DEPLOY;
+export const isProject = ch => !String(ch).startsWith("_");        // #main, #deploy, #root, #home are not projects
+export const superOf = ch => S.supers.find(x => x.channel === ch);
 export const projectOf = ch => S.projects.find(p => p.project === ch);
 export function label(ch) {
   if (ch === GENERAL) return "main";
   if (ch === DEPLOY) return "deploy";
+  if (superOf(ch)) return superOf(ch).target;
   return projectOf(ch)?.alias || ch;
 }
-export const channels = () => [GENERAL, ...S.projects.map(p => p.project), DEPLOY];
+export const channels = () => [GENERAL, ...S.projects.map(p => p.project), DEPLOY, ...S.supers.map(x => x.channel)];
 export const unread = p => p.project !== S.channel && p.last_ts > (S.seen[p.project] || 0);
 
 // ---------------------------------------------------------------- toasts and long results
@@ -55,7 +57,7 @@ let feedToken = 0;
 export async function refreshOverview() {
   try {
     const o = await get("overview");
-    S.projects = o.projects || []; S.requests = o.requests || []; S.privileges = o.privileges || [];
+    S.projects = o.projects || []; S.supers = o.supers || []; S.requests = o.requests || []; S.privileges = o.privileges || [];
     S.offline = false;
     if (!S.loaded) {                                  // first load: nothing is "unread" yet, and a gone channel resets
       S.loaded = true;

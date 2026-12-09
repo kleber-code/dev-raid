@@ -255,7 +255,7 @@ def act(path, b):
     if path == "/api/chat":                                                     # one line typed in a channel (crew.chat)
         from . import crew
         ch = str(b.get("channel", ""))
-        if ch not in (crew.GENERAL, crew.DEPLOY, crew.TASKS): ch = _proj(ch)
+        if ch not in (crew.GENERAL, crew.DEPLOY, crew.TASKS) and ch not in {crew.super_channel(t) for t in crew.SUPER}: ch = _proj(ch)
         return {"ok": True, "result": crew.chat(ch, str(b.get("text", ""))[:MAX_TEXT], core.HUMAN)}
     if path == "/api/upload":
         return {"ok": True, **save_upload(_proj(str(b.get("project", ""))), str(b.get("name", "")), str(b.get("data", "")))}
@@ -466,11 +466,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/state": return self._send(200, state())
             if path in ("/api/overview", "/api/feed", "/api/activity"):              # the crew view model (same as the TUI)
                 from . import crew
-                if path == "/api/overview": return self._send(200, {"projects": crew.overview(), "channels": [crew.GENERAL, crew.DEPLOY],
+                if path == "/api/overview": return self._send(200, {"projects": crew.overview(), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
                                                                     "requests": core.pending_requests(), "privileges": crew.privileges("pending")})
                 if path == "/api/feed":
                     ch = q.get("channel", "")
-                    if ch not in (crew.GENERAL, crew.DEPLOY): ch = _proj(ch)
+                    if ch not in (crew.GENERAL, crew.DEPLOY) and ch not in {crew.super_channel(t) for t in crew.SUPER}: ch = _proj(ch)
                     return self._send(200, {"channel": ch, "cards": crew.feed(ch, float(q.get("since") or 0))})
                 return self._send(200, crew.activity(_proj(q.get("project", ""))))
             if path == "/api/project": return self._send(200, project(_proj(q.get("project", ""))))

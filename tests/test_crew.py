@@ -434,7 +434,14 @@ class Crew(unittest.TestCase):
         crew.node_tick("home-node", rpc); st = json.loads(next(crew.NODE_DIR.glob("*.json")).read_text())
         st["deadline"] = time.time() - 1; core.write_json_atomic(crew.NODE_DIR / f"{st['id']}.json", st)
         did = crew.node_tick("home-node", rpc); self.assertTrue(any("expired" in d for d in did), did)   # time limit
-        with self.assertRaises(ValueError): crew.chat(crew.super_channel("home"), "still there?")   # nothing running
+        # the lists show both: which machine serves each, online, the session state
+        sup = {x["target"]: x for x in crew.supers()}
+        self.assertTrue(sup["home"]["node"] and sup["home"]["online"]); self.assertEqual(sup["home"]["session"], "")
+        # Kleber typing in an idle #home starts it (that is his /allow); Suna or a leader cannot do that
+        self.assertIn("@home starts for 60 min", crew.chat(crew.super_channel("home"), "organize my home folder"))
+        self.assertEqual({x["target"]: x for x in crew.supers()}["home"]["session"], "allowed")
+        self.assertEqual(crew.chat(crew.super_channel("home"), "and the Downloads too"), "to @home")    # now it talks to it
+        with self.assertRaises(ValueError): crew.chat(crew.super_channel("root"), "hi", who="suna")     # not Kleber: no start
 
 if __name__ == "__main__":
     unittest.main()
