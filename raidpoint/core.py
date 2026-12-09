@@ -2,6 +2,12 @@
 import fcntl, json, os, re, shlex, shutil, sqlite3, subprocess, time, uuid
 from pathlib import Path
 
+# systemd services start with a bare PATH: the agent CLIs live in the user's own bin folders (claude, agy, opencode),
+# and without them the crew silently falls down the model chain to the last link
+for _bin in (Path.home() / ".local/bin", Path.home() / ".opencode/bin", Path.home() / "bin"):
+    if _bin.is_dir() and str(_bin) not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = str(_bin) + os.pathsep + os.environ.get("PATH", "")
+
 HOME = Path(os.environ.get("RAIDPOINT_HOME", Path.home() / ".raid_point"))
 CFG = HOME                      # projects.json, agents.json, tmux.conf
 DATA = HOME / "data"            # events, memory

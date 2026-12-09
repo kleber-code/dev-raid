@@ -185,6 +185,10 @@ def t_team_post(a):
         st = "failed" if text.strip().upper().startswith(("FAILED", "BLOCKED")) else "completed"
         r = crew.finish_worker(p, me, st, text, kill=True)
         return {"result": r["status"] if r else "recorded", "note": "your result reached your leader; your work is done"}
+    if to.lstrip("@").lower() in (crew.MASTER, "master") and me != crew.MASTER:    # an agent writes to Suna: she gets it
+        nick = f"@{crew.alias_of(p)}" if me == crew.LEADER else me
+        return {"suna": crew.to_master(p, text, frm=nick),
+                "woke": {crew.alias_of(x): crew.wake(x, nick, text) for x in targets} if targets else {}}
     if targets:
         if not text.strip(): raise ValueError("empty message")
         return {"woke": {crew.alias_of(x): crew.wake(x, me if me != crew.LEADER else f"@{crew.alias_of(p)}", text) for x in targets}}

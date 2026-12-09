@@ -14,7 +14,7 @@ resets (the "rail of locks") and the next link is used:
 
 Override them in config.toml [crew] (leader / worker / thinker = ["provider:model", ...]); [crew] yolo = true starts the
 agents without permission prompts. Locks live in data/locks.json; the roster in data/crew.json. Stdlib only."""
-import json, os, re, shlex, shutil, subprocess, time
+import json, os, re, shlex, shutil, subprocess, time, uuid
 from . import core
 
 DEFAULT_CHAINS = {
@@ -162,6 +162,12 @@ def enable(project, on=True):
 
 
 # ---------------------------------------------------------------- prompts
+# what everyone on the channel must keep to: the "English corrections" rule of Kleber's own CLAUDE.md is for his direct
+# chats, not for a crew channel (leaders were "correcting" Suna's status lines and burying the answer)
+CHANNEL_STYLE = ("Channel style: answer in the language of the message, short and to the point (what was done, what is "
+                 "blocked, what you need). NEVER add language corrections, English tips or 'small corrections' to "
+                 "anything you post or reply, whoever wrote the message. A status note that needs nothing from you gets no answer.")
+
 def leader_prompt(project, handover=""):
     base = (f"You are the LEADER of the project '{project}' in /dev/raid, a team of AI agents that works like IRC: this project "
             f"is the channel #{project} and your nick is @{alias_of(project)}; the human (Kleber) and the master (Suna, in "
@@ -171,7 +177,10 @@ def leader_prompt(project, handover=""):
             "spawn_worker(task=...) — each worker gets its own git worktree and branch and reports back. Follow them with "
             "list_agents / read_output, review their branches, merge what is good, and report to the channel with team_post "
             "(to='human' when you finish something, are blocked or need a decision). Use `think` for a second opinion on hard "
-            "problems. Record lessons with memory_add.")
+            "problems. Record lessons with memory_add. Talk to Suna with team_post(to='suna') and to another leader "
+            "with team_post(to='@alias'): their answers come back to you. With no task, look for one useful improvement "
+            "(refactor, a common pattern for the screens, a better or safer API, tests), add it to the board, do it on a branch "
+            "and open a PR — never deploy to production, delete data or force-push on your own initiative. " + CHANNEL_STYLE)
     return base + (f"\n\nHANDOVER: {handover}" if handover else "\n\nStart by reading the task board and the channel, then wait for instructions or continue the open work.")
 
 def worker_prompt(project, task, by):
@@ -179,7 +188,7 @@ def worker_prompt(project, task, by):
             "(your own git worktree): commit and push your branch, then post a 2-4 line summary with "
             f"team_post(to='{LEADER}', text='DONE: ...') — that message is your result and your terminal closes after it. "
             f"If you cannot finish, post team_post(to='{LEADER}', text='FAILED: <why>'). You cannot start workers, write "
-            "memory or message anyone else.\n\nTASK: " + task)
+            "memory or message anyone else. " + CHANNEL_STYLE + "\n\nTASK: " + task)
 
 
 # ---------------------------------------------------------------- actions
@@ -212,12 +221,13 @@ def ensure_leader(project, handover="", messages=None):
     info = roster().get(project, {}).get(LEADER, {})
     resume = bool(info) and info.get("link") == link and not handover   # same model: resume its conversation
     prompt = leader_prompt(project, handover) if not resume else (
-        f"(You are the leader of '{project}', woken up again.)" + (f" HANDOVER: {handover}" if handover else ""))
+        f"(You are the leader of '{project}', woken up again. {CHANNEL_STYLE})" + (f" HANDOVER: {handover}" if handover else ""))
     if messages: prompt += "\n\nMessages for you:\n" + _brief(messages)
     pid, _ = _spawn(project, LEADER, link, prompt, worktree=False, resume=resume)
     if messages:
         st = _state(project); st["turn"] = {"since": time.time(), "before": "", "relayed": False,
-                                            "from_suna": any(i.get("from") == "suna" for i in messages)}
+                                            "from_suna": any(i.get("from") == "suna" for i in messages),
+                                            "askers": sorted({i.get("from", "") for i in messages})}
         _save_state(project, st); _mark(project, {i["id"] for i in messages}, "delivered")
     _set(project, LEADER, {"role": "leader", "link": link, "since": time.time()})
     core.team_post(project, "crew", "all", f"@{alias_of(project)} is {'awake' if resume else 'up'} on {link}" + (" (handover)" if handover else ""), kind="crew")
@@ -413,7 +423,8 @@ TUI_NOISE = re.compile(r"^\s*([─━═│╭╮╰╯▔▁]+.*|❯.*|>\s*$|.*
 def _turn_start(project, pn_id, items):
     st = _state(project)
     st["turn"] = {"since": time.time(), "before": core.pane_text(project, pn_id, 200), "relayed": False,
-                  "from_suna": any(i.get("from") == "suna" for i in items)}
+                  "from_suna": any(i.get("from") == "suna" for i in items),
+                  "askers": sorted({i.get("from", "") for i in items})}
     _save_state(project, st)
 
 def clean_screen(text):
@@ -436,7 +447,13 @@ def relay_reply(project, text, source=""):
         turn["relayed"] = True; st["turn"] = turn; _save_state(project, st); return ""   # it already spoke on the channel
     text = text[:3500]
     core.team_post(project, LEADER, "all", text, kind="reply")
-    if turn.get("from_suna"): core.team_post(GENERAL, f"@{alias_of(project)}", "suna", text, kind="reply")
+    me = f"@{alias_of(project)}"
+    if turn.get("from_suna"):
+        core.team_post(GENERAL, me, "suna", text, kind="reply")
+        to_master(project, text, post=False)                       # Suna READS it (before, it only landed on #main)
+    for a in turn.get("askers", []):                                # another leader asked: its answer wakes the asker
+        other = project_of(a) if a.startswith("@") else None
+        if other and other != project and hop_ok(me, a): wake(other, me, f"(answer to you) {text}")
     turn["relayed"] = True; st["turn"] = turn; _save_state(project, st)
     return f"relayed ({source or 'screen'})"
 
@@ -828,6 +845,85 @@ def overview():
 
 # ---------------------------------------------------------------- Suna reviews finished tasks
 REVIEWS = CREWDIR / "reviews.json"
+
+# ---------------------------------------------------------------- agents -> Suna (her inbox), and the loop guard
+def _hops_file(): return CREWDIR / "hops.json"
+def _master_file(): return CREWDIR / "master_inbox.json"
+
+def hop_ok(src, dst, per_hour=None):
+    """agent-to-agent traffic without a human in between is capped per pair and hour (no endless ping-pong)"""
+    limit = int(per_hour or cfg().get("hops_per_hour") or 6)
+    try: d = json.loads(_hops_file().read_text())
+    except Exception: d = {}
+    k = f"{src}>{dst}"; now = time.time()
+    d[k] = [t for t in d.get(k, []) if now - t < 3600]
+    if len(d[k]) >= limit: return False
+    d[k].append(now); CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_hops_file(), d)
+    return True
+
+def to_master(project, text, frm=None, post=True):
+    """a leader writes to Suna: it shows on #main and is queued for her; the supervisor hands it to her chat and her
+    answer goes back to that leader"""
+    frm = frm or f"@{alias_of(project)}"
+    if not (text or "").strip(): raise ValueError("empty message")
+    if post: core.team_post(GENERAL, frm, MASTER, text)
+    if not cfg().get("master"): return "posted on #main (Suna is not connected)"
+    try: items = json.loads(_master_file().read_text())
+    except Exception: items = []
+    items.append({"id": uuid.uuid4().hex[:8], "project": project, "from": frm, "text": text[:4000], "ts": time.time(), "status": "queued"})
+    CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_master_file(), items[-200:])
+    return "queued for Suna"
+
+QUIET = {"ok", "ok.", "noted", "noted.", "👍", "certo", "beleza"}
+
+def process_master(limit=3):
+    """hand what the leaders wrote to Suna to her chat; her answer is posted on #main and goes back to that leader"""
+    try: items = json.loads(_master_file().read_text())
+    except Exception: return []
+    did = []
+    for it in [i for i in items if i["status"] == "queued"][:limit]:
+        it["status"] = "sent"; it["sent_at"] = time.time(); core.write_json_atomic(_master_file(), items)
+        try:
+            from . import orchestrator
+            reply = orchestrator.get_provider().send(
+                f"[{it['from']}, leader of {it['project']}, to you in #main] {it['text']}\n\n(Your answer goes straight back to "
+                f"{it['from']}. If it needs nothing from you, answer only: ok)").strip()
+        except Exception as e:
+            it["status"] = "queued" if time.time() - it["ts"] < 1800 else "failed"; core.write_json_atomic(_master_file(), items)
+            did.append(f"{it['from']} -> suna: {str(e)[:120]}"); break
+        if reply.lower().strip(" .!") in {q.strip(" .!") for q in QUIET} or not reply:
+            did.append(f"{it['from']} -> suna: ok"); continue
+        core.team_post(GENERAL, MASTER, it["from"], reply, kind="master")
+        if hop_ok(MASTER, it["from"]): wake(it["project"], MASTER, reply); did.append(f"{it['from']} -> suna -> back to {it['from']}")
+        else: did.append(f"{it['from']} -> suna (hop limit: not woken again)")
+    return did
+
+# ---------------------------------------------------------------- autonomy: Suna's heartbeat round
+def _patrol_file(): return CREWDIR / "patrol.json"
+
+PATROL_MSG = ("HEARTBEAT ROUND (automatic, every {h}h). Our goal is to make money and keep every product improving. With your "
+              "raid tools (crew_status, task_list, team_read) look at every project. For each leader: open tasks and asleep -> "
+              "wake it to continue them; no open task -> wake it with ONE concrete improvement to look for in its project "
+              "(refactor, screens without a common pattern, a slow or unsafe API, missing tests, security), to be done on a "
+              "branch with a PR. Ask how things are going when a leader worked recently. At most {n} wake-ups in this round, "
+              "the projects that matter most for the business first. Then tell Kleber in 3-6 lines what you started.")
+
+def patrol(now=None):
+    """[crew] autonomy = true: every patrol_hours (default 3) Suna makes her round and gives the leaders work, outside
+    [crew] quiet hours ("23-7" by default, local time)"""
+    c = cfg()
+    if not c.get("autonomy") or not c.get("master"): return ""
+    now = now or time.time(); h = float(c.get("patrol_hours") or 3)
+    q = str(c.get("quiet") or "23-7")
+    try:
+        a, b = (int(x) for x in q.split("-")); hr = time.localtime(now).tm_hour
+        if (a > b and (hr >= a or hr < b)) or (a < b and a <= hr < b): return ""
+    except ValueError: pass
+    try: last = json.loads(_patrol_file().read_text()).get("last", 0)
+    except Exception: last = 0
+    if now - last < h * 3600: return ""
+    CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_patrol_file(), {"last": now})
+    return ask_master(PATROL_MSG.format(h=int(h) if h == int(h) else h, n=int(c.get("patrol_wakes") or 3)), "crew")
 
 def queue_review(project, task, who=""):
     """a task was marked done: queue it for the master's review (the supervisor sends it; nothing blocks the caller)"""

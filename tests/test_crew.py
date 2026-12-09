@@ -345,6 +345,44 @@ class Crew(unittest.TestCase):
         self.assertTrue(any("overflows" in i["text"] for i in crew.inbox("demo")))                 # the leader hears what to fix
         self.assertEqual(crew.process_reviews(), [])                                               # once
 
+    def test_leaders_and_suna_really_talk_and_the_heartbeat_round(self):
+        from raidpoint import orchestrator, tools
+        crew.set_alias("scm", "demo"); self.conf["crew"]["master"] = "orchestrator"; self.conf["crew"]["briefing"] = False
+        core.update_projects(lambda db: db.__setitem__("other", {"dir": self.dir})); crew.set_alias("oth", "other")
+        sent, answers = [], ["ok"]
+        class FakeSuna:
+            def send(self, text, on_delta=None): sent.append(text); return answers.pop(0) if answers else "ok"
+        old = orchestrator.get_provider; orchestrator.get_provider = lambda *a, **k: FakeSuna()
+        self.addCleanup(setattr, orchestrator, "get_provider", old)
+        old_who = core.whoami; core.whoami = lambda p: crew.LEADER; self.addCleanup(setattr, core, "whoami", old_who)
+        # a leader writes to Suna -> #main + her inbox -> her chat; a quiet "ok" wakes no one
+        r = tools.t_team_post({"project": "demo", "to": "suna", "text": "the deploy needs a DB migration, can I run it?"})
+        self.assertEqual(r["suna"], "queued for Suna")
+        self.assertTrue(any(m["from"] == "@scm" and m["to"] == "suna" for m in core.team_read(crew.GENERAL)))
+        self.assertEqual(crew.process_master(), ["@scm -> suna: ok"]); self.assertIn("DB migration", sent[-1])
+        self.assertEqual(crew.inbox("demo"), [])
+        # a real answer goes back to the leader
+        answers.append("Yes, run it on staging first.")
+        tools.t_team_post({"project": "demo", "to": "@suna", "text": "migration ready"})
+        crew.process_master()
+        self.assertTrue(any("staging" in i["text"] and i["from"] == "suna" for i in crew.inbox("demo")))
+        # the leader's answer to Suna is read by Suna (not only posted on #main)
+        st = crew._state("demo"); st["turn"] = {"since": time.time(), "relayed": False, "from_suna": True, "askers": ["suna"]}
+        crew._save_state("demo", st); crew.relay_reply("demo", "migration done on staging")
+        crew.process_master(); self.assertIn("migration done on staging", sent[-1])
+        # a leader asked by another leader answers it back; the hop guard stops ping-pong
+        st = crew._state("demo"); st["turn"] = {"since": time.time(), "relayed": False, "askers": ["@oth"]}
+        crew._save_state("demo", st); crew.relay_reply("demo", "the API field is called total_cents")
+        self.assertTrue(any("total_cents" in i["text"] for i in crew.inbox("other")))
+        self.assertTrue(all(crew.hop_ok("@a", "@b", per_hour=3) for _ in range(3))); self.assertFalse(crew.hop_ok("@a", "@b", per_hour=3))
+        # heartbeat round: only with autonomy on, outside quiet hours, once per period
+        noon = time.mktime(time.strptime("2026-12-09 12:00", "%Y-%m-%d %H:%M"))
+        self.assertEqual(crew.patrol(noon), "")
+        self.conf["crew"]["autonomy"] = True
+        self.assertTrue(crew.patrol(noon)); self.assertIn("HEARTBEAT ROUND", sent[-1])
+        self.assertEqual(crew.patrol(noon + 600), "")                                   # not again within 3h
+        self.assertEqual(crew.patrol(noon + 4 * 3600 + 11 * 3600), "")                 # 03:00: quiet hours
+
     def test_feed_activity_and_overview(self):
         crew.set_alias("scm", "demo"); crew.enable("demo")
         core.team_post("demo", core.HUMAN, "@scm", "please fix the login", kind="mention")

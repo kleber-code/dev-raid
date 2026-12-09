@@ -468,6 +468,11 @@ def cmd_crew(a):
             try:
                 for line in crew.process_reviews(): print(time.strftime("%H:%M:%S"), "review:", line, flush=True)
             except Exception as e: print(time.strftime("%H:%M:%S"), "review:", e, flush=True)
+            try:
+                for line in crew.process_master(): print(time.strftime("%H:%M:%S"), "to suna:", line, flush=True)
+                r = crew.patrol()
+                if r: print(time.strftime("%H:%M:%S"), "heartbeat round:", r, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "to suna:", e, flush=True)
             if n % 2 == 0 and any(isinstance(v, dict) and v.get("satela_app") for v in core.load_projects().values()):
                 try:                                              # #deploy: every release of every linked app (~1/min)
                     for line in satela.watch_tick(): print(time.strftime("%H:%M:%S"), "deploy:", line, flush=True)
