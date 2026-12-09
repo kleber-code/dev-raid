@@ -27,6 +27,8 @@
                                  project, and turning failed deploys into tasks (`work` also does it for linked projects)
   raidpoint team [project] [-f] [@agent] [message]   the team channel: read it, follow it (-f), or post as the human
                                  (@name also types the message into that agent's pane)
+  raidpoint connect [status <name> | login <name>] [--json]   connectors (google, github, proton-mail, proton-pass,
+                                 whatsapp): what is logged in, and the one-time login commands (see README "Connectors")
   raidpoint secret set|list|rm <project> [NAME]
   raidpoint secret sync <host>   copy every secret to another machine's keyring (ssh; values never printed)
   raidpoint usage                Claude Code token usage (5h / 24h / 7d, per project)
@@ -1096,6 +1098,9 @@ def main():
         try: cmd_work(a[1:])
         except KeyboardInterrupt: pass
     elif c == "secret": cmd_secret(a[1:])
+    elif c == "connect":
+        from raidpoint import connectors
+        sys.exit(connectors.main(a[1:]))
     elif c == "transcript": cmd_transcript(a[1:])
     elif c == "install": cmd_install()
     elif c == "doctor": cmd_doctor(a[1:])
