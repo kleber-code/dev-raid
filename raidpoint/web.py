@@ -41,13 +41,14 @@ _AUTH_LOCK = threading.Lock()
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k): return None
 
-def check_session(cookie, cfg):
-    """'ok' | 'login' (no valid session) | 'forbidden' (logged in, not an admin) | 'error'"""
+def check_session(cookie, cfg, cached=True):
+    """'ok' | 'login' (no valid session) | 'forbidden' (logged in, not an admin) | 'error'.
+    cached=False (every action that changes something) asks Satela again, so a logout counts at once."""
     if not cookie: return "login"
     key = hashlib.sha256(cookie.encode()).hexdigest()
     with _AUTH_LOCK:
         hit = _AUTH.get(key)
-        if hit and hit[1] > time.time(): return hit[0]
+        if cached and hit and hit[1] > time.time(): return hit[0]
     req = urllib.request.Request(cfg["auth_url"], headers={"Cookie": cookie, "Host": cfg["auth_host"],
                                                            "User-Agent": "devraid-web", "X-Forwarded-Proto": "https"})
     loc = ""
@@ -57,9 +58,8 @@ def check_session(cookie, cfg):
         code, loc = e.code, e.headers.get("Location", "")
     except Exception:
         return "error"
-    if 200 <= code < 300: verdict = "ok"
-    elif code == 401 or (300 <= code < 400 and "login" in loc): verdict = "login"
-    elif 300 <= code < 400: verdict = "ok"                  # an admin sent on to a console sub-page
+    if code == 200: verdict = "ok"                         # only the console itself opening means admin
+    elif code == 401 or 300 <= code < 400: verdict = "login"   # (a redirect is never trusted as a pass)
     else: verdict = "forbidden"                            # the console answers 404 to non-admins
     with _AUTH_LOCK:
         _AUTH[key] = (verdict, time.time() + (60 if verdict == "ok" else 10))
@@ -223,9 +223,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith(PREFIX + "/"): path = path[len(PREFIX):]
         return path, {k: v[0] for k, v in parse_qs(u.query).items()}
 
-    def _auth(self, api):
+    def _auth(self, api, cached=True):
         if self.no_auth: return True
-        v = check_session(self.headers.get("Cookie", ""), self.cfg)
+        v = check_session(self.headers.get("Cookie", ""), self.cfg, cached)
         if v == "ok": return True
         if v == "login":
             if api: self._send(401, {"error": "login", "login": self.cfg["login_url"]})
@@ -266,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path, _ = self._path()
-        if not self._auth(True): return
+        if not self._auth(True, cached=False): return
         if self.headers.get("X-Raid") != "1" or "application/json" not in (self.headers.get("Content-Type") or ""):
             return self._send(403, {"error": "missing X-Raid header"})          # a cross-site form can't send these
         try:

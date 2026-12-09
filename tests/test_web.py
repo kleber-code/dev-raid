@@ -72,12 +72,24 @@ class Web(unittest.TestCase):
         code, body = self.j("/api/state", cookie="")
         self.assertEqual((code, body["error"]), (401, "login")); self.assertIn("login", body)
         self.assertEqual(self.j("/api/state", cookie="sid=user")[0], 403)              # logged in, not an admin
-        self.assertEqual(self.j("/api/state", cookie="sid=admin2")[0], 200)            # admin redirected to a sub-page
+        self.assertEqual(self.j("/api/state", cookie="sid=admin2")[0], 401)            # a redirect is never a pass
         code, hdr, raw = self.req("/")
         self.assertEqual(code, 200); self.assertIn(b"/dev/raid", raw)
         self.assertIn("script-src 'self'", hdr["Content-Security-Policy"]); self.assertNotIn("unsafe-inline", hdr["Content-Security-Policy"])
         self.assertEqual(self.req("/manifest.webmanifest", cookie="")[0], 200)          # the install files are public
         self.assertEqual(self.req("/app.js", cookie="")[0], 302)                        # the app itself is not
+
+    def test_actions_recheck_the_session_every_time(self):
+        self.assertEqual(self.j("/api/state")[0], 200)                                  # cached as ok now
+        web.check_session.__globals__["_AUTH"]                                          # (same cache)
+        orig = FakeSatela.do_GET
+        def logged_out(h): h.send_response(302); h.send_header("Location", "/login/"); h.end_headers()
+        FakeSatela.do_GET = logged_out
+        try:
+            self.assertEqual(self.j("/api/task", {"project": "alpha", "title": "x"})[0], 401)   # logout counts at once
+        finally:
+            FakeSatela.do_GET = orig
+        self.assertEqual(core.task_list("alpha"), [])
 
     def test_writes_need_the_x_raid_header(self):
         code, body = self.j("/api/task", {"project": "alpha", "title": "x"}, raid=False)
