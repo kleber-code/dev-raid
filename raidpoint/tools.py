@@ -24,6 +24,8 @@ MCP_INSTRUCTIONS = (
     "with the command and the secret names: the human approves each use, the value is injected only into that command's "
     "environment and masked in its output. Never ask for a secret value in chat; if one is missing, ask the user to add it in "
     "Project secrets. "
+    "CREW: projects with a crew have a permanent leader; leaders use spawn_worker for parallel tasks; anyone can use think "
+    "for a deeper answer; crew_status shows models and quota locks. "
     "SATELA: satela_apps/status/releases/deploy_log/logs read the Satela PaaS apps (production); satela_redeploy/rollback ask the human. "
     "After pushing a project linked to a Satela app, follow its deploy with satela_releases + satela_deploy_log. "
     "PLUGINS add tools named <plugin>__<tool>; tools that are not read-only ask the human. "
@@ -278,6 +280,29 @@ TOOLS = {
                              "purpose": {"type": "string"}}, ["command", "secrets"]), t_run_with_secrets),
 }
 
+
+def t_spawn_worker(a):
+    from . import crew
+    p = _proj(a)
+    return crew.spawn_worker(p, a.get("task", ""), a.get("name", ""), core.whoami(p))
+
+def t_think(a):
+    from . import crew
+    return crew.think(a.get("question", ""), a.get("context", ""))
+
+def t_crew_status(a):
+    from . import crew
+    return crew.status()
+
+TOOLS.update({
+    "spawn_worker": ("Start a WORKER for one task (the crew's worker model chain: Claude Sonnet first, then the next one with "
+                     "quota), in its own git worktree; it reports back to you on the team channel and stops",
+                     _s({"task": {"type": "string"}, "name": {"type": "string"}}, ["task"]), t_spawn_worker),
+    "think": ("Ask the thinker chain (Claude Opus first, then the next one with quota) for a deeper answer: plans, reviews, "
+              "hard bugs. Returns the answer and the model used", _s({"question": {"type": "string"}, "context": {"type": "string"}}, ["question"]), t_think),
+    "crew_status": ("The crew: model chains per tier (leader/worker/thinker), which link is used now, providers locked out "
+                    "of quota, and each crew project's leader and workers", _s({}), t_crew_status),
+})
 
 from . import satela as _satela          # Satela PaaS tools (satela_*): the agents' only way into production
 TOOLS.update(_satela.catalog())

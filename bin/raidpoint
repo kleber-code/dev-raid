@@ -15,6 +15,8 @@
   raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
   raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
   raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
+  raidpoint crew status | on|off <project> | up <project> | watch [--once] | lock <provider> [minutes] | unlock <provider>
+                                 the crew: permanent leaders per project, workers, model chains and the rail of locks
   raidpoint satela apps | status <app> | link <project> [app] [--key NAME] | watch [--once]   Satela PaaS: apps, linking an app to a
                                  project, and turning failed deploys into tasks (`work` also does it for linked projects)
   raidpoint team [project] [-f] [@agent] [message]   the team channel: read it, follow it (-f), or post as the human
@@ -427,6 +429,36 @@ def cmd_work(a):
         for line in core.work_tick(proj, agent, parallel): print(time.strftime("%H:%M:%S"), line, flush=True)
         if once: return
         n += 1; time.sleep(every)
+
+def cmd_crew(a):
+    from raidpoint import crew
+    sub = a[0] if a else "status"
+    if sub == "status":
+        st = crew.status()
+        print(f"yolo: {st['yolo']}")
+        for tier in ("leader", "worker", "thinker"):
+            print(f"{tier:<8} now: {st['tiers'][tier + '_now'] or 'NONE (all locked)'}")
+            for l in st["tiers"][tier]: print(f"   {'✓' if l['ok'] else '✗'} {l['link']}" + (f"  — {l['why']}" if l["why"] else ""))
+        for prov, v in st["locks"].items():
+            print(f"lock: {prov} until {time.strftime('%H:%M', time.localtime(v['until']))} ({v.get('reason')})")
+        for p, ms in st["projects"].items():
+            print(f"#{p}: " + (", ".join(f"{m['name']}[{m.get('role')},{m.get('link')},{m['state']}]" for m in ms) or "no members yet"))
+    elif sub in ("on", "off") and len(a) == 2:
+        crew.enable(a[1], sub == "on"); print(f"crew {sub} for {a[1]}" + (" (run: raidpoint crew up " + a[1] + ")" if sub == "on" else ""))
+    elif sub == "up" and len(a) == 2:
+        crew.enable(a[1]); print(crew.ensure_leader(a[1]) or "leader already running")
+    elif sub == "watch":
+        while True:
+            for p in core.load_projects():
+                if crew.enabled(p):
+                    for line in crew.supervise(p): print(time.strftime("%H:%M:%S"), f"#{p}:", line, flush=True)
+            if "--once" in a: return
+            time.sleep(30)
+    elif sub == "lock" and len(a) >= 2:
+        crew.lock(a[1], int(a[2]) * 60 if len(a) > 2 else crew.DEFAULT_LOCK_S, "locked by hand"); print("locked", a[1])
+    elif sub == "unlock" and len(a) == 2:
+        crew.unlock(a[1]); print("unlocked", a[1])
+    else: print(__doc__)
 
 def cmd_satela(a):
     from raidpoint import satela
@@ -937,6 +969,9 @@ def main():
     elif c == "tui":
         from raidpoint import tui
         tui.launch()
+    elif c == "crew":
+        try: cmd_crew(a[1:])
+        except KeyboardInterrupt: pass
     elif c == "satela":
         try: cmd_satela(a[1:])
         except KeyboardInterrupt: pass

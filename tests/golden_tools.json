@@ -465,6 +465,64 @@
   "name": "run_with_secrets"
  },
  {
+  "description": "Start a WORKER for one task (the crew's worker model chain: Claude Sonnet first, then the next one with quota), in its own git worktree; it reports back to you on the team channel and stops",
+  "inputSchema": {
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "task": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "task"
+   ],
+   "type": "object"
+  },
+  "name": "spawn_worker"
+ },
+ {
+  "description": "Ask the thinker chain (Claude Opus first, then the next one with quota) for a deeper answer: plans, reviews, hard bugs. Returns the answer and the model used",
+  "inputSchema": {
+   "properties": {
+    "context": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "question": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "question"
+   ],
+   "type": "object"
+  },
+  "name": "think"
+ },
+ {
+  "description": "The crew: model chains per tier (leader/worker/thinker), which link is used now, providers locked out of quota, and each crew project's leader and workers",
+  "inputSchema": {
+   "properties": {
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "crew_status"
+ },
+ {
   "description": "Satela PaaS: your apps (state, addresses, branch, live version) and which /dev/raid project each is linked to",
   "inputSchema": {
    "properties": {
