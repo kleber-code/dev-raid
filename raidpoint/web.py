@@ -134,7 +134,7 @@ def _night_cmd(p, agent):
     return core._q([sys.executable, str(core.APP_ROOT / "bin" / "raidpoint"), "work", p, "--agent", agent, "--parallel", "2"])
 
 def act(path, b):
-    p = _proj(str(b.get("project", ""))) if path not in ("/api/approve",) else None
+    p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat") else None
     if path == "/api/send":
         text = str(b.get("text", "")).strip()[:MAX_TEXT]
         if not text: raise ValueError("empty message")
@@ -191,6 +191,11 @@ def act(path, b):
         app = (core.load_projects().get(p) or {}).get("satela_app"); rid = str(b.get("release", ""))
         if not app or not satela.ID_RE.match(rid): raise ValueError("bad release")
         satela.call("POST", f"/apps/{app}/rollback", {"release": rid}, project=p); _DEPLOYS.pop(app, None); return {"ok": True}
+    if path == "/api/chat":                                                     # one line typed in a channel (crew.chat)
+        from . import crew
+        ch = str(b.get("channel", ""))
+        if ch not in (crew.GENERAL, crew.DEPLOY, crew.TASKS): ch = _proj(ch)
+        return {"ok": True, "result": crew.chat(ch, str(b.get("text", ""))[:MAX_TEXT], core.HUMAN)}
     if path == "/api/approve":
         r = core.answer_request(str(b.get("id", "")), bool(b.get("ok")))
         if not r: raise ValueError("that request is gone (answered or expired)")
@@ -252,6 +257,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth(True): return
         try:
             if path == "/api/state": return self._send(200, state())
+            if path in ("/api/overview", "/api/feed", "/api/activity"):              # the crew view model (same as the TUI)
+                from . import crew
+                if path == "/api/overview": return self._send(200, {"projects": crew.overview(), "channels": [crew.GENERAL, crew.DEPLOY],
+                                                                    "requests": core.pending_requests(), "privileges": crew.privileges("pending")})
+                if path == "/api/feed":
+                    ch = q.get("channel", "")
+                    if ch not in (crew.GENERAL, crew.DEPLOY): ch = _proj(ch)
+                    return self._send(200, {"channel": ch, "cards": crew.feed(ch, float(q.get("since") or 0))})
+                return self._send(200, crew.activity(_proj(q.get("project", ""))))
             if path == "/api/project": return self._send(200, project(_proj(q.get("project", ""))))
             if path == "/api/screen": return self._send(200, screen(_proj(q.get("project", "")), q.get("pane", ""), q.get("lines", 120)))
             if path == "/api/deploy-log":

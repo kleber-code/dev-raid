@@ -338,5 +338,24 @@ class Crew(unittest.TestCase):
         self.assertTrue(any("overflows" in i["text"] for i in crew.inbox("demo")))                 # the leader hears what to fix
         self.assertEqual(crew.process_reviews(), [])                                               # once
 
+    def test_feed_activity_and_overview(self):
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        core.team_post("demo", core.HUMAN, "@scm", "please fix the login", kind="mention")
+        core.team_post("demo", "crew", "all", "@scm is up on cmd:cat", kind="crew")
+        core.team_post("demo", crew.LEADER, "all", "on it", kind="reply")
+        core.team_post("demo", "w-x", crew.LEADER, "[worker w-x completed]\nbranch: agent/x-1", kind="result")
+        core.team_post("demo", "loja", "all", "✗ FAILED  abc1234  deps", kind="deploy")
+        t = core.task_add("demo", "write docs", "human"); core.task_finish("demo", t["id"], "Lead", "done")
+        f = crew.feed("demo")
+        self.assertEqual([c["type"] for c in f], ["msg", "system", "reply", "result", "deploy", "task"])
+        self.assertEqual((f[0]["from"], f[2]["from"]), ("you", "@scm"))
+        self.assertEqual((f[3]["status"], f[4]["status"], f[5]["status"]), ("completed", "failed", "done"))
+        crew.ensure_leader("demo"); w = crew.spawn_worker("demo", "tests", "t", by="Lead"); time.sleep(0.5)
+        a = crew.activity("demo")
+        self.assertEqual(a["alias"], "scm"); self.assertIn(a["leader"]["state"], ("idle", "working"))
+        self.assertEqual([x["name"] for x in a["workers"]], [w["name"]])
+        ov = {r["project"]: r for r in crew.overview()}
+        self.assertEqual(ov["demo"]["workers"], 1); self.assertGreater(ov["demo"]["last_ts"], 0)
+
 if __name__ == "__main__":
     unittest.main()

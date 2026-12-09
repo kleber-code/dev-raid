@@ -221,6 +221,7 @@ def watch_tick():
                 ver, msg = r.get("versao", "")[:7], (r.get("mensagem") or "").split("\n")[0][:120]
                 icon = {"ativa": "✓ live", "falhou": "✗ FAILED", "construindo": "… building", "substituida": "replaced"}.get(st, st)
                 core.team_post(DEPLOY_CHANNEL, slug, "all", f"{icon}  {slug} {ver}  {msg}  (#{core_alias(proj)})", kind="deploy")
+                core.team_post(proj, slug, "all", f"{icon}  {ver}  {msg}", kind="deploy")      # inline in the project conversation
                 if st != "falhou": continue
                 try: _, log = deploy_log(slug, rid, proj, tail=3000)
                 except SatelaError as e: log = f"(could not read the log: {e})"

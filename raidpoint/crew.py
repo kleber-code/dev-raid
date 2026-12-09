@@ -736,6 +736,79 @@ def master_briefing():
     return ("(/dev/raid crew — you are the master. To give a project's leader work, write a line starting with its @alias "
             "and the instruction; it is woken with your message. Leaders: " + "; ".join(rows) + pcs + ")")
 
+# ---------------------------------------------------------------- the view model shared by the TUI and the web app
+def _nick(project, frm):
+    if frm == core.HUMAN: return "you"
+    if frm == LEADER and project and not project.startswith("_"): return f"@{alias_of(project)}"
+    return frm
+
+def feed(channel, since=0.0, limit=300):
+    """the conversation of a project (or #main/#deploy) as typed cards, oldest first:
+    {type: msg|reply|result|task|deploy|system|privilege|think, from, ts, text, status, id}"""
+    out = []
+    for m in core.team_read(channel, since=since, limit=limit):
+        kind, text = m.get("kind", "msg"), m.get("text", "")
+        card = {"id": m.get("id"), "ts": m["ts"], "from": _nick(channel, m["from"]), "to": _nick(channel, m.get("to", "all")), "text": text}
+        if kind == "crew" or m["from"] == "crew": card["type"] = "system"
+        elif kind == "result":
+            card["type"] = "result"
+            mt = re.match(r"\[worker (\S+) (\w+)\]", text); card["status"] = mt.group(2) if mt else "completed"
+        elif kind == "task":
+            card["type"] = "task"; mt = re.match(r"Task (\w+) (\w+):", text)
+            if mt: card.update(task=mt.group(1), status=mt.group(2))
+        elif kind == "deploy":
+            card["type"] = "deploy"
+            card["status"] = "failed" if "FAILED" in text else ("live" if "live" in text else ("building" if "building" in text else "info"))
+        elif kind in ("privilege", "think"): card["type"] = kind
+        elif kind == "reply": card["type"] = "reply"
+        else: card["type"] = "msg"
+        out.append(card)
+    return out
+
+def activity(project):
+    """what is happening in a project right now: the leader, its workers, other terminals, open tasks, the app's deploys"""
+    alive = core.sess(project) in core.alive()
+    panes = core.list_panes(project) if alive else []
+    members = {m["name"]: m for m in members_cached(project)}
+    lead_pane = next((x for x in panes if x["title"] == LEADER), None)
+    lead = members.get(LEADER) or {}
+    out = {"project": project, "alias": alias_of(project), "running": alive,
+           "leader": {"state": ("working" if lead_pane["idle_s"] < 4 else "idle") if lead_pane else ("asleep" if enabled(project) else "none"),
+                      "model": lead.get("link", "") if lead_pane else "", "pane": lead_pane["id"] if lead_pane else None,
+                      "queued": len(inbox(project, "queued"))},
+           "workers": [], "terminals": [],
+           "tasks": [t for t in core.task_list(project) if t["status"] in ("todo", "doing", "blocked")],
+           "app": (core.load_projects().get(project) or {}).get("satela_app")}
+    for x in panes:
+        if x["title"] == LEADER: continue
+        m = members.get(x["title"]); busy = "working" if x["idle_s"] < 4 else "idle"
+        if m and m.get("role") == "worker":
+            out["workers"].append({"name": x["title"], "state": busy, "model": m.get("link", ""), "task": m.get("task", ""),
+                                   "pane": x["id"], "since": m.get("since")})
+        else:
+            out["terminals"].append({"name": x["title"], "state": busy, "cmd": x["cmd"], "pane": x["id"]})
+    return out
+
+def members_cached(project):
+    return members(project)
+
+def overview():
+    """every project in one line each (the left list): alias, leader state, workers, open tasks, unread-ready ts"""
+    rows = []
+    for p in core.ordered_projects():
+        pr = core.load_projects().get(p) or {}
+        if p.startswith("_") or pr.get("host"): continue
+        alive = core.sess(p) in core.alive()
+        lead = next((x for x in core.list_panes(p) if x["title"] == LEADER), None) if alive else None
+        last = core.team_read(p, limit=1)
+        rows.append({"project": p, "alias": alias_of(p), "running": alive,
+                     "leader": ("working" if lead["idle_s"] < 4 else "idle") if lead else ("asleep" if enabled(p) else "none"),
+                     "workers": sum(1 for m in roster().get(p, {}).values() if m.get("role") == "worker"),
+                     "open": sum(1 for t in core.task_list(p) if t["status"] in ("todo", "doing")),
+                     "last_ts": last[-1]["ts"] if last else 0, "app": pr.get("satela_app")})
+    return rows
+
+
 # ---------------------------------------------------------------- Suna reviews finished tasks
 REVIEWS = CREWDIR / "reviews.json"
 
