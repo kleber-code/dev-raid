@@ -521,13 +521,14 @@ def startup_cmd(project, entry):
     except (ValueError, IndexError): title = "startup"
     return title, entry
 
-def up(names=None, everything=False):
+def up(names=None, everything=False, bare=False):
     """start (detached) the tmux sessions that should be running, each with its `startup` panes: the projects in `names`,
     or every local project with a `startup` list or "autostart": true (everything=True: all local projects).
-    Sessions already running are left alone. Returns [(project, status)]."""
+    Sessions already running are left alone. bare=True: just the session, no startup panes (the crew opens its own
+    leader; an unused interactive agent per project only costs RAM). Returns [(project, status)]."""
     on = alive(); out = []
     for n, p in load_projects().items():
-        st = [e for e in (p.get("startup") or []) if str(e).strip()]
+        st = [] if bare else [e for e in (p.get("startup") or []) if str(e).strip()]
         if names:
             if n not in names: continue
         elif p.get("host") or not (everything or st or p.get("autostart")) or (p.get("term") and not st): continue

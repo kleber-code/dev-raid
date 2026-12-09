@@ -471,6 +471,11 @@ class Crew(unittest.TestCase):
         from raidpoint import hub
         self.assertIn("crew_overview", hub.HUB_TOOLS)
 
+    def test_crew_session_has_only_the_leader(self):
+        core.update_projects(lambda db: db["demo"].__setitem__("startup", ["sleep 300"]))     # what a person opens by hand
+        crew.enable("demo"); crew.ensure_leader("demo"); time.sleep(0.5)
+        self.assertEqual([x["title"] for x in core.list_panes("demo")], [crew.LEADER])           # no idle extra agent
+
     def test_feed_activity_and_overview(self):
         crew.set_alias("scm", "demo"); crew.enable("demo")
         core.team_post("demo", core.HUMAN, "@scm", "please fix the login", kind="mention")

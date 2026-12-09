@@ -221,8 +221,10 @@ def _spawn(project, name, link, prompt, worktree, resume=False):
 def ensure_leader(project, handover="", messages=None):
     """start the project's leader (if it is not running), resuming its conversation when the model is the same;
     `messages` (inbox items) are handed to it and marked delivered. Returns what was done (or '')."""
+    blank = None
     if core.sess(project) not in core.alive():
-        core.up([project])
+        core.up([project], bare=True)
+        blank = next((x["id"] for x in core.list_panes(project)), None)     # the shell tmux opens with the session
     panes = {x["title"]: x for x in core.list_panes(project)}
     if LEADER in panes and not handover: return ""
     if LEADER in panes:                                                 # handover: close the old one first
@@ -239,6 +241,7 @@ def ensure_leader(project, handover="", messages=None):
         f"(You are the leader of '{project}', woken up again. Keep {handover_file(project)} current. {CHANNEL_STYLE})" + (f" HANDOVER: {handover}" if handover else ""))
     if messages: prompt += "\n\nMessages for you:\n" + _brief(messages)
     pid, _ = _spawn(project, LEADER, link, prompt, worktree=False, resume=resume)
+    if blank and blank != pid: core.run_tmux(project, "kill-pane", "-t", blank)    # only the leader stays
     if messages:
         st = _state(project); st["turn"] = {"since": time.time(), "before": "", "relayed": False,
                                             "from_suna": any(i.get("from") in MASTERS for i in messages),
@@ -274,8 +277,11 @@ def spawn_worker(project, task, name="", by="human"):
     base = WORKER_PREFIX + (core.safe_name(name)[:20] if name else time.strftime("%H%M%S"))
     nm, i = base, 2
     while nm in taken: nm, i = f"{base}-{i}", i + 1
-    if core.sess(project) not in core.alive(): core.up([project])
+    blank = None
+    if core.sess(project) not in core.alive():
+        core.up([project], bare=True); blank = next((x["id"] for x in core.list_panes(project)), None)
     pid, d = _spawn(project, nm, link, worker_prompt(project, task, by), worktree=True)
+    if blank and blank != pid: core.run_tmux(project, "kill-pane", "-t", blank)
     _set(project, nm, {"role": "worker", "link": link, "since": time.time(), "task": task[:300], "by": by, "dir": d})
     core.team_post(project, "crew", "all", f"{by} started worker {nm} on {link}: {task[:120]}", kind="crew")
     return {"name": nm, "pane": pid, "dir": d, "model": link}
