@@ -190,8 +190,38 @@ class Web(unittest.TestCase):
         self.assertEqual(self.j("/api/approve", {"id": rid, "ok": True})[0], 200)
         self.assertEqual(json.loads((core.REQDIR / f"{rid}.json").read_text())["status"], "approved")
 
+    # ------------------------------------------------------------ the leader, live (transcript) and interrupt
+    def test_live_and_interrupt(self):
+        import re as _re
+        old = os.environ.get("CLAUDE_CONFIG_DIR"); os.environ["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
+        self.addCleanup(lambda: os.environ.__setitem__("CLAUDE_CONFIG_DIR", old) if old else os.environ.pop("CLAUDE_CONFIG_DIR", None))
+        code, r = self.j("/api/live?project=alpha")
+        self.assertEqual((code, r["events"], r["state"]), (200, [], "none"))
+        self.assertEqual(self.j("/api/live?project=nope")[0], 400)
+        self.assertEqual(self.j("/api/live?project=alpha", cookie="")[0], 401)               # same login as every /api
+        d = self.tmp / "claude" / "projects" / _re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(self.dir)); d.mkdir(parents=True)
+        fix = (ROOT / "tests" / "fixtures" / "live" / "done.jsonl").read_text().replace("/PROJECT", os.path.realpath(self.dir))
+        (d / "s.jsonl").write_text(fix)
+        code, r = self.j("/api/live?project=alpha&offset=0")
+        self.assertEqual((code, r["transcript"], r["state"]), (200, "s.jsonl", "waiting"))
+        self.assertEqual([e["kind"] for e in r["events"]], ["user", "diff", "tool_result", "text"])
+        code, r2 = self.j(f"/api/live?project=alpha&offset={r['offset']}&transcript=s.jsonl")
+        self.assertEqual((r2["events"], r2["reset"]), ([], False))
+        self.assertEqual(next(p for p in self.j("/api/overview")[1]["projects"] if p["project"] == "alpha")["live"], "waiting")
+        # interrupt: Escape into the leader's pane (a private tmux; the leader here is `cat -v`, which shows ^[)
+        code, body = self.j("/api/interrupt", {"project": "alpha"})
+        self.assertEqual(code, 400); self.assertIn("asleep", body["error"])
+        core.run_tmux("alpha", "split-window", "-t", core.tgt("alpha"), "-c", self.dir, "cat -v")
+        pid = max(core.list_panes("alpha"), key=lambda x: int(x["id"][1:]))["id"]
+        core.run_tmux("alpha", "select-pane", "-t", pid, "-T", "Lead")
+        self.assertEqual(self.j("/api/interrupt?project=alpha", {}, raid=False)[0], 403)  # same write guard
+        code, body = self.j("/api/interrupt?project=alpha", {})                            # ?project= works too
+        self.assertEqual((code, body["pane"]), (200, pid))
+        core.run_tmux("alpha", "send-keys", "-t", pid, "Enter"); time.sleep(0.5)
+        self.assertIn("^[", core.run_tmux("alpha", "capture-pane", "-p", "-t", pid).stdout)
+
     # ------------------------------------------------------------ images pasted in the web app
-    PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    PNG =b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
     def test_upload_saves_inside_the_project(self):
         data = base64.b64encode(self.PNG).decode()

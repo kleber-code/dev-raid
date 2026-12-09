@@ -1,5 +1,6 @@
 // The app's state and everything that talks to the server: the project list (/api/overview), the open channel's
-// conversation (/api/feed, fetched incrementally with ?since=), its activity (/api/activity), chat, approvals, uploads.
+// conversation (/api/feed, fetched incrementally with ?since=), its activity (/api/activity), the leader working live
+// (/api/live, its transcript, fetched incrementally by byte offset), chat, interrupt, approvals, uploads.
 import { get, post } from "./api.js";
 
 export const GENERAL = "_general", DEPLOY = "_deploy";
@@ -24,6 +25,8 @@ export const S = $state({
   draft: "",
   pending: [],                      // messages on their way (shown dimmed until the server answers)
   focusComposer: 0,                 // bumped to ask the composer for focus
+  tab: load("tab", "live"),         // a project channel: live (the leader working) | channel (the relayed conversation)
+  live: { events: [], offset: 0, transcript: null, state: "none", loading: true },
 });
 
 export const isProject = ch => !String(ch).startsWith("_");        // #main, #deploy, #root, #home are not projects
@@ -36,6 +39,18 @@ export function label(ch) {
   return projectOf(ch)?.alias || ch;
 }
 export const channels = () => [GENERAL, ...S.projects.map(p => p.project), DEPLOY, ...S.supers.map(x => x.channel)];
+// one status for a project everywhere (sidebar, headers): attn = needs you (an approval, a privilege, a question),
+// waiting = its turn ended asking you something, working, idle, asleep, none (no leader)
+export function statusOf(p) {
+  if (!p) return "none";
+  if (S.requests.some(r => r.project === p.project) || S.privileges.some(r => r.project === p.project)) return "attn";
+  if (p.leader === "asleep" || p.leader === "none") return p.leader;
+  if (p.live === "question") return "attn";
+  if (p.live === "working" || p.leader === "working") return "working";
+  if (p.live === "waiting") return "waiting";
+  return "idle";
+}
+export const STATUS_TEXT = { attn: "needs you", waiting: "waiting for you", working: "working", idle: "idle", asleep: "asleep", none: "no leader" };
 export const unread = p => p.project !== S.channel && p.last_ts > (S.seen[p.project] || 0);
 
 // ---------------------------------------------------------------- toasts and long results
@@ -95,6 +110,37 @@ export async function refreshActivity() {
   } catch { /* the next poll tries again */ }
 }
 
+// the leader live: its transcript as events (incremental by byte offset; a new conversation starts over)
+let liveToken = 0, liveBusy = false;
+export async function refreshLive() {
+  const ch = S.channel, token = liveToken;
+  if (!isProject(ch) || S.tab !== "live" || liveBusy) return;
+  liveBusy = true;                                   // one request at a time: two with the same offset would double events
+  try {
+    const params = { project: ch, offset: S.live.offset };
+    if (S.live.transcript) params.transcript = S.live.transcript;
+    const r = await get("live", params);
+    if (token !== liveToken || ch !== S.channel) return;
+    const evs = r.reset ? r.events : [...S.live.events, ...r.events];
+    S.live = { events: evs.length > 800 ? evs.slice(-800) : evs, offset: r.offset, transcript: r.transcript, state: r.state, loading: false };
+    const p = projectOf(ch); if (p && r.state !== "none") p.live = r.state;
+  } catch (e) {
+    if (token === liveToken) { S.live.loading = false; if (e.message !== "login") S.offline = true; }
+  } finally { liveBusy = false; }
+}
+function resetLive() { liveToken++; S.live = { events: [], offset: 0, transcript: null, state: "none", loading: true }; }
+
+export function setTab(t) {
+  if (t === S.tab) return;
+  S.tab = t; save("tab", t);
+  if (t === "live") { resetLive(); refreshLive(); }
+}
+
+export async function interrupt(project = S.channel) {
+  try { await post("interrupt", { project }); toast("interrupted (Esc)"); setTimeout(refreshLive, 400); }
+  catch (e) { toast(e.message, "error"); }
+}
+
 export function markSeen(ch) {
   const p = projectOf(ch);
   const ts = Math.max(p?.last_ts || 0, S.cards.length ? S.cards[S.cards.length - 1].ts : 0);
@@ -105,8 +151,8 @@ export function select(ch, view = "chat") {
   if (ch !== S.channel) {
     feedToken++;
     S.channel = ch; S.cards = []; S.feedLoading = true; S.activity = null; S.draft = "";
-    save("channel", ch);
-    refreshFeed(); refreshActivity();
+    save("channel", ch); resetLive();
+    refreshFeed(); refreshActivity(); refreshLive();
   }
   S.view = view; S.drawer = false;
   markSeen(ch);
@@ -127,8 +173,13 @@ export function startPolling() {
     setTimeout(loop, hidden ? 12000 : 1500);
   };
   refreshOverview().then(() => { refreshActivity(); loop(); });
+  const liveLoop = async () => {                     // the live view: every ~1 s while visible, paused while hidden
+    if (document.visibilityState !== "hidden") await refreshLive();
+    setTimeout(liveLoop, document.visibilityState === "hidden" ? 5000 : 1000);
+  };
+  liveLoop();
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") { refreshFeed(); refreshOverview(); }
+    if (document.visibilityState === "visible") { refreshFeed(); refreshOverview(); refreshLive(); }
   });
 }
 
@@ -137,7 +188,7 @@ export async function chat(text, channel = S.channel, title = "") {
   try {
     const r = await post("chat", { channel, text });
     showResult(r.result || "sent", title || text.split(" ")[0]);
-    setTimeout(refreshFeed, 400); setTimeout(refreshActivity, 1200); setTimeout(refreshOverview, 1500);
+    setTimeout(refreshFeed, 400); setTimeout(refreshLive, 600); setTimeout(refreshActivity, 1200); setTimeout(refreshOverview, 1500);
     return true;
   } catch (e) { toast(e.message, "error"); return false; }
 }

@@ -165,6 +165,14 @@ def _deploys(p, app):
         _DEPLOYS[app] = (time.time(), v)
     return v
 
+def _with_live(rows):
+    """the overview's rows + what each leader is doing from its transcript (working | question | waiting | idle | none)"""
+    from . import live
+    for r in rows:
+        try: r["live"] = live.state(r["project"])
+        except Exception: r["live"] = "none"
+    return rows
+
 def state():
     on = core.alive(); out = []
     for n in _projects():
@@ -276,6 +284,9 @@ def act(path, b):
             try: return {"ok": True, "text": llm.transcribe(audio, lang, fast, words=names)}
             except Exception: pass                                                # the fast model failed: the strong one
         return {"ok": True, "text": llm.transcribe(audio, lang, model, words=names)}
+    if path == "/api/interrupt":                                                # Esc in the leader's pane: it stops and waits
+        from . import live
+        return live.interrupt(p)
     if path == "/api/approve":
         r = core.answer_request(str(b.get("id", "")), bool(b.get("ok")))
         if not r: raise ValueError("that request is gone (answered or expired)")
@@ -608,13 +619,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/state": return self._send(200, state())
             if path in ("/api/overview", "/api/feed", "/api/activity"):              # the crew view model (same as the TUI)
                 from . import crew
-                if path == "/api/overview": return self._send(200, {"projects": crew.overview(), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
+                if path == "/api/overview": return self._send(200, {"projects": _with_live(crew.overview()), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
                                                                     "requests": core.pending_requests(), "privileges": crew.privileges("pending")})
                 if path == "/api/feed":
                     ch = q.get("channel", "")
                     if ch not in (crew.GENERAL, crew.DEPLOY) and ch not in {crew.super_channel(t) for t in crew.SUPER}: ch = _proj(ch)
                     return self._send(200, {"channel": ch, "cards": crew.feed(ch, float(q.get("since") or 0))})
                 return self._send(200, crew.activity(_proj(q.get("project", ""))))
+            if path == "/api/live":                                                  # the leader working, live (its transcript)
+                from . import live
+                return self._send(200, live.events(_proj(q.get("project", "")), q.get("offset") or 0, transcript=q.get("transcript") or None))
             if path == "/api/project": return self._send(200, project(_proj(q.get("project", ""))))
             if path == "/api/screen": return self._send(200, screen(_proj(q.get("project", "")), q.get("pane", ""), q.get("lines", 120)))
             if path == "/api/deploy-log":
@@ -705,7 +719,7 @@ class Handler(BaseHTTPRequestHandler):
             stop(); ts.close(pump)
 
     def do_POST(self):
-        path, _ = self._path()
+        path, q = self._path()
         if not self._auth(True, cached=False): return
         if self.headers.get("X-Raid") != "1" or "application/json" not in (self.headers.get("Content-Type") or ""):
             return self._send(403, {"error": "missing X-Raid header"})          # a cross-site form can't send these
@@ -715,6 +729,7 @@ class Handler(BaseHTTPRequestHandler):
             if n > cap: return self._send(413, {"error": "too big" + (" (max 8 MB)" if path == "/api/upload" else "")})
             b = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(b, dict): raise ValueError("bad body")
+            if "project" not in b and q.get("project"): b["project"] = q["project"]    # ?project= works too
             return self._send(200, act(path, b))
         except LookupError: return self._send(404, {"error": "not found"})
         except PermissionError as e: return self._send(403, {"error": str(e)})
