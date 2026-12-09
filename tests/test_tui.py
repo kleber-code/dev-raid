@@ -75,25 +75,32 @@ class TUI(unittest.TestCase):
         async def steps(app, pilot):
             tree = app.query_one("#nav"); node = lambda n: app._proj_nodes[n]
             self.assertIs(app.focused, tree); self.assertEqual((app.proj, app.section), ("alpha", "agents"))
-            self.assertTrue(node("alpha").is_expanded); self.assertFalse(node("beta").is_expanded)   # running ones open
+            self.assertTrue(node("alpha").is_expanded); self.assertFalse(node("beta").is_expanded)   # only the current one
             await pilot.press("down"); await pilot.pause(0.3); self.assertEqual(app.section, "tasks")
             await pilot.press("down", "down"); await pilot.pause(0.3); self.assertEqual(app.section, "deploys")
-            await pilot.press("down"); await pilot.pause(0.6)                       # onto 'beta': it opens by itself
+            await pilot.press("down"); await pilot.pause(0.5)                       # onto 'beta': the arrow only moves
+            self.assertEqual(tree.cursor_node.data, ("proj", "beta", None))
+            self.assertFalse(node("beta").is_expanded); self.assertEqual(app.proj, "alpha")
+            await pilot.press("enter"); await pilot.pause(0.6)                      # Enter opens it and closes alpha
             self.assertEqual(app.proj, "beta"); self.assertTrue(node("beta").is_expanded)
-            self.assertTrue(node("alpha").is_expanded)                              # and 'alpha' stays open
-            await pilot.press("right"); await pilot.pause(0.4)                      # → into beta's sections
-            self.assertEqual(tree.cursor_node.data[0], "sec")
-            await pilot.press("left"); await pilot.pause(0.3)                       # ← back up to the project
+            self.assertFalse(node("alpha").is_expanded)
+            self.assertEqual(tree.cursor_node.data, ("sec", "beta", "deploys"))      # cursor on the same section
+            await pilot.press("left"); await pilot.pause(0.3)                       # ← up to the project
             self.assertEqual(tree.cursor_node.data, ("proj", "beta", None))
             await pilot.press("left"); await pilot.pause(0.3); self.assertFalse(node("beta").is_expanded)   # ← closes it
-            await pilot.press("space"); await pilot.pause(0.3); self.assertTrue(node("beta").is_expanded)   # Space reopens
-            await pilot.press("up"); await pilot.pause(0.6); self.assertEqual((app.proj, app.section), ("alpha", "deploys"))
+            await pilot.press("up"); await pilot.pause(0.3)
+            self.assertEqual(tree.cursor_node.data, ("proj", "alpha", None)); self.assertFalse(node("alpha").is_expanded)
+            await pilot.press("right"); await pilot.pause(0.6)                      # → opens like Enter
+            self.assertEqual(app.proj, "alpha"); self.assertTrue(node("alpha").is_expanded)
             await pilot.press("up", "up", "up"); await pilot.pause(0.3); self.assertEqual(app.section, "agents")
             await pilot.press("enter"); await pilot.pause(0.3)
-            self.assertIsInstance(app.focused, tui_app.PaneView)                    # Enter: into the live screens
+            self.assertIsInstance(app.focused, tui_app.PaneView)                    # Enter on a section: into it
             await pilot.press("escape"); await pilot.pause(0.2); self.assertIs(app.focused, tree)   # Esc: back
-            core.task_add("alpha", "write docs"); app.reload(); await pilot.pause(0.6)
-            self.assertEqual(str(app._sec_leaves[("alpha", "tasks")].label), "Tasks (1)")     # live counts in the sidebar
+            core.task_add("alpha", "write docs"); app.reload()
+            for _ in range(30):                                                     # live counts in the sidebar
+                await pilot.pause(0.1)
+                if str(app._sec_leaves[("alpha", "tasks")].label) == "Tasks (1)": break
+            self.assertEqual(str(app._sec_leaves[("alpha", "tasks")].label), "Tasks (1)")
         self.run_app(steps)
 
     def test_live_screen_and_typing_into_an_agent(self):

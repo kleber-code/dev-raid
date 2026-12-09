@@ -308,12 +308,13 @@ class Raid(App):
 
     def reload(self):
         """gather everything in a thread (git/CI details can take seconds) and paint it on the main thread"""
-        self._gather(self.proj)
+        self._seq = getattr(self, "_seq", 0) + 1
+        self._gather(self.proj, self._seq)
 
     load_project = reload
 
-    @work(thread=True, exclusive=True, group="gather")
-    def _gather(self, p):
+    @work(thread=True, group="gather")
+    def _gather(self, p, seq=0):
         names = self.projects(); on = core.alive()
         sig = tuple((n, core.sess(n) in on) for n in names)
         if p not in names: p = names[0] if names else None
@@ -328,9 +329,11 @@ class Raid(App):
             d = {"on": core.sess(p) in on, "panes": panes, "tasks": core.task_list(p), "reqs": core.pending_requests(),
                  "app": (core.load_projects().get(p) or {}).get("satela_app"),
                  "git": core.git_detail_cached(core.pdir(p), ttl=30) if os.path.isdir(core.pdir(p) or "") else None}
-        self.call_from_thread(self._apply, p, sig, d, core.plan_status() or {})
+        self.call_from_thread(self._apply, p, sig, d, core.plan_status() or {}, seq)
 
-    def _apply(self, p, sig, d, plan):
+    def _apply(self, p, sig, d, plan, seq=0):
+        if seq and seq < getattr(self, "_painted", 0): return     # an older gather finishing late: stale, drop it
+        self._painted = seq
         if p != self.proj and self.proj is not None and any(n == self.proj for n, _ in sig):
             return self.reload()                            # the user switched project meanwhile: gather that one
         if sig != self._proj_sig:
@@ -501,8 +504,8 @@ class Raid(App):
     def _build_tree(self, sig):
         tree = self.query_one("#nav", Tree); self._rebuilding = True
         tree.clear(); self._proj_nodes, self._sec_leaves = {}, {}
-        if self._expanded is None:                             # first look: every running project open, plus the current one
-            self._expanded = {n for n, alive in sig if alive} | ({self.proj} if self.proj else set())
+        if self._expanded is None:                             # first look: only the current project open
+            self._expanded = {self.proj} if self.proj else set()
         for n, alive in sig:
             node = tree.root.add(Text.assemble(("● " if alive else "○ ", "green" if alive else "grey50"), n),
                                  data=("proj", n, None), expand=(n in self._expanded))
@@ -528,7 +531,7 @@ class Raid(App):
         if name != self.proj:
             self._rebuilding = True
             self.proj = name; self.d = {}; self._team_last = 0.0; self.query_one("#teamlog", RichLog).clear()
-            self._open(name)
+            if name not in (self._expanded or set()): self._open(name)
             def done():
                 t = target if target is not None else self._sec_leaves.get((name, self.section))
                 if t is not None: self.query_one("#nav", Tree).move_cursor(t)
@@ -538,10 +541,26 @@ class Raid(App):
         self.refresh_bindings()
 
     def _open(self, name, opened=True):
+        """one project open at a time: opening one closes the others (keeps the sidebar short)"""
         node = self._proj_nodes.get(name)
         if node is None: return
-        if opened: node.expand(); (self._expanded or set()).add(name)
-        else: node.collapse(); (self._expanded or set()).discard(name)
+        if self._expanded is None: self._expanded = set()
+        if opened:
+            for other, n in self._proj_nodes.items():
+                if other != name and n.is_expanded: n.collapse()
+            self._expanded.clear(); self._expanded.add(name); node.expand()
+        else: node.collapse(); self._expanded.discard(name)
+
+    def open_project(self, name):
+        """Enter / click / → on a project: open it (closing the others), make it current, cursor on its section"""
+        self._rebuilding = True
+        self._open(name)
+        def done():
+            leaf = self._sec_leaves.get((name, self.section))
+            if leaf is not None: self.query_one("#nav", Tree).move_cursor(leaf)
+            self._rebuilding = False
+        self.call_after_refresh(done)
+        self._show(name, self.section, target=self._sec_leaves.get((name, self.section)))
 
     COMPACT_W = 80
 
@@ -578,10 +597,7 @@ class Raid(App):
         if self.focused is not nav or e.key not in ("left", "right") or nav.cursor_node is None or not nav.cursor_node.data: return
         kind, name, sec = nav.cursor_node.data; e.stop()
         if e.key == "right":
-            if kind == "proj":
-                self._open(name)
-                leaf = self._sec_leaves.get((name, self.section)) or self._sec_leaves.get((name, "agents"))
-                if leaf is not None: self.call_after_refresh(nav.move_cursor, leaf)
+            if kind == "proj": self.open_project(name)
             else: self.focus_section()                            # → on a section: into its list
         else:
             if kind == "sec": nav.move_cursor(self._proj_nodes[name])  # ← on a section: up to its project
@@ -589,22 +605,26 @@ class Raid(App):
 
     @on(Tree.NodeExpanded, "#nav")
     @on(Tree.NodeCollapsed, "#nav")
-    def nav_toggled(self, e):                                     # Space / clicks on the arrow: remember what is open
+    def nav_toggled(self, e):                                     # Space / clicks on the arrow: still one open at a time
         if e.node.data and e.node.data[0] == "proj" and self._expanded is not None and not self._rebuilding:
-            (self._expanded.add if e.node.is_expanded else self._expanded.discard)(e.node.data[1])
+            if e.node.is_expanded: self._open(e.node.data[1])
+            else: self._expanded.discard(e.node.data[1])
 
     @on(Tree.NodeHighlighted, "#nav")
     def nav_moved(self, e):
         if self._rebuilding or not e.node.data: return
         kind, name, sec = e.node.data
+        if kind == "proj": return                                # the arrows only move: Enter or a click opens a project
         self._show(name, sec, target=e.node)
 
     @on(Tree.NodeSelected, "#nav")
     def nav_enter(self, e):
         if not e.node.data: return
         kind, name, sec = e.node.data
-        if kind == "proj":                                       # Enter/Space on a project: open or close it
-            self._open(name, not e.node.is_expanded); return
+        if kind == "proj":                                       # Enter / click on a project: open it (or close it if open)
+            if e.node.is_expanded and name == self.proj: self._open(name, False)
+            else: self.open_project(name)
+            return
         self.focus_section()
 
     def focus_section(self):
