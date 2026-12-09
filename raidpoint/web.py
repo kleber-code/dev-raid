@@ -265,10 +265,16 @@ def act(path, b):
         if not audio or len(audio) > 14_000_000: raise ValueError("send 1 s to ~5 min of audio")
         try: base64.b64decode(audio[:64] + "=" * (-len(audio[:64]) % 4), validate=False)
         except Exception: raise ValueError("bad audio")
-        model = (core.load_config().get("web") or {}).get("stt_model") or llm.STT_MODEL
-        from . import crew
-        names = [f"@{r['alias']}" for r in crew.overview()] + [r["alias"] for r in crew.overview()]
-        return {"ok": True, "text": llm.transcribe(audio, str(b.get("lang") or "pt-BR"), model, words=names)}
+        wc = core.load_config().get("web") or {}
+        model = wc.get("stt_model") or llm.STT_MODEL
+        fast = wc.get("stt_fast_model") or llm.STT_FAST_MODEL                     # live pieces: speed matters
+        names = sorted({(v.get("alias") or k) for k, v in core.load_projects().items()
+                        if isinstance(v, dict) and not k.startswith("_")})        # cheap: no tmux calls per piece
+        lang = str(b.get("lang") or "pt-BR")
+        if b.get("fast"):
+            try: return {"ok": True, "text": llm.transcribe(audio, lang, fast, words=names)}
+            except Exception: pass                                                # the fast model failed: the strong one
+        return {"ok": True, "text": llm.transcribe(audio, lang, model, words=names)}
     if path == "/api/approve":
         r = core.answer_request(str(b.get("id", "")), bool(b.get("ok")))
         if not r: raise ValueError("that request is gone (answered or expired)")

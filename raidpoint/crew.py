@@ -947,6 +947,11 @@ def to_master(project, text, frm=None, post=True):
     CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_master_file(), items[-200:])
     return "queued for Luna"
 
+def _for_agents(text):
+    """Luna's answer as a leader gets it: without her language tips for Kleber ("Quick tip: say ...")"""
+    keep = [l for l in (text or "").splitlines() if not re.match(r"\s*(quick tip|small (english )?correction|dica)\b", l, re.I)]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(keep)).strip()
+
 QUIET = {"ok", "ok.", "noted", "noted.", "👍", "certo", "beleza", "ack", "roger", "wilco"}
 
 def process_master(limit=3):
@@ -964,7 +969,9 @@ def process_master(limit=3):
         except Exception as e:
             it["status"] = "queued" if time.time() - it["ts"] < 1800 else "failed"; core.write_json_atomic(_master_file(), items)
             did.append(f"{it['from']} -> luna: {str(e)[:120]}"); break
-        if reply.lower().strip(" .!") in {q.strip(" .!") for q in QUIET} or not reply:
+        reply = _for_agents(reply)
+        first = (reply.splitlines() or [""])[0].lower().strip(" .!")
+        if not reply or first in {q.strip(" .!") for q in QUIET}:   # "ok" first: anything after it belongs to another talk
             did.append(f"{it['from']} -> luna: ok"); continue
         core.team_post(GENERAL, MASTER, it["from"], reply, kind="master")
         if hop_ok(MASTER, it["from"]): wake(it["project"], MASTER, reply); did.append(f"{it['from']} -> luna -> back to {it['from']}")

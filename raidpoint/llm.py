@@ -243,6 +243,7 @@ def with_cache_marks(messages, model):
 
 STT_MODEL = "google/gemini-3.8-flash"
 
+STT_FAST_MODEL = "google/gemini-3.5-flash-lite"           # live dictation pieces: ~2 s instead of ~4-5 s, same quality
 STT_WORDS = ["Luna", "raid", "deploy", "commit", "branch", "merge", "worker", "task"]
 
 def transcribe(wav_b64, lang="pt-BR", model=None, client=None, words=()):
@@ -265,5 +266,7 @@ def transcribe(wav_b64, lang="pt-BR", model=None, client=None, words=()):
     why, text = ask(True)
     if not text or why == "content_filter":
         why, text = ask(False)                                   # blocked or empty with the glossary: try plain
+    if re.fullmatch(r"\s*[\[(<*].{0,40}[\])>*]\s*", text or "") or re.fullmatch(r"\W*", text or ""):
+        return ""                                                # "[silence]", "(no speech)", "..." = nothing said
     return text
 

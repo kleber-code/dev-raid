@@ -363,6 +363,10 @@ class Crew(unittest.TestCase):
         self.assertTrue(any(m["from"] == "@scm" and m["to"] == "luna" for m in core.team_read(crew.GENERAL)))
         self.assertEqual(crew.process_master(), ["@scm -> luna: ok"]); self.assertIn("DB migration", sent[-1])
         self.assertEqual(crew.inbox("demo"), [])
+        answers.append("ok\n\nNo, the web app does not update by itself.\n\nQuick tip: say X")    # crossed with Kleber's talk
+        tools.t_team_post({"project": "demo", "to": "luna", "text": "RESULT done"})
+        self.assertEqual(crew.process_master(), ["@scm -> luna: ok"]); self.assertEqual(crew.inbox("demo"), [])
+        self.assertEqual(crew._for_agents("Merge it.\n\nQuick tip: say \"merge\"."), "Merge it.")
         # a real answer goes back to the leader
         answers.append("Yes, run it on staging first.")
         tools.t_team_post({"project": "demo", "to": "@suna", "text": "migration ready"})

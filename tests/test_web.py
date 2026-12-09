@@ -136,6 +136,25 @@ class Web(unittest.TestCase):
         self.assertEqual((code, r["text"]), (200, "abre o projeto scm")); self.assertEqual(seen["lang"], "pt-BR")
         self.assertEqual(self.j("/api/transcribe", {"audio": ""})[0], 400)
         self.assertEqual(self.j("/api/transcribe", {"audio": "x"}, raid=False)[0], 403)      # same guards as every write
+        # live pieces use the fast model; if it fails, the strong one answers (the piece is never lost)
+        calls = []
+        def fake(audio, lang="pt-BR", model=None, words=()):
+            calls.append(model)
+            if model == llm.STT_FAST_MODEL: raise RuntimeError("provider down")
+            return "depois faz o deploy"
+        llm.transcribe = fake
+        wav = base64.b64encode(b"RIFF....WAVEfmt " + b"\0" * 64).decode()
+        code, r = self.j("/api/transcribe", {"audio": wav, "lang": "pt-BR", "fast": True})
+        self.assertEqual((code, r["text"]), (200, "depois faz o deploy")); self.assertEqual(calls, [llm.STT_FAST_MODEL, llm.STT_MODEL])
+        llm.transcribe = old
+        class FakeOR:                                                                         # "[silence]" is nothing said
+            def _open(self, *a, **k):
+                import io, json as _j
+                class R(io.BytesIO):
+                    def __enter__(s): return s
+                    def __exit__(s, *x): pass
+                return R(_j.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "[silence]"}}]}).encode())
+        self.assertEqual(llm.transcribe("AAAA", client=FakeOR()), "")
 
     def test_writes_need_the_x_raid_header(self):
         code, body = self.j("/api/task", {"project": "alpha", "title": "x"}, raid=False)

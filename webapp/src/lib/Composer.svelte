@@ -1,9 +1,10 @@
 <script>
   // The message box (always at the bottom): Enter sends to /api/chat, Shift+Enter is a new line. "/" and "@" suggest
   // commands and leaders. Images (attach or paste) are uploaded into the project and sent as "[image] <path>" lines,
-  // so the leader can open them. The mic dictates (Web Speech API; hidden where the browser has none).
+  // so the leader can open them. The mic dictates live: the text builds in the box while you talk (server transcription).
   import { untrack } from "svelte";
   import { S, isProject, label, chat, upload, toast } from "./store.svelte.js";
+  import { segmenter, wavB64 } from "./dictation.js";
   import { post } from "./api.js";
   import Icon from "./Icon.svelte";
 
@@ -104,48 +105,75 @@
   function removeAtt(a) { URL.revokeObjectURL(a.url); atts = atts.filter(x => x.id !== a.id); }
   $effect(() => { S.channel; untrack(() => { atts.forEach(a => URL.revokeObjectURL(a.url)); atts = []; }); });
 
-  // ------------------------------------------------------------ dictation: record here, transcribe on the server
-  // (the browser's own speech recognition was poor): MediaRecorder -> 16 kHz mono WAV -> /api/transcribe
-  const SR = !!(navigator.mediaDevices && window.MediaRecorder);
-  let rec = null, chunks = [], stream = null, listening = $state(false), busy = $state(false), secs = $state(0), timer = null;
+  // ------------------------------------------------------------ dictation, live: the text builds while you talk
+  // The mic is read as raw audio (16 kHz mono). At every pause (or every 12 s) that piece is sent to /api/transcribe at
+  // once and its text goes into the message box, in order. A piece that fails is retried; silence is never sent. The
+  // whole recording is kept, so a failed piece never costs the message: "retry" transcribes everything again.
+  const SR = !!(navigator.mediaDevices && (window.AudioContext || window.webkitAudioContext));
+  let listening = $state(false), busy = $state(false), secs = $state(0), live = $state(""), failedAudio = $state(null);
   let lang = $state(localStorage.getItem("devraid.lang") || "pt-BR");
-  async function toggleMic() {
-    if (busy) return;
-    if (listening) { rec?.stop(); return; }
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true } }); }
-    catch (e) { toast("mic: " + (e.message || e.name), "error"); return; }
-    chunks = []; rec = new MediaRecorder(stream);
-    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-    rec.onstop = async () => {
-      listening = false; clearInterval(timer); stream.getTracks().forEach(t => t.stop());
-      if (secs < 1) { toast("hold on a bit longer", "error"); return; }
-      busy = true;
-      try {
-        const wav = await toWav16k(new Blob(chunks, { type: rec.mimeType }));
-        const r = await post("transcribe", { audio: wav, lang });
-        const t = (r.text || "").trim();
-        if (t) S.draft = (S.draft ? S.draft.replace(/\s*$/, " ") : "") + t; else toast("no speech heard", "error");
-      } catch (e) { toast("transcription: " + e.message, "error"); }
-      busy = false; ta?.focus();
-    };
-    rec.start(250); listening = true; secs = 0; timer = setInterval(() => { secs++; if (secs >= 300) rec.stop(); }, 1000);
+  let ctx = null, stream = null, proc = null, srcNode = null, timer = null, seg = null, texts = [], pending = 0, base = "";
+
+  function showText() {                                       // what was heard so far, in order, right in the message box
+    const heard = texts.filter(t => t && t !== "\u0000").join(" ").replace(/\s+/g, " ").trim();
+    S.draft = (base ? base.replace(/\s*$/, " ") : "") + heard;
+    live = texts.some(t => t === undefined) ? "…" : "";
   }
-  async function toWav16k(blob) {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = await ctx.decodeAudioData(await blob.arrayBuffer()); ctx.close();
-    const rate = 16000, len = Math.ceil(src.duration * rate);
-    const off = new OfflineAudioContext(1, len, rate); const node = off.createBufferSource();
-    node.buffer = src; node.connect(off.destination); node.start();
-    const pcm = (await off.startRendering()).getChannelData(0);
-    const buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
-    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-    w(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true);
-    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
-    v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, pcm.length * 2, true);
-    for (let i = 0; i < pcm.length; i++) { const x = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
-    let bin = ""; const bytes = new Uint8Array(buf);
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
+  async function transcribePiece(chunks, idx) {
+    pending++; texts[idx] = undefined; showText();
+    const audio = wavB64(chunks);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const r = await post("transcribe", { audio, lang, fast: true });
+        texts[idx] = (r.text || "").trim() || "\u0000"; break;
+      } catch (e) {
+        if (attempt === 2) { texts[idx] = "\u0000"; failedAudio = seg.all(); toast("a piece was not transcribed — tap ↻ to retry the whole recording", "error"); }
+        else await new Promise(res => setTimeout(res, 800 * (attempt + 1)));
+      }
+    }
+    pending--; showText();
+    if (!listening && !pending) finish();
+  }
+  async function toggleMic() {
+    if (listening) return stopMic();
+    if (busy) return;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true, autoGainControl: true } }); }
+    catch (e) {
+      const why = { NotAllowedError: "permission denied — allow the microphone for this site", NotFoundError: "no microphone found",
+                    NotReadableError: "the microphone is busy in another app" }[e.name] || (e.message || e.name);
+      toast("mic: " + why, "error"); return;
+    }
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === "suspended") await ctx.resume();
+    seg = segmenter((chunks, idx) => transcribePiece(chunks, idx)); texts = []; pending = 0; failedAudio = null;
+    srcNode = ctx.createMediaStreamSource(stream);
+    proc = ctx.createScriptProcessor(4096, 1, 1); proc.onaudioprocess = e => seg.feed(e.inputBuffer.getChannelData(0), ctx.sampleRate);
+    srcNode.connect(proc); proc.connect(ctx.destination);
+    base = S.draft; listening = true; secs = 0;
+    timer = setInterval(() => { secs++; if (secs >= 600) stopMic(); }, 1000);
+  }
+  function stopMic() {
+    if (!listening) return;
+    clearInterval(timer);
+    try { proc.disconnect(); srcNode.disconnect(); } catch { /* already gone */ }
+    stream?.getTracks().forEach(t => t.stop()); ctx?.close();
+    seg.end(); listening = false;
+    if (pending) busy = true; else finish();
+  }
+  function finish() {
+    busy = false; showText(); live = "";
+    if (!texts.some(t => t && t !== "\u0000") && !failedAudio) toast(secs < 1 ? "hold on a bit longer" : "no speech heard", "error");
+    ta?.focus();
+  }
+  async function retryAll() {                                 // the whole recording again, in one piece
+    if (!failedAudio) return;
+    busy = true;
+    try {
+      const r = await post("transcribe", { audio: wavB64(failedAudio), lang });
+      const t = (r.text || "").trim();
+      if (t) { S.draft = (base ? base.replace(/\s*$/, " ") : "") + t; failedAudio = null; } else toast("still nothing heard", "error");
+    } catch (e) { toast("transcription: " + e.message, "error"); }
+    busy = false; ta?.focus();
   }
   function toggleLang() { lang = lang === "pt-BR" ? "en-US" : "pt-BR"; localStorage.setItem("devraid.lang", lang); }
 </script>
@@ -181,9 +209,12 @@
       onkeydown={onKey} onpaste={onPaste} enterkeyhint="send"></textarea>
     {#if SR}
       <button type="button" class="lang-btn" title="Dictation language" onclick={toggleLang}>{lang === "pt-BR" ? "PT" : "EN"}</button>
-      <button type="button" class="icon-btn mic" class:on={listening} class:busy disabled={busy}
-        title={busy ? "Transcribing…" : listening ? `Recording ${secs}s — tap to stop` : "Dictate"}
-        aria-label="Dictate" aria-pressed={listening} onclick={toggleMic}>{#if listening}<span class="rec-secs">{secs}s</span>{:else if busy}…{:else}<Icon name="mic" />{/if}</button>
+      {#if failedAudio && !listening}
+        <button type="button" class="icon-btn" title="Transcribe the whole recording again" aria-label="Retry transcription" disabled={busy} onclick={retryAll}>↻</button>
+      {/if}
+      <button type="button" class="icon-btn mic" class:on={listening} class:busy disabled={busy && !listening}
+        title={busy ? "Finishing the transcription…" : listening ? `Recording ${secs}s — tap to stop` : "Dictate (the text appears while you talk)"}
+        aria-label="Dictate" aria-pressed={listening} onclick={toggleMic}>{#if listening}<span class="rec-secs">{secs}s{live}</span>{:else if busy}…{:else}<Icon name="mic" />{/if}</button>
     {/if}
     <button type="submit" class="send-btn" disabled={sending || (!S.draft.trim() && !atts.some(a => a.abs))} aria-label="Send"><Icon name="send" /></button>
   </div>
