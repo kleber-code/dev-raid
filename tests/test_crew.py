@@ -418,6 +418,40 @@ class Crew(unittest.TestCase):
         self.assertIn("payment links", core.pane_text("demo", crew._leader_pane("demo")["id"], 80))
         self.assertGreater(crew.roster()["demo"][crew.LEADER]["context_since"], time.time() - 60)
 
+    def test_auto_update_on_push_and_rollback(self):
+        git = lambda d, *a: subprocess.run(["git", "-C", str(d), "-c", "user.email=t@t", "-c", "user.name=t", *a], capture_output=True, text=True, check=True)
+        bare = self.tmp / "gh.git"; subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+        work = self.tmp / "ws"; other = self.tmp / "laptop"
+        subprocess.run(["git", "clone", "-q", str(bare), str(work)], check=True); git(work, "commit", "-q", "--allow-empty", "-m", "one"); git(work, "push", "-q", "-u", "origin", "HEAD:main")
+        subprocess.run(["git", "clone", "-q", str(bare), str(other)], check=True)
+        core.update_projects(lambda db: db.__setitem__("app", {"dir": str(work)}))
+        (other / "f.txt").write_text("x"); git(other, "add", "."); git(other, "commit", "-q", "-m", "feature x"); git(other, "push", "-q")
+        did = crew.sync_workspaces(force=True)
+        self.assertIn("app: pulled 1", did); self.assertTrue((work / "f.txt").exists())
+        self.assertIn("pulled 1 commit(s) from GitHub: feature x", core.team_read("app")[-1]["text"])
+        (work / "f.txt").write_text("leader is editing")                                   # a leader's half-done work
+        (other / "f.txt").write_text("y"); git(other, "commit", "-qam", "feature y"); git(other, "push", "-q")
+        self.assertIn("app: not pulled (dirty)", crew.sync_workspaces(force=True))
+        self.assertEqual((work / "f.txt").read_text(), "leader is editing")                # untouched
+        self.assertEqual(crew.sync_workspaces(force=True), [])                             # told once
+        # self-update: a broken new version is rolled back by itself
+        lib = self.tmp / "prefix" / "lib" / "devraid"; (lib / "raidpoint").mkdir(parents=True)
+        for f in ("core", "crew", "web", "hub", "tools"): (lib / "raidpoint" / f"{f}.py").write_text("")
+        (lib / "raidpoint" / "__init__.py").write_text(""); (lib / "COMMIT").write_text("aaaaaaa")
+        src = self.tmp / "src"; src.mkdir()
+        (src / "Makefile").write_text("install-headless:\n\tprintf 'def broken(:\\n' > $(PREFIX)/lib/devraid/raidpoint/web.py\n\techo bbbbbbb > $(PREFIX)/lib/devraid/COMMIT\n")
+        old_root, old_mode = core.APP_ROOT, core.install_mode
+        core.APP_ROOT = lib; core.install_mode = lambda: "release"
+        self.addCleanup(lambda: (setattr(core, "APP_ROOT", old_root), setattr(core, "install_mode", old_mode)))
+        msg = crew.self_update(str(src), "app", restart=False)
+        self.assertIn("FAILED, rolled back to aaaaaaa", msg)
+        self.assertEqual((lib / "raidpoint" / "web.py").read_text(), "")                   # the old copy is back
+        (src / "Makefile").write_text("install-headless:\n\techo bbbbbbb > $(PREFIX)/lib/devraid/COMMIT\n")
+        self.assertIn("updated aaaaaaa → bbbbbbb", crew.self_update(str(src), "app", restart=False))
+        self.assertEqual(len(list(crew._versions_dir().iterdir())), 2)                     # older installs kept
+        self.assertIn("rolled back to", crew.self_rollback(restart=False))
+        self.assertEqual((lib / "COMMIT").read_text().strip(), "aaaaaaa")
+
     def test_feed_activity_and_overview(self):
         crew.set_alias("scm", "demo"); crew.enable("demo")
         core.team_post("demo", core.HUMAN, "@scm", "please fix the login", kind="mention")

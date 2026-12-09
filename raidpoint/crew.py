@@ -14,7 +14,7 @@ resets (the "rail of locks") and the next link is used:
 
 Override them in config.toml [crew] (leader / worker / thinker = ["provider:model", ...]); [crew] yolo = true starts the
 agents without permission prompts. Locks live in data/locks.json; the roster in data/crew.json. Stdlib only."""
-import json, os, re, shlex, shutil, subprocess, time, uuid
+import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from . import core
 
 DEFAULT_CHAINS = {
@@ -1422,3 +1422,110 @@ WantedBy=default.target
         subprocess.run(["systemctl", "--user", *a], check=False)
     return f"ok: {unit.name} running"
 
+
+
+# ---------------------------------------------------------------- auto-update on push: every project checkout follows GitHub
+SYNC_EVERY_S = 120
+KEEP_VERSIONS = 5
+
+def _sync_file(): return CREWDIR / "sync.json"
+
+def _g(d, *a, timeout=60):
+    return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, timeout=timeout)
+
+def sync_workspaces(force=False):
+    """each crew project checkout fast-forwards to what was pushed to GitHub (every ~2 min). A checkout with local
+    changes or local commits is never touched: the channel is told once. A pull of /dev/raid itself reinstalls it."""
+    try: st = json.loads(_sync_file().read_text())
+    except Exception: st = {}
+    if not force and time.time() - st.get("last", 0) < SYNC_EVERY_S: return []
+    st["last"] = time.time(); warned = st.setdefault("warned", {}); did = []
+    for project, p in core.load_projects().items():
+        if not isinstance(p, dict) or p.get("host") or project.startswith("_"): continue
+        d = os.path.expanduser(p.get("dir") or "")
+        if not d or not os.path.isdir(os.path.join(d, ".git")): continue
+        try:
+            if _g(d, "fetch", "--quiet").returncode != 0: continue
+            up = _g(d, "rev-parse", "@{u}").stdout.strip()
+            if not up: continue
+            behind = int(_g(d, "rev-list", "--count", "HEAD..@{u}").stdout.strip() or 0)
+            if not behind: continue
+            ahead = int(_g(d, "rev-list", "--count", "@{u}..HEAD").stdout.strip() or 0)
+            dirty = bool(_g(d, "status", "--porcelain", "--untracked-files=no").stdout.strip())
+            if dirty or ahead:
+                if warned.get(project) != up:
+                    warned[project] = up
+                    core.team_post(project, "crew", "all", f"GitHub has {behind} new commit(s), but this checkout has "
+                                   + ("local changes" if dirty else f"{ahead} local commit(s)") + ": not pulled. Commit/push or clean it.", kind="crew")
+                    did.append(f"{project}: not pulled ({'dirty' if dirty else 'ahead'})")
+                continue
+            subj = _g(d, "log", "-1", "--format=%s", "@{u}").stdout.strip()
+            if _g(d, "pull", "--ff-only", "--quiet").returncode != 0: continue
+            warned.pop(project, None)
+            core.team_post(project, "crew", "all", f"↓ pulled {behind} commit(s) from GitHub: {subj[:120]}", kind="crew")
+            did.append(f"{project}: pulled {behind}")
+            if core.REPO in _g(d, "remote", "get-url", "origin").stdout:          # /dev/raid itself
+                did.append(self_update(d, project))
+        except Exception as e:
+            did.append(f"{project}: sync {str(e)[:100]}")
+    CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_sync_file(), st)
+    return did
+
+def _versions_dir(): return core.APP_ROOT.parent / "devraid.versions"
+
+def _smoke(libdir):
+    """does the installed copy even start? (imports every module the services use)"""
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import raidpoint.core, raidpoint.crew, raidpoint.web, raidpoint.hub, raidpoint.tools"
+    r = subprocess.run([sys.executable, "-c", code, str(libdir)], capture_output=True, text=True, timeout=60)
+    return r.returncode == 0, (r.stderr or "")[-300:]
+
+def self_update(src, project=None, restart=True):
+    """reinstall /dev/raid from its checkout: keep the last KEEP_VERSIONS installs, install, smoke test, roll back by
+    itself if the new copy does not start, then restart the services"""
+    import shutil as _sh, sys as _sys
+    lib = core.APP_ROOT
+    if core.install_mode() == "git": return "running from a checkout: nothing to install"
+    prefix = lib.parent.parent
+    vd = _versions_dir(); vd.mkdir(parents=True, exist_ok=True)
+    old = (lib / "COMMIT").read_text().strip()[:7] if (lib / "COMMIT").exists() else "unknown"
+    keep = vd / f"{time.strftime('%Y%m%d-%H%M%S')}.{int(time.time() * 1000) % 1000:03d}-{old}"
+    _sh.copytree(lib, keep, symlinks=True)
+    for x in sorted(vd.iterdir())[:-KEEP_VERSIONS]: _sh.rmtree(x, ignore_errors=True)
+    r = subprocess.run(["make", "install-headless", f"PREFIX={prefix}"], cwd=src, capture_output=True, text=True, timeout=600)
+    ok, err = (r.returncode == 0, (r.stderr or r.stdout)[-300:])
+    if ok: ok, err = _smoke(lib)
+    new = (lib / "COMMIT").read_text().strip()[:7] if (lib / "COMMIT").exists() else "?"
+    if not ok:
+        _sh.rmtree(lib, ignore_errors=True); _sh.copytree(keep, lib, symlinks=True)
+        msg = f"✗ /dev/raid update to {new} FAILED, rolled back to {old}: {err.strip()[:200]}"
+        core.team_post(project or GENERAL, "crew", "all", msg, kind="crew"); return msg
+    msg = f"✓ /dev/raid updated {old} → {new} (previous {KEEP_VERSIONS} kept; `raidpoint crew rollback` goes back)"
+    core.team_post(project or GENERAL, "crew", "all", msg, kind="crew")
+    if restart and not os.environ.get("RAIDPOINT_TESTING"):
+        subprocess.run(["systemctl", "--user", "restart", "devraid-hub", "devraid-web"], capture_output=True, timeout=60)
+        subprocess.run(["systemctl", "--user", "--no-block", "restart", "devraid-crew"], capture_output=True, timeout=30)
+    return msg
+
+def self_rollback(restart=True):
+    """go back to the previous kept install (the newest in devraid.versions)"""
+    import shutil as _sh
+    vd = _versions_dir(); vs = sorted(vd.iterdir()) if vd.exists() else []
+    if not vs: return "no previous version kept"
+    lib = core.APP_ROOT; prev = vs[-1]
+    _sh.rmtree(lib, ignore_errors=True); _sh.copytree(prev, lib, symlinks=True); _sh.rmtree(prev, ignore_errors=True)
+    if restart and not os.environ.get("RAIDPOINT_TESTING"):
+        subprocess.run(["systemctl", "--user", "restart", "devraid-hub", "devraid-web"], capture_output=True, timeout=60)
+        subprocess.run(["systemctl", "--user", "--no-block", "restart", "devraid-crew"], capture_output=True, timeout=30)
+    return f"rolled back to {prev.name}"
+
+NODE_UPDATE_EVERY_S = 1800
+
+def node_self_update(state={"last": 0}):
+    """a node (root on the VPS, the PC) installs what was pushed to GitHub main, then re-executes itself (~30 min)"""
+    if time.time() - state["last"] < NODE_UPDATE_EVERY_S: return ""
+    state["last"] = time.time()
+    if not (cfg().get("node_auto_update", True)): return ""
+    r = core.check_update(apply=True)
+    if r["status"] == "updated":
+        os.execv(sys.executable, [sys.executable, *sys.argv])          # come back on the new code
+    return "" if r["status"] in ("current", "skipped") else f"update: {r['status']} {r.get('msg', '')[:120]}"

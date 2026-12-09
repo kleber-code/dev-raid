@@ -472,6 +472,7 @@ def cmd_crew(a):
                 for line in crew.process_master(): print(time.strftime("%H:%M:%S"), "to luna:", line, flush=True)
                 r = crew.patrol()
                 if r: print(time.strftime("%H:%M:%S"), "heartbeat round:", r, flush=True)
+                for line in crew.sync_workspaces(): print(time.strftime("%H:%M:%S"), "github:", line, flush=True)
             except Exception as e: print(time.strftime("%H:%M:%S"), "to luna:", e, flush=True)
             if n % 2 == 0 and any(isinstance(v, dict) and v.get("satela_app") for v in core.load_projects().values()):
                 try:                                              # #deploy: every release of every linked app (~1/min)
@@ -481,6 +482,10 @@ def cmd_crew(a):
             n += 1; time.sleep(30)
     elif sub == "service" and a[1:2] == ["install"]:
         print(crew.install_service())
+    elif sub == "sync":                                         # pull what was pushed to GitHub now (the watch does it every 2 min)
+        for line in crew.sync_workspaces(force=True) or ["everything is up to date"]: print(line)
+    elif sub == "rollback":                                     # back to the previous /dev/raid install
+        print(crew.self_rollback())
     elif sub == "alias" and len(a) == 3:
         crew.set_alias(a[1], a[2]); print(f"@{a[1].lstrip('@').lower()} = {a[2]}")
     elif sub == "say" and len(a) >= 2:
@@ -516,6 +521,10 @@ def cmd_node(a):
             try:
                 for line in crew.node_tick(hub): print(time.strftime("%H:%M:%S"), line, flush=True)
             except Exception as e: print(time.strftime("%H:%M:%S"), "hub:", e, flush=True)
+            try:
+                u = crew.node_self_update()
+                if u: print(time.strftime("%H:%M:%S"), u, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "update:", e, flush=True)
             if "--once" in a: return
             time.sleep(15)
     print(__doc__)
