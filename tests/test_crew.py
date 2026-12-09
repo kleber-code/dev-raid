@@ -237,7 +237,7 @@ class Crew(unittest.TestCase):
         sent = []
         class FakeSuna:
             def send(self, text, on_delta=None):
-                sent.append(text); return "Ok! @scm please run the tests and report back."
+                sent.append(text); return "Ok!\n@scm please run the tests and report back."
         old = orchestrator.get_provider; orchestrator.get_provider = lambda *a, **k: FakeSuna()
         self.addCleanup(setattr, orchestrator, "get_provider", old)
         r = crew.chat(crew.GENERAL, "how is scm doing?")
@@ -247,6 +247,11 @@ class Crew(unittest.TestCase):
         crew.node_seen("neko-pc"); self.assertIn("neko-pc online", crew.master_briefing())
         self.assertEqual(core.team_read(crew.GENERAL)[-1]["from"], "suna")          # her answer on #general
         self.assertTrue(any(i["from"] == "suna" for i in crew.inbox("demo")))      # her @scm line woke the leader
+        self.conf["crew"]["briefing"] = False                                      # she has her own tools now:
+        FakeSuna.send = lambda self_, text, on_delta=None: "Awake: @scm is working."  # a mention is not an order
+        n = len(crew.inbox("demo"))
+        self.assertEqual(crew.chat(crew.GENERAL, "who is awake?"), "Suna answered")
+        self.assertEqual(len(crew.inbox("demo")), n)
 
     def test_leader_replies_reach_the_channel(self):
         import io, contextlib, importlib.util
@@ -326,7 +331,7 @@ class Crew(unittest.TestCase):
         sent = []
         class FakeSuna:
             def send(self, text, on_delta=None):
-                sent.append(text); return "Not finished: @scm the mobile layout still overflows, fix it."
+                sent.append(text); return "Not finished.\n@scm the mobile layout still overflows, fix it."
         old = orchestrator.get_provider; orchestrator.get_provider = lambda *a, **k: FakeSuna()
         self.addCleanup(setattr, orchestrator, "get_provider", old)
         t = core.task_add("demo", "fix the mobile login", "human")

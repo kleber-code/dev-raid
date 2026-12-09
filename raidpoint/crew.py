@@ -730,7 +730,10 @@ def ask_master(text, who=core.HUMAN):
     except Exception as e:
         return f"Suna did not answer: {str(e)[:160]}"
     core.team_post(GENERAL, "suna", who, reply, kind="master")
-    woke = [t for t in mentions(reply)]                       # her @alias lines are orders to those leaders
+    # without her own tools (briefing mode) a line STARTING with @alias is an order to that leader; with the hub tools she
+    # wakes leaders herself (raid_wake), so a mention inside her answer is just a mention, never a wake-up
+    woke = [] if not cfg().get("briefing", True) else [
+        t for line in reply.splitlines() if re.match(r"\s*@[\w-]+", line) for t in mentions(line.split()[0])]
     for t in woke: enable(t); wake(t, "suna", reply)
     return "Suna answered" + (" and woke " + ", ".join("@" + alias_of(t) for t in woke) if woke else "")
 
@@ -844,8 +847,9 @@ def process_reviews(limit=2):
         a = alias_of(r["project"])
         msg = (f"REVIEW: the task \"{r['title']}\" of @{a} ({r['project']}) was marked done by {r['by'] or 'its leader'}. "
                f"Result given: {r['result'] or '(none)'}. Check whether it is really finished (look at the channel and the "
-               f"worker results with your raid tools). If something is missing or wrong, write a line \"@{a} <what to fix>\"; "
-               "if it is fine, say so in one line.")
+               f"worker results with your raid tools). If something is missing or wrong, "
+               + (f"write a line \"@{a} <what to fix>\"" if cfg().get("briefing", True) else f"call raid_wake for @{a} with what to fix")
+               + "; if it is fine, say so in one line.")
         r["status"] = "sent"; r["sent_at"] = time.time()
         core.write_json_atomic(REVIEWS, items)
         did.append(f"review {r['id']} @{a}: {ask_master(msg, 'crew')}")
