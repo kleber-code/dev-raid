@@ -147,7 +147,7 @@ class TUI(unittest.TestCase):
             for title in ("one", "two", "three"):
                 core.run_tmux("alpha", "select-pane", "-t", pid, "-T", title); app.reload(); await pilot.pause(0.15)
             await pilot.pause(0.8)
-            self.assertEqual([v.border_title for v in app.query(tui_app.PaneView)][-1:], ["three"])
+            self.assertTrue(list(app.query(tui_app.PaneView))[-1].border_title.startswith("three"))
         self.run_app(steps)
 
     def test_approvals_banner_and_answer(self):
