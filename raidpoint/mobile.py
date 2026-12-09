@@ -198,7 +198,11 @@ def handle(raid, req):
             return 200, {"ok": True}
         if url.path == "/raid/crew/claim":               # o nó do PC pega um pedido privilegiado já liberado (/allow)
             from raidpoint import crew
-            return 200, {"ok": True, "pedido": crew.claim_privilege(str(b.get("node", "")))}
+            tg = b.get("targets") or ["pc"]
+            return 200, {"ok": True, "pedido": crew.claim_privilege(str(b.get("node", "")), tuple(str(x) for x in tg))}
+        if url.path == "/raid/crew/messages":            # mensagens para uma sessão de super agente em andamento
+            from raidpoint import crew
+            return 200, {"ok": True, "mensagens": crew.super_messages(str(b.get("id", "")))}
         if url.path == "/raid/crew/report":              # o nó do PC devolve o fim do worker privilegiado
             from raidpoint import crew
             return 200, crew.report_privilege(str(b.get("id", "")), str(b.get("text", "")), str(b.get("status") or "completed"),

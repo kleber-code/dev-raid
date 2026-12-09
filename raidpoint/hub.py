@@ -15,7 +15,7 @@ TOKEN = ("suna-v2", "DEVRAID_HUB_TOKEN")
 # what the master can do: see everything, talk to/wake leaders (team_post to '@alias'), the board, think, deploy status
 HUB_TOOLS = {"list_projects", "list_agents", "read_output", "ci_status", "usage", "memory_search", "memory_add",
              "team_post", "team_read", "task_add", "task_list", "crew_status", "think", "worker_control",
-             "satela_apps", "satela_status", "satela_releases", "satela_deploy_log", "satela_logs"}
+             "satela_apps", "satela_status", "satela_releases", "satela_deploy_log", "satela_logs", "request_super"}
 INSTRUCTIONS = ("/dev/raid crew hub for Suna, the master. Projects are channels and each has a LEADER with a short @alias "
                 "(crew_status lists them, asleep or awake, plus PC nodes and quota locks). To give a leader work, call "
                 "team_post(project=<project>, to='@alias', text=...): it wakes the leader with your message, and its answer "

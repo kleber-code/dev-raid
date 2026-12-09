@@ -340,7 +340,8 @@ def think(question, context=""):
 
 # ---------------------------------------------------------------- aliases: short names (@scm = neodelta-next)
 MASTER = "suna"                                   # the master's nick: never a project alias
-RESERVED = {MASTER, "you", "human", "all", "main", "general", "deploy", "tasks", "crew", "lead"}
+SUPER = {"root": "the whole VPS as root", "home": "Kleber's PC"}   # super agents: one session after /allow, time-limited
+RESERVED = {MASTER, "you", "human", "all", "main", "general", "deploy", "tasks", "crew", "lead"} | set(SUPER)
 
 def alias_of(project):
     return ((core.load_projects().get(project) or {}).get("alias") or project).lower()
@@ -616,14 +617,20 @@ CHAT_HELP = """commands:
   /think <question>  a deeper answer (Opus first)       /night on|off    the night shift
   /wake @scm  /sleep @scm      /alias <name> <project>
   /allow @scm  /deny @scm      answer a leader's request for a privileged worker on your PC
+  /super root|home [min] <task>  start a super agent now (@root: the VPS as root, @home: your PC)
+  /allow @root  /deny @root    answer a request for a super agent · @root <text> talks to a running one
   /help"""
 
 def chat(channel, text, who=core.HUMAN):
     """one line typed in a channel -> what it did (a short text). channel: a project or GENERAL"""
     text = (text or "").strip()
     if not text: return ""
-    proj = None if channel in (GENERAL, DEPLOY, TASKS) else channel
+    sup_ch = next((t for t in SUPER if channel == super_channel(t)), None)
+    proj = None if channel in (GENERAL, DEPLOY, TASKS) or sup_ch else channel
     if not text.startswith("/"):
+        sup_m = re.match(r"\s*@(" + "|".join(SUPER) + r")\b\s*(.*)", text, re.S)
+        if sup_m or sup_ch:                                        # to a running super agent (@root / @home, or its channel)
+            return super_say(sup_m.group(1) if sup_m else sup_ch, who, (sup_m.group(2) if sup_m else text) or text)
         if re.search(r"(?<![\w@])@" + MASTER + r"\b", text, re.I) and channel != GENERAL:   # @suna: the master, from anywhere
             core.team_post(GENERAL, who, MASTER, f"(from #{channel_name(channel)}) {text}")
             return ask_master(f"(from #{channel_name(channel)}) {text}", who)
@@ -700,6 +707,13 @@ def chat(channel, text, who=core.HUMAN):
         cmdline = core._q([_s.executable, str(core.APP_ROOT / "bin" / "raidpoint"), "work", p_, "--parallel", "2"])
         _, _, err = core.spawn_pane(p_, "worker", cmdline)
         return err or "night shift on"
+    if cmd == "super":                                         # /super root|home [minutes] <task>: Kleber starts one now
+        parts = rest.split(" ", 2)
+        if len(parts) < 2: raise ValueError("/super root|home [minutes] <task>")
+        tgt = parts[0].lstrip("@"); mins = int(parts[1]) if parts[1].isdigit() else 60
+        task = parts[2] if parts[1].isdigit() and len(parts) > 2 else " ".join(parts[1:])
+        r = request_super(tgt, task, "", mins, who, proj, allowed=True)
+        return f"@{tgt} allowed for {mins} min ({r['request']}): its node starts it"
     if cmd in ("allow", "deny"):
         return answer_privilege(rest, cmd == "allow", who)
     raise ValueError(f"unknown command /{cmd} (try /help)")
@@ -885,16 +899,65 @@ def request_privilege(project, task, why, by=LEADER, folder=""):
                    + (f" (why: {r['why']})" if r["why"] else "") + f" — answer /allow @{r['alias']} or /deny @{r['alias']}", kind="privilege")
     return {"request": r["id"], "status": "pending", "note": "Kleber answers with /allow or /deny; you will be told"}
 
+def super_channel(target): return f"_{target}"
+
+def request_super(target, task, why="", minutes=60, by=core.HUMAN, project=None, allowed=False):
+    """ask for a super agent session (@root: the whole VPS as root, @home: Kleber's PC) for one task and at most `minutes`.
+    Only Kleber's /allow starts it; when Kleber asks for it himself (/super) it is allowed at once."""
+    target = (target or "").strip().lstrip("@").lower()
+    if target not in SUPER: raise ValueError(f"super agents: {', '.join('@' + t for t in SUPER)}")
+    task = (task or "").strip()
+    if not task: raise ValueError("empty task")
+    minutes = max(5, min(int(minutes or 60), 8 * 60))
+    if allowed and not is_human(): raise PermissionError("only Kleber can start a super agent")
+    r = {"id": core.uuid.uuid4().hex[:8], "kind": "super", "target": target, "project": project or GENERAL, "alias": target,
+         "task": task[:2000], "why": (why or "").strip()[:500], "minutes": minutes, "folder": "", "by": by,
+         "status": "allowed" if allowed else "pending", "ts": time.time(), "messages": []}
+    if allowed: r.update(answered_by=by, answered_at=time.time())
+    with _Priv() as items: items.append(r)
+    ch = super_channel(target)
+    core.team_post(ch, by, core.HUMAN, (f"started @{target} for {minutes} min: {task[:300]}" if allowed else
+                   f"asks for @{target} ({SUPER[target]}) for {minutes} min: {task[:300]}" + (f" (why: {r['why']})" if r["why"] else "")
+                   + f" — answer /allow @{target} or /deny @{target}"), kind="privilege")
+    if project and project != GENERAL and not allowed:
+        core.team_post(project, by, core.HUMAN, f"asked for @{target}: {task[:200]} (Kleber answers /allow @{target})", kind="privilege")
+    return {"request": r["id"], "status": r["status"]}
+
+def super_say(target, who, text):
+    """a message to a running super agent (Kleber or Suna); its node types it in"""
+    with _Priv() as items:
+        r = next((i for i in reversed(items) if i.get("kind") == "super" and i["target"] == target and i["status"] in ("allowed", "running")), None)
+        if not r: raise ValueError(f"no @{target} session is running (Kleber starts one with /super {target} <minutes> <task>)")
+        r.setdefault("messages", []).append({"from": who, "text": text[:4000], "ts": time.time(), "sent": False})
+    core.team_post(super_channel(target), who, f"@{target}", text, kind="msg")
+    return f"to @{target}"
+
+def super_messages(rid):
+    """the node takes the undelivered messages of a running super session"""
+    with _Priv() as items:
+        r = next((i for i in items if i["id"] == rid), None)
+        if not r: return []
+        out = [m for m in r.get("messages", []) if not m["sent"]]
+        for m in out: m["sent"] = True
+        return [{"from": m["from"], "text": m["text"]} for m in out]
+
 def answer_privilege(target, ok, who=core.HUMAN):
-    """/allow @scm or /deny @scm (the latest pending request of that project, or a request id). Humans only."""
+    """/allow @scm or /deny @scm (the latest pending request of that project, or a request id); /allow @root or @home
+    starts a super agent session. Humans only."""
     if not is_human(): raise PermissionError("only Kleber can /allow or /deny (agents cannot)")
-    t = (target or "").strip().lstrip("@")
+    t = (target or "").strip().lstrip("@").lower()
     proj = project_of(t)
     with _Priv() as items:
-        pend = [i for i in items if i["status"] == "pending" and (i["id"] == t or (proj and i["project"] == proj))]
+        pend = [i for i in items if i["status"] == "pending" and (i["id"] == t or (t in SUPER and i.get("target") == t)
+                                                                  or (proj and i["project"] == proj and i.get("kind") != "super"))]
         if not pend: raise ValueError(f"no pending privilege request for {target or '?'}")
         r = pend[-1]; r.update(status="allowed" if ok else "denied", answered_by=who, answered_at=time.time())
         r = dict(r)
+    if r.get("kind") == "super":
+        msg = (f"{who} ALLOWED @{r['target']} for {r['minutes']} min: {r['task'][:200]}" if ok else f"{who} denied @{r['target']}: {r['task'][:200]}")
+        core.team_post(super_channel(r["target"]), "crew", "all", msg, kind="privilege")
+        if r["project"] != GENERAL: core.team_post(r["project"], "crew", "all", msg, kind="privilege")
+        return f"{'allowed' if ok else 'denied'} @{r['target']} ({r['id']})"
     msg = (f"{who} ALLOWED a privileged PC worker: {r['task'][:200]} — it starts when the PC node picks it up (the "
            "permission ends with that worker)") if ok else f"{who} denied the privileged worker: {r['task'][:200]}"
     core.team_post(r["project"], "crew", "all", msg, kind="privilege")
@@ -916,13 +979,13 @@ def nodes():
     now = time.time()
     return {n: {"online": now - t < NODE_ONLINE_S, "seen_s": int(now - t)} for n, t in d.items()}
 
-def claim_privilege(node):
-    """the PC node takes one allowed request (allowed -> running, atomically); None when there is none.
-    Every call is also the node's heartbeat."""
+def claim_privilege(node, targets=("pc",)):
+    """a node takes one allowed request for one of its targets ("pc" workers, "root"/"home" super sessions):
+    allowed -> running, atomically; None when there is none. Every call is also the node's heartbeat."""
     node_seen(node)
     with _Priv() as items:
         for i in items:
-            if i["status"] == "allowed":
+            if i["status"] == "allowed" and (i.get("target") or "pc") in targets:
                 i.update(status="running", node=node, claimed_at=time.time()); return dict(i)
     return None
 
@@ -932,6 +995,11 @@ def report_privilege(rid, text, status="completed", node=""):
         r = next((i for i in items if i["id"] == rid), None)
         if not r or r["status"] != "running": raise ValueError("no running privileged worker with that id")
         r.update(status="done", result=status, ended_at=time.time()); r = dict(r)
+    if r.get("kind") == "super":                                   # the session is over: its report and audit on #root/#home
+        core.team_post(super_channel(r["target"]), f"@{r['target']}", "all", f"[session {status}] {text}"[:6000], kind="result")
+        if r["project"] != GENERAL and r.get("by") == LEADER:
+            wake(r["project"], f"@{r['target']}", f"@{r['target']} session {status}: {text[:1500]}")
+        return {"ok": True}
     res = {"worker": f"pc-{rid}", "task": r["task"], "status": status, "exit_reason": status, "summary": (text or "")[:4000],
            "model": f"pc:{node or r.get('node', '')}", "by": r.get("by", LEADER), "ts": time.time(),
            "duration_s": int(time.time() - r.get("claimed_at", time.time())), "delivered": False, "privileged": True}
@@ -949,13 +1017,17 @@ def node_cfg():
     home = os.path.realpath(str(core.Path.home()))
     folders = [os.path.realpath(os.path.expanduser(f)) for f in (n.get("folders") or [])]
     folders = [f for f in folders if f not in ("/", home)]       # never the whole disk or the whole home (Suna's jail rule)
-    return {"hub": str(n.get("hub") or ""), "folders": folders}
+    targets = [str(t) for t in (n.get("targets") or ["pc"])]
+    return {"hub": str(n.get("hub") or ""), "folders": folders, "targets": targets}
 
 def hub_rpc(hub, path, body):
     """one request to the hub's `raidpoint rpc` over ssh (the PC connects OUT; the hub never reaches the PC)"""
     cmd = 'PATH="$HOME/.local/bin:$PATH" exec raidpoint rpc'
-    r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", hub, cmd],
-                       input=json.dumps({"path": path, "body": body}), capture_output=True, text=True, timeout=60)
+    if hub.startswith("local:"):                                  # the root node on the VPS itself: the hub's user, locally
+        argv = ["runuser", "-u", hub.split(":", 1)[1], "--", "bash", "-lc", cmd]
+    else:
+        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", hub, cmd]
+    r = subprocess.run(argv, input=json.dumps({"path": path, "body": body}), capture_output=True, text=True, timeout=60)
     try: j = json.loads(r.stdout)
     except ValueError: raise RuntimeError(f"hub {hub}: {(r.stderr or r.stdout).strip()[-200:] or 'no answer'}")
     if j.get("code", 500) >= 400: raise RuntimeError(f"hub: {(j.get('json') or {}).get('erro', j)}")
@@ -999,10 +1071,55 @@ def node_start(req, folders):
     r = core.tmux_local("new-session", "-d", "-s", sess, "-c", folder, core.agent_shell_cmd(cmd))
     if r.returncode != 0: raise RuntimeError((r.stderr or "tmux failed").strip()[-200:])
     if keys:
-        time.sleep(3); core.tmux_local("send-keys", "-t", f"={sess}", "-l", "--", prompt); core.tmux_local("send-keys", "-t", f"={sess}", "Enter")
+        time.sleep(3); core.tmux_local("send-keys", "-t", f"={sess}:", "-l", "--", prompt); core.tmux_local("send-keys", "-t", f"={sess}:", "Enter")
     NODE_DIR.mkdir(parents=True, exist_ok=True)
     core.write_json_atomic(NODE_DIR / f"{req['id']}.json", {**req, "session": sess, "folder": folder, "link": link, "started": time.time()})
     return {"session": sess, "folder": folder, "model": link}
+
+def _super_prompt(req, deadline):
+    what = SUPER.get(req["target"], req["target"])
+    return (f"You are @{req['target']}, a SUPER agent with {what}, for ONE session approved by Kleber (/allow) until "
+            f"{time.strftime('%H:%M', time.localtime(deadline))}. This is production: explain what you will do before anything "
+            "destructive, make a backup before changing configuration, never print secrets. Kleber (and Suna) may write to "
+            f"you while you work. TASK: {req['task']}" + (f" (why: {req['why']})" if req.get("why") else "") +
+            f"\n\nWhen finished run exactly: raidpoint node report {req['id']} 'DONE: <what you did, 3-6 lines>' "
+            "(or 'FAILED: <why>'). Your session ends then, or at the deadline.")
+
+def node_start_super(req):
+    link = pick("leader")
+    if not link: raise RuntimeError("no model available for the super agent")
+    folder = os.path.expanduser("~"); deadline = time.time() + req.get("minutes", 60) * 60
+    prompt = _super_prompt(req, deadline); base = command(link)
+    if link.startswith("agy:"): cmd, keys = f"{base} -i {shlex.quote(prompt)}", False
+    elif link.startswith(("claude:", "openrouter:")): cmd, keys = f"{base} {shlex.quote(prompt)}", False
+    else: cmd, keys = base, True
+    core.pretrust(folder, cmd)
+    sess = f"super-{req['target']}-{req['id']}"
+    r = core.tmux_local("new-session", "-d", "-s", sess, "-c", folder, core.agent_shell_cmd(cmd))
+    if r.returncode != 0: raise RuntimeError((r.stderr or "tmux failed").strip()[-200:])
+    if keys:
+        time.sleep(3); core.tmux_local("send-keys", "-t", f"={sess}:", "-l", "--", prompt); core.tmux_local("send-keys", "-t", f"={sess}:", "Enter")
+    NODE_DIR.mkdir(parents=True, exist_ok=True)
+    core.write_json_atomic(NODE_DIR / f"{req['id']}.json", {**req, "session": sess, "folder": folder, "link": link,
+                                                             "started": time.time(), "deadline": deadline})
+    return {"session": sess, "model": link, "until": time.strftime("%H:%M", time.localtime(deadline))}
+
+def _audit(st):
+    """the shell commands a super session ran, from its Claude Code transcript (best effort)"""
+    base = core.Path.home() / ".claude" / "projects"
+    cmds = []
+    try:
+        files = sorted((f for f in base.glob("*/*.jsonl") if f.stat().st_mtime >= st.get("started", 0) - 5), key=lambda f: f.stat().st_mtime)
+        for f in files[-3:]:
+            for l in f.read_text(errors="ignore").splitlines():
+                try: e = json.loads(l)
+                except ValueError: continue
+                for c in ((e.get("message") or {}).get("content") or []) if e.get("type") == "assistant" else []:
+                    if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "Bash":
+                        cmds.append(str((c.get("input") or {}).get("command", ""))[:300])
+    except Exception:
+        pass
+    return ("\n\nCommands run:\n" + "\n".join("$ " + c for c in cmds[-60:])) if cmds else ""
 
 def node_report(rid, text):
     """called by the privileged worker itself: `raidpoint node report <id> 'DONE: ...'`"""
@@ -1019,9 +1136,18 @@ def node_tick(hub, rpc=None):
     for f in sorted(NODE_DIR.glob("*.json")):
         st = json.loads(f.read_text()); rid = st["id"]; rep = NODE_DIR / f"{rid}.report"
         alive = core.tmux_local("has-session", "-t", f"={st['session']}").returncode == 0
+        sup = st.get("kind") == "super"
+        if sup and alive and not rep.exists() and time.time() > st.get("deadline", 1e18):        # time is up
+            core.tmux_local("kill-session", "-t", f"={st['session']}")
+            rpc("/raid/crew/report", {"id": rid, "text": "the time limit ended the session." + _audit(st), "status": "expired", "node": name})
+            f.unlink(); did.append(f"{rid}: @{st['target']} expired"); continue
+        if sup and alive and not rep.exists():                                                   # messages from Kleber/Suna
+            for m in rpc("/raid/crew/messages", {"id": rid}).get("mensagens", []):
+                core.tmux_local("send-keys", "-t", f"={st['session']}:", "-l", "--", " ".join(f"[{m['from']}] {m['text']}".split()))
+                time.sleep(0.25); core.tmux_local("send-keys", "-t", f"={st['session']}:", "Enter")
         if rep.exists():
             r = json.loads(rep.read_text())
-            rpc("/raid/crew/report", {"id": rid, "text": r["text"], "status": r["status"], "node": name})
+            rpc("/raid/crew/report", {"id": rid, "text": r["text"] + (_audit(st) if sup else ""), "status": r["status"], "node": name})
             if alive: core.tmux_local("kill-session", "-t", f"={st['session']}")       # the worker dies, the grant ends
             rep.unlink(); f.unlink(); did.append(f"{rid}: {r['status']} (reported)")
         elif not alive:
@@ -1030,11 +1156,15 @@ def node_tick(hub, rpc=None):
                                       "status": "failed", "node": name})
             f.unlink(); did.append(f"{rid}: failed (exited)")
         else:
-            st["tail"] = "\n".join(core.tmux_local("capture-pane", "-p", "-t", f"={st['session']}").stdout.rstrip().splitlines()[-12:])
+            st["tail"] = "\n".join(core.tmux_local("capture-pane", "-p", "-t", f"={st['session']}:").stdout.rstrip().splitlines()[-12:])
             core.write_json_atomic(f, st)
-    req = rpc("/raid/crew/claim", {"node": name}).get("pedido")
+    req = rpc("/raid/crew/claim", {"node": name, "targets": c["targets"]}).get("pedido")
     if req:
-        try: r = node_start(req, c["folders"]); did.append(f"{req['id']}: started in {r['folder']} on {r['model']}")
+        try:
+            if req.get("kind") == "super":
+                r = node_start_super(req); did.append(f"{req['id']}: @{req['target']} started on {r['model']} until {r['until']}")
+            else:
+                r = node_start(req, c["folders"]); did.append(f"{req['id']}: started in {r['folder']} on {r['model']}")
         except Exception as e:
             rpc("/raid/crew/report", {"id": req["id"], "text": f"the PC could not start it: {e}", "status": "failed", "node": name})
             did.append(f"{req['id']}: could not start ({e})")

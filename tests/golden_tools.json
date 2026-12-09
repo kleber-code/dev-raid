@@ -541,6 +541,36 @@
   "name": "request_privilege"
  },
  {
+  "description": "Ask Kleber for a SUPER agent session for one task: target='root' (the whole VPS as root) or 'home' (his PC); it starts only after his /allow and ends at the time limit (minutes, default 60)",
+  "inputSchema": {
+   "properties": {
+    "minutes": {
+     "type": "integer"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "target": {
+     "type": "string"
+    },
+    "task": {
+     "type": "string"
+    },
+    "why": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "target",
+    "task",
+    "why"
+   ],
+   "type": "object"
+  },
+  "name": "request_super"
+ },
+ {
   "description": "Ask the thinker chain (Claude Opus first, then the next one with quota) for a deeper answer: plans, reviews, hard bugs. Returns the answer and the model used",
   "inputSchema": {
    "properties": {

@@ -357,5 +357,39 @@ class Crew(unittest.TestCase):
         ov = {r["project"]: r for r in crew.overview()}
         self.assertEqual(ov["demo"]["workers"], 1); self.assertGreater(ov["demo"]["last_ts"], 0)
 
+    def test_super_agents_root_and_home(self):
+        from raidpoint import mobile
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        raid = mobile.Raid(core); rpc = lambda path, body: mobile.handle(raid, {"path": path, "body": body})[1]
+        r = crew.request_super("root", "free disk space on the VPS", "disk at 95%", 30, by=crew.LEADER, project="demo")
+        self.assertEqual(r["status"], "pending")
+        self.assertIn("/allow @root", core.team_read("_root")[-1]["text"])
+        crew.ensure_leader("demo"); time.sleep(0.5)
+        os.environ["TMUX_PANE"] = crew._leader_pane("demo")["id"]
+        try:
+            with self.assertRaises(PermissionError): crew.chat("demo", "/allow @root")          # a leader cannot
+        finally:
+            del os.environ["TMUX_PANE"]
+        self.assertIn("allowed @root", crew.chat(crew.super_channel("root"), "/allow @root"))   # Kleber
+        self.conf["node"] = {"targets": ["pc"], "folders": [str(self.tmp)]}
+        self.assertEqual(crew.node_tick("pc-node", rpc), [])                                    # a PC node does not take it
+        self.conf["node"] = {"targets": ["root"]}
+        did = crew.node_tick("vps-root", rpc); self.assertTrue(any("@root started" in d for d in did), did)
+        rid = crew.privileges("running")[0]["id"]; sess = f"super-root-{rid}"
+        self.assertEqual(crew.chat(crew.super_channel("root"), "check /var/log first"), "to @root")
+        crew.node_tick("vps-root", rpc); time.sleep(0.5)
+        screen = core.tmux_local("capture-pane", "-p", "-t", f"={sess}:").stdout
+        self.assertIn("check /var/log first", screen)                                            # Kleber's message reached it
+        crew.node_report(rid, "DONE: removed old docker images, 40 GB free")
+        did = crew.node_tick("vps-root", rpc); self.assertTrue(any("completed" in d for d in did))
+        self.assertIn("[session completed]", core.team_read("_root")[-1]["text"])
+        self.assertNotEqual(core.tmux_local("has-session", "-t", f"={sess}").returncode, 0)    # the session is over
+        self.assertIn("allowed for 5 min", crew.chat(crew.GENERAL, "/super home 5 tidy my Downloads folder"))  # Kleber, directly
+        self.conf["node"] = {"targets": ["home"]}
+        crew.node_tick("home-node", rpc); st = json.loads(next(crew.NODE_DIR.glob("*.json")).read_text())
+        st["deadline"] = time.time() - 1; core.write_json_atomic(crew.NODE_DIR / f"{st['id']}.json", st)
+        did = crew.node_tick("home-node", rpc); self.assertTrue(any("expired" in d for d in did), did)   # time limit
+        with self.assertRaises(ValueError): crew.chat(crew.super_channel("home"), "still there?")   # nothing running
+
 if __name__ == "__main__":
     unittest.main()

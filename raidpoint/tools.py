@@ -319,6 +319,13 @@ def t_request_privilege(a):
     if me.startswith(crew.WORKER_PREFIX): raise ValueError("only a leader can ask for a privileged worker")
     return crew.request_privilege(p, a.get("task", ""), a.get("why", ""), me, a.get("folder", ""))
 
+def t_request_super(a):
+    from . import crew
+    p = a.get("project") or DEFAULT_PROJECT.get() or core.project_for_cwd(os.getcwd()) or None
+    me = core.whoami(p)
+    if me.startswith(crew.WORKER_PREFIX): raise ValueError("only a leader (or Suna) can ask for a super agent")
+    return crew.request_super(a.get("target", ""), a.get("task", ""), a.get("why", ""), a.get("minutes", 60), me, p)
+
 def t_think(a):
     from . import crew
     return crew.think(a.get("question", ""), a.get("context", ""))
@@ -339,6 +346,10 @@ TOOLS.update({
                           "it runs only after he answers /allow, and the permission ends with that worker. folder= optional "
                           "PC folder", _s({"task": {"type": "string"}, "why": {"type": "string"}, "folder": {"type": "string"}},
                                           ["task", "why"]), t_request_privilege),
+    "request_super": ("Ask Kleber for a SUPER agent session for one task: target='root' (the whole VPS as root) or 'home' "
+                      "(his PC); it starts only after his /allow and ends at the time limit (minutes, default 60)",
+                      _s({"target": {"type": "string"}, "task": {"type": "string"}, "why": {"type": "string"},
+                          "minutes": {"type": "integer"}}, ["target", "task", "why"]), t_request_super),
     "think": ("Ask the thinker chain (Claude Opus first, then the next one with quota) for a deeper answer: plans, reviews, "
               "hard bugs. Returns the answer and the model used", _s({"question": {"type": "string"}, "context": {"type": "string"}}, ["question"]), t_think),
     "crew_status": ("The crew: model chains per tier (leader/worker/thinker), which link is used now, providers locked out "
