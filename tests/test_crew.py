@@ -61,6 +61,8 @@ class Crew(unittest.TestCase):
         core.update_projects(lambda db: db.__setitem__("other", {"dir": self.dir}))
         with self.assertRaises(ValueError): crew.set_alias("scm", "other")         # taken
         with self.assertRaises(ValueError): crew.set_alias("bad alias", "other")
+        with self.assertRaises(ValueError): crew.set_alias("suna", "other")       # the master's name
+        self.assertIsNone(crew.project_of("@suna")); self.assertEqual(crew.mentions("hey @suna"), [])
 
     def test_leaders_sleep_and_wake_on_mention(self):
         crew.set_alias("scm", "demo"); crew.enable("demo")

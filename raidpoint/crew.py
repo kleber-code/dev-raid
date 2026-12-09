@@ -339,12 +339,16 @@ def think(question, context=""):
 
 
 # ---------------------------------------------------------------- aliases: short names (@scm = neodelta-next)
+MASTER = "suna"                                   # the master's nick: never a project alias
+RESERVED = {MASTER, "you", "human", "all", "main", "general", "deploy", "tasks", "crew", "lead"}
+
 def alias_of(project):
     return ((core.load_projects().get(project) or {}).get("alias") or project).lower()
 
 def project_of(name):
     """an alias or a project name -> the project (None if unknown)"""
     n = (name or "").strip().lstrip("@#").lower()
+    if n in RESERVED: return None                              # @suna is the master, never a project
     db = core.load_projects()
     for proj, p in db.items():
         if isinstance(p, dict) and (p.get("alias") or "").lower() == n: return proj
@@ -353,6 +357,7 @@ def project_of(name):
 def set_alias(alias, project):
     alias = (alias or "").strip().lstrip("@#").lower()
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", alias): raise ValueError("an alias is 1-32 of a-z 0-9 _ -")
+    if alias in RESERVED: raise ValueError(f"@{alias} is reserved ({'the master' if alias == MASTER else 'a channel or role'})")
     if project not in core.load_projects(): raise ValueError("unknown project")
     other = project_of(alias)
     if other and other != project: raise ValueError(f"@{alias} already is {other}")
@@ -619,6 +624,9 @@ def chat(channel, text, who=core.HUMAN):
     if not text: return ""
     proj = None if channel in (GENERAL, DEPLOY, TASKS) else channel
     if not text.startswith("/"):
+        if re.search(r"(?<![\w@])@" + MASTER + r"\b", text, re.I) and channel != GENERAL:   # @suna: the master, from anywhere
+            core.team_post(GENERAL, who, MASTER, f"(from #{channel_name(channel)}) {text}")
+            return ask_master(f"(from #{channel_name(channel)}) {text}", who)
         if channel == TASKS: raise ValueError("in #tasks use /task @alias <text>, /done <id> (or talk in a channel)")
         if channel == DEPLOY and not mentions(text):
             core.team_post(DEPLOY, who, "all", text, kind="note"); return "noted on #deploy"
