@@ -20,8 +20,10 @@ from .tui_app import AgentScreen, Pick, Reader, PaneView  # noqa: F401  (PaneVie
 NICK_COLORS = ["#f5c2e7", "#cba6f7", "#89b4fa", "#94e2d5", "#a6e3a1", "#f9e2af", "#fab387", "#eba0ac", "#74c7ec", "#b4befe"]
 SPECIAL = {crew.GENERAL, crew.DEPLOY, crew.TASKS}
 HELP = crew.CHAT_HELP + """
+  /term              every terminal of this channel (same as F2)
 
 keys:
+  F2                 terminals: leaders, workers, any agent — Enter opens it live
   Ctrl+↑ / Ctrl+↓    previous / next channel          Alt+1..9  jump to a channel
   Tab                channels → message box → people  Esc       back to the channel list
   Enter on a person  open its terminal (Esc twice comes back; Ctrl+←/→ other agent)
@@ -91,9 +93,9 @@ class Raid(App):
         Binding("ctrl+up", "move(-1)", "prev channel", priority=True),
         Binding("ctrl+down", "move(1)", "next channel", priority=True),
         *[Binding(f"alt+{i}", f"jump({i - 1})", show=False, priority=True) for i in range(1, 10)],
+        Binding("f2", "terminals", "terminals", priority=True),
         Binding("f1", "help", "help", priority=True),
         Binding("ctrl+a", "approvals", "approvals", show=False, priority=True),
-        Binding("escape", "to_channels", "channels", show=False),
     ]
 
     def __init__(self):
@@ -229,7 +231,7 @@ class Raid(App):
         self.channel = ch; self._last.pop(ch, None); self.query_one("#log", RichLog).clear(); self._people = []
         self.query_one("#input", Input).placeholder = (f"[#{crew.channel_name(ch)}] " + ("to Suna · @alias wakes a leader" if ch == crew.GENERAL
             else "/task @alias <text> · /done <id>" if ch == crew.TASKS else "note · /redeploy @x · /log @x" if ch == crew.DEPLOY
-            else f"to @{crew.alias_of(ch)} (wakes it) · /worker · /task · /help"))
+            else f"to @{crew.alias_of(ch)} (wakes it) · F2 terminals · /worker · /task · /help"))
         self.reload()
 
     @on(ListView.Highlighted, "#channels")
@@ -247,7 +249,12 @@ class Raid(App):
         self.query_one("#channels", ListView).index = i; self.switch(self.channels[i])
 
     def action_jump(self, i):
+        if isinstance(self.screen, AgentScreen): self.screen.back()
         if i < len(self.channels): self.query_one("#channels", ListView).index = i; self.switch(self.channels[i])
+
+    def on_key(self, e):                                         # Esc: the channel list (only on the main screen: inside an
+        if e.key == "escape" and self.screen is self.screen_stack[0]:   # agent, Esc belongs to the agent)
+            e.stop(); self.action_to_channels()
 
     def action_to_channels(self):
         self.screen.remove_class("chatting"); self.query_one("#channels").focus()
@@ -261,6 +268,7 @@ class Raid(App):
         if not t: return
         if t in ("/quit", "/exit"): return self.exit()
         if t == "/help": return self.action_help()
+        if t in ("/term", "/terminals", "/workers", "/agents"): return self.action_terminals()
         self._send(self.channel, t)
 
     @work(thread=True, group="send")
@@ -283,6 +291,26 @@ class Raid(App):
             proj = crew.project_of(p[0])
             if proj in self.channels: return self.action_jump(self.channels.index(proj))
         self.notify("no terminal for this one" + (" (asleep: write in its channel to wake it)" if "asleep" in p[1] else ""))
+
+    @work
+    async def action_terminals(self):
+        """F2: every agent/terminal of this channel's project (every project from #main/#deploy/#tasks) -> open it live"""
+        projs = [self.channel] if self.channel not in SPECIAL else [c for c in self.channels if c not in SPECIAL]
+        rows = []
+        for p in projs:
+            if core.sess(p) not in core.alive(): continue
+            members = {m["name"]: m for m in crew.members(p)}
+            for x in core.list_panes(p):
+                m = members.get(x["title"]); busy = "working" if x["idle_s"] < 4 else "idle"
+                kind = ("leader" if x["title"] == crew.LEADER else "worker" if x["title"].startswith(crew.WORKER_PREFIX) else x["cmd"])
+                model = (m or {}).get("link", "").split(":")[-1]
+                name = f"@{crew.alias_of(p)}" if x["title"] == crew.LEADER else x["title"]
+                rows.append((p, x["id"], x["title"], f"#{crew.alias_of(p):<8} {name:<14} {kind:<8} {busy:<8} {model}"))
+        if not rows: return self.notify("no terminals open here (write in a project channel to wake its leader)")
+        i = await self.push_screen_wait(Pick("Terminals — Enter opens it live (Esc twice comes back)", [r[3] for r in rows]))
+        if i is None: return
+        p, pid, title, _ = rows[i]
+        self.push_screen(AgentScreen(p, pid, title))
 
     def open_agent_screen(self, pid):
         if self.channel in SPECIAL: return

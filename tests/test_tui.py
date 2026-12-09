@@ -104,6 +104,19 @@ class IRC(unittest.TestCase):
             self.assertIn("typed-in", core.pane_text("alpha", app._people[idx][2]))
         self.run_app(steps)
 
+    def test_f2_lists_terminals_and_opens_one_even_on_a_phone(self):
+        async def steps(app, pilot):
+            await pilot.press("alt+4"); await pilot.pause(0.8)
+            await pilot.press("f2"); await pilot.pause(0.5)
+            self.assertIsInstance(app.screen, tui_app.Pick)
+            await pilot.press("enter"); await pilot.pause(1.0)
+            self.assertIsInstance(app.screen, tui_app.AgentScreen)                  # the live terminal
+            await pilot.press("escape", "escape"); await pilot.pause(0.4)
+            await pilot.press("alt+1"); await pilot.press(*"/term", "enter"); await pilot.pause(0.5)   # from #main: every project
+            self.assertIsInstance(app.screen, tui_app.Pick)
+            self.assertIn("#al", str(app.screen.query_one("OptionList").get_option_at_index(0).prompt))
+        self.run_app(steps, size=(50, 24))
+
     def test_phone_width_is_a_drill_down(self):
         async def steps(app, pilot):
             self.assertTrue(app.screen.has_class("compact"))
