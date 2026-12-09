@@ -239,3 +239,21 @@ def with_cache_marks(messages, model):
         if isinstance(c, str) and c:
             out[i]["content"] = [{"type": "text", "text": c, "cache_control": {"type": "ephemeral"}}]
     return out
+
+
+STT_MODEL = "google/gemini-3.8-flash"
+
+def transcribe(wav_b64, lang="pt-BR", model=None, client=None):
+    """speech -> text with an audio-capable OpenRouter model (the web app's microphone). wav_b64: base64 WAV."""
+    c = client or OpenRouter(model=model or STT_MODEL)
+    want = {"pt-BR": "Brazilian Portuguese", "en-US": "English"}.get(lang, lang)
+    body = {"model": model or STT_MODEL, "temperature": 0, "max_tokens": 2000, "messages": [{"role": "user", "content": [
+        {"type": "text", "text": f"Transcribe this voice message exactly as spoken (mostly {want}; keep words in other languages "
+                                 "as spoken, e.g. code, names and English terms). Output ONLY the transcript: no quotes, no "
+                                 "notes. If there is no speech, output nothing."},
+        {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}]}]}
+    with c._open("POST", "/chat/completions", body) as r:
+        out = json.loads(r.read())
+    try: return (out["choices"][0]["message"]["content"] or "").strip()
+    except (KeyError, IndexError, TypeError): raise LLMError(error_text(out) or "no transcript")
+

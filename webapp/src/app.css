@@ -202,6 +202,8 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 5px; border: 1px solid
   background: var(--accent); color: var(--accent-fg); }
 .send-btn:disabled { background: var(--line); color: var(--text-3); }
 .mic.on { background: var(--bad); color: #11111b; animation: micpulse 1.2s ease-in-out infinite; }
+.mic.busy { opacity: .7; }
+.rec-secs { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 @keyframes micpulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 25%, transparent); } }
 .lang-btn { height: 36px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text-3);
   font-size: 11px; font-weight: 800; letter-spacing: .04em; }

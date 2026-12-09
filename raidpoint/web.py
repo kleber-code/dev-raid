@@ -195,7 +195,7 @@ def _night_cmd(p, agent):
     return core._q([sys.executable, str(core.APP_ROOT / "bin" / "raidpoint"), "work", p, "--agent", agent, "--parallel", "2"])
 
 def act(path, b):
-    p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload") else None
+    p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload", "/api/transcribe") else None
     if path == "/api/send":
         text = str(b.get("text", "")).strip()[:MAX_TEXT]
         if not text: raise ValueError("empty message")
@@ -259,6 +259,14 @@ def act(path, b):
         return {"ok": True, "result": crew.chat(ch, str(b.get("text", ""))[:MAX_TEXT], core.HUMAN)}
     if path == "/api/upload":
         return {"ok": True, **save_upload(_proj(str(b.get("project", ""))), str(b.get("name", "")), str(b.get("data", "")))}
+    if path == "/api/transcribe":                                               # the microphone: speech -> text on the server
+        from . import llm
+        audio = str(b.get("audio", ""))
+        if not audio or len(audio) > 14_000_000: raise ValueError("send 1 s to ~5 min of audio")
+        try: base64.b64decode(audio[:64] + "=" * (-len(audio[:64]) % 4), validate=False)
+        except Exception: raise ValueError("bad audio")
+        model = (core.load_config().get("web") or {}).get("stt_model") or llm.STT_MODEL
+        return {"ok": True, "text": llm.transcribe(audio, str(b.get("lang") or "pt-BR"), model)}
     if path == "/api/approve":
         r = core.answer_request(str(b.get("id", "")), bool(b.get("ok")))
         if not r: raise ValueError("that request is gone (answered or expired)")
@@ -539,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "missing X-Raid header"})          # a cross-site form can't send these
         try:
             n = max(0, int(self.headers.get("Content-Length") or 0))
-            cap = MAX_UPLOAD * 4 // 3 + 4096 if path == "/api/upload" else MAX_BODY
+            cap = MAX_UPLOAD * 4 // 3 + 4096 if path in ("/api/upload", "/api/transcribe") else MAX_BODY
             if n > cap: return self._send(413, {"error": "too big" + (" (max 8 MB)" if path == "/api/upload" else "")})
             b = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(b, dict): raise ValueError("bad body")

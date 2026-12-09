@@ -126,6 +126,17 @@ class Web(unittest.TestCase):
         self.assertEqual(get("/api/state", app, cookie + "x")[0], 401)           # tampered
         web.rotate_key(); self.assertEqual(get("/api/state", app, cookie)[0], 401)   # logout-all
 
+    def test_transcribe_goes_to_the_server_model(self):
+        from raidpoint import llm
+        seen = {}
+        old = llm.transcribe; self.addCleanup(setattr, llm, "transcribe", old)
+        llm.transcribe = lambda audio, lang="pt-BR", model=None: (seen.update(lang=lang, n=len(audio), model=model), "abre o projeto scm")[1]
+        import base64
+        code, r = self.j("/api/transcribe", {"audio": base64.b64encode(b"RIFF....WAVEfmt " + b"\0" * 64).decode(), "lang": "pt-BR"})
+        self.assertEqual((code, r["text"]), (200, "abre o projeto scm")); self.assertEqual(seen["lang"], "pt-BR")
+        self.assertEqual(self.j("/api/transcribe", {"audio": ""})[0], 400)
+        self.assertEqual(self.j("/api/transcribe", {"audio": "x"}, raid=False)[0], 403)      # same guards as every write
+
     def test_writes_need_the_x_raid_header(self):
         code, body = self.j("/api/task", {"project": "alpha", "title": "x"}, raid=False)
         self.assertEqual(code, 403); self.assertEqual(core.task_list("alpha"), [])
