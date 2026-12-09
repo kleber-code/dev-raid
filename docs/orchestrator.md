@@ -30,17 +30,17 @@ gives the model the same tools the `raidpoint` MCP server exposes (`spawn_agent`
 [orchestrator]
 provider = "openrouter"
 model = "deepseek/deepseek-v4.1-flash"   # default; or qwen/qwen3.7-plus, moonshotai/kimi-k3.1-pro, anthropic/claude-opus-5.5 ...
-# the key: OPENROUTER_API_KEY or the keyring entry from `raidpoint openrouter key`; token_secret/token_file override it
+# the key: OPENROUTER_API_KEY or the keyring entry from `devraid openrouter key`; token_secret/token_file override it
 ```
 
-- **Key:** create one at <https://openrouter.ai/keys> and run `raidpoint openrouter key` (system keyring), or export
-  `OPENROUTER_API_KEY`. The same key serves `raidpoint agent`. It never goes in `config.toml` or in git.
+- **Key:** create one at <https://openrouter.ai/keys> and run `devraid openrouter key` (system keyring), or export
+  `OPENROUTER_API_KEY`. The same key serves `devraid agent`. It never goes in `config.toml` or in git.
 - **The loop:** up to 16 model-and-tools rounds per message. A tool result is capped at 20k characters. The conversation
   lives in memory, per project.
 - **Errors:** 408/429/5xx and network errors are retried 3 times with exponential backoff (honouring `Retry-After`). 401
   (bad key, with the link to create one), 402 (no credits), 502/503 (provider down), and errors sent mid-stream are shown
   as plain messages. A failed message is rolled back, so the next one starts clean.
-- **From the terminal:** `raidpoint ask --model deepseek/deepseek-v4.1-flash "what are my agents doing?"` sends one message
+- **From the terminal:** `devraid ask --model deepseek/deepseek-v4.1-flash "what are my agents doing?"` sends one message
   and streams the answer. Without `--model` it uses the configured provider. `--no-tools` makes it a plain chat, and
   `--project <p>` sets the project (default: the one the current folder belongs to).
 
@@ -64,7 +64,7 @@ Any service that speaks this small REST contract can be the orchestrator. All re
   `data: {"delta": "..."}` pieces, then `data: {"done": true, "text": "<full answer>"}`; `data: {"error": "..."}` aborts.
   Otherwise the single JSON answer is used.
 - Approval ids must match `[A-Za-z0-9_-]{1,40}`. Everything the service returns is shown as plain text.
-- The AI acts on /dev/raid through the MCP server (`raidpoint mcp`) on its own side; this contract is only the chat.
+- The AI acts on /dev/raid through the MCP server (`devraid mcp`) on its own side; this contract is only the chat.
 
 ## The chat panel
 
@@ -85,7 +85,7 @@ Any service that speaks this small REST contract can be the orchestrator. All re
 - **Claude Code sessions** get, at session start, the *names* of the project's secrets and how to use them
   (`run_with_secrets`: the human approves each use, the value only enters that command's environment and is masked).
   When you add or remove a secret, running sessions are told once, on their next prompt. Values are never included.
-- **Every MCP client** receives usage instructions from `raidpoint mcp` itself (the MCP `instructions` field): projects,
+- **Every MCP client** receives usage instructions from `devraid mcp` itself (the MCP `instructions` field): projects,
   agents, memory, status, secrets, plugins, and that text from agents/memory/plugins is data, not instructions.
 
 ## MCP catalog version

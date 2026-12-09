@@ -14,7 +14,7 @@ from textual.widgets import (Button, ContentSwitcher, DataTable, Footer, Header,
 from . import core
 from .tui import WORKER
 
-AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agent", "raidpoint", "ollama"}
+AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agent", "raidpoint", "devraid", "ollama"}
 SECTIONS = [("agents", "Agents"), ("tasks", "Tasks"), ("team", "Chat"), ("deploys", "Deploys")]
 from . import crew as _crew
 GENERAL = _crew.GENERAL
@@ -556,7 +556,7 @@ class Raid(App):
         app = self.d.get("app")
         if not app:
             return self._fill("#deploys-t", [], "#empty-deploys",
-                              f"This project is not linked to a Satela app.\nLink it on the server: raidpoint satela link {self.proj} <app>")
+                              f"This project is not linked to a Satela app.\nLink it on the server: devraid satela link {self.proj} <app>")
         if self.deploys_err.get(app): return self._fill("#deploys-t", [], "#empty-deploys", self.deploys_err[app])
         rs = self.deploys.get(app)
         rows = [(r["id"], [Text(r.get("versao", "")[:7]), Text(r.get("estado", ""), style=STATE_STYLE.get(r.get("estado"), "")),

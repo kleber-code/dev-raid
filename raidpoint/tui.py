@@ -10,7 +10,7 @@ import os, subprocess, sys, time
 from . import core
 
 VENV = core.HOME / "tui-venv"
-WORKER = "worker"                       # title of the pane running `raidpoint work` (the night shift)
+WORKER = "worker"                       # title of the pane running `devraid work` (the night shift)
 
 
 # ---------------------------------------------------------------- launcher (stdlib only)

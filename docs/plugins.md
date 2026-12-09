@@ -1,6 +1,6 @@
 # Plugins
 
-A /dev/raid plugin is an **MCP server running as its own process** (stdio, JSON-RPC 2.0). `raidpoint mcp` starts the
+A /dev/raid plugin is an **MCP server running as its own process** (stdio, JSON-RPC 2.0). `devraid mcp` starts the
 enabled plugins and merges their tools into its own catalog as `<plugin>__<tool>`, so Claude Code, Codex or any
 orchestrator sees a single server. Plugins can be written in any language and live outside this repository.
 
@@ -26,11 +26,11 @@ A complete example is in [`examples/plugins/hello`](../examples/plugins/hello).
 ## Managing plugins
 
 ```
-raidpoint plugin ls                 list plugins and their state
-raidpoint plugin info <name>        manifest, command, permissions, sha256
-raidpoint plugin enable <name>      shows the command it will run and asks for confirmation (--yes to skip)
-raidpoint plugin disable <name>
-raidpoint plugin tools <name>       start it and list its tools (and which ones ask for approval)
+devraid plugin ls                 list plugins and their state
+devraid plugin info <name>        manifest, command, permissions, sha256
+devraid plugin enable <name>      shows the command it will run and asks for confirmation (--yes to skip)
+devraid plugin disable <name>
+devraid plugin tools <name>       start it and list its tools (and which ones ask for approval)
 ```
 
 States: `disabled` (default), `enabled`, `changed` (the manifest was edited after you enabled it: it is not loaded

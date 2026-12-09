@@ -9,7 +9,7 @@
   per animation frame, paints typed characters at once (`xterm-zerolag-input`, MIT), pings every 30 s and reconnects
   after 4 s of silence. Secrets are still masked (same length, so the layout stays right). The phone key bar has Esc,
   Tab, one-shot Ctrl (also Ctrl+arrows), arrows that repeat when held, ^C and Enter, and never steals the keyboard.
-- **Web app for the crew:** `raidpoint web` now serves a Svelte app (source in `webapp/`, built into `raidpoint/webui`,
+- **Web app for the crew:** `devraid web` now serves a Svelte app (source in `webapp/`, built into `raidpoint/webui`,
   so the server still needs no Node). It has the project list, the channel's conversation as cards, the activity
   (leader, workers, terminals, tasks) and a message box that goes through the same `crew.chat` as the TUI. Leaders,
   workers and terminals open as live terminals (xterm.js over a WebSocket that mirrors the tmux pane, full keyboard,
@@ -17,29 +17,29 @@
   `<project>/.raid/uploads`, and the leader gets the path), answer approvals and `/allow` requests from a banner, use
   Ctrl+K and Alt+↑/↓, and switch between dark and light. On a phone it goes projects → chat → activity.
   Rebuild: `cd webapp && npm ci && npm run build`.
-- **The /dev/raid agent:** `raidpoint agent` is a coding agent for the terminal and panes, on any OpenRouter model
+- **The /dev/raid agent:** `devraid agent` is a coding agent for the terminal and panes, on any OpenRouter model
   (DeepSeek by default). It has file, edit, search, shell, web and task-list tools, plus every raidpoint MCP tool. It comes
   with ask/auto/yolo permissions, saved and resumable sessions, automatic compaction, cost tracking, project briefing and
   AGENTS.md/CLAUDE.md instructions, and a status in the sidebar. New *Raid* presets: DeepSeek, DeepSeek Pro, Qwen, Kimi,
-  GLM, MiniMax. `raidpoint openrouter key|status|models` manages the key (system keyring) and lists models. See `docs/agent.md`.
+  GLM, MiniMax. `devraid openrouter key|status|models` manages the key (system keyring) and lists models. See `docs/agent.md`.
 - **OpenRouter orchestrator:** `[orchestrator] provider = "openrouter"` with a model slug (`anthropic/claude-opus-5.5`, ...)
-  runs any OpenRouter model as the orchestrator, streamed, with the raidpoint tools and their approvals, retries on 429/5xx
-  and clear 401/402 errors. The key comes from `OPENROUTER_API_KEY` or a Project secret. `raidpoint ask` sends one message
+  runs any OpenRouter model as the orchestrator, streamed, with the devraid tools and their approvals, retries on 429/5xx
+  and clear 401/402 errors. The key comes from `OPENROUTER_API_KEY` or a Project secret. `devraid ask` sends one message
   from the terminal. See `docs/orchestrator.md`.
 - **Shift+drag copies from one pane only:** holding Shift to select (needed over Claude Code and other TUIs that grab
   the mouse) used the terminal's own selection, which ran across every pane side by side. The app now hands Shift+drag to tmux,
   which selects inside the pane under the pointer and copies on release (clamped to that pane).
 - **Runs on a server, without the app:** `install.sh --headless` installs only the CLI, hooks and MCP (python3, tmux and git; no GTK).
-  `raidpoint startup <project> <agent|command>…` says what should run in a project, `raidpoint up` starts those sessions detached,
-  and `raidpoint service install` brings them back after a reboot (systemd user unit + linger). Requests from agents are answered
-  in the terminal (`raidpoint approvals [--watch]`, `approve|deny <id>`), secrets can live in owner-only files where there is no
-  keyring (`[secrets] backend = "file"`), and `raidpoint config` edits settings. `doctor` and `update` know a server install.
+  `devraid startup <project> <agent|command>…` says what should run in a project, `devraid up` starts those sessions detached,
+  and `devraid service install` brings them back after a reboot (systemd user unit + linger). Requests from agents are answered
+  in the terminal (`devraid approvals [--watch]`, `approve|deny <id>`), secrets can live in owner-only files where there is no
+  keyring (`[secrets] backend = "file"`), and `devraid config` edits settings. `doctor` and `update` know a server install.
   See `docs/server.md`.
 - **Agents commit and push:** every briefing (and the AGENTS.md block) now carries a git protocol: small commits, nothing left
   uncommitted or unpushed, never force-push. `[agents] git = "push" | "commit" | "off"`, plus `[agents] rules` for your own
   house rules, told to every agent.
 - **Bridge:** agents running on an ssh/mosh host can use /dev/raid on your machine (talk to other agents, read their output,
-  project memory) through a reverse tunnel with a restricted tool list. `raidpoint bridge install|up|status`; the app opens the
+  project memory) through a reverse tunnel with a restricted tool list. `devraid bridge install|up|status`; the app opens the
   tunnel when you open a remote project. See `docs/bridge.md`.
 - **Fix stray floating shells:** tmux 3.8 binds Ctrl+drag (and `prefix *`, `prefix Tab`, the empty-area right-click menu) to floating panes,
   which fired by accident on Ctrl+click/drag. The default `tmux.conf` now unbinds them. Existing installs keep their own
@@ -48,16 +48,16 @@
   the small REST contract in `docs/orchestrator.md` (bearer token from a private file, https only, no redirects, optional SSE).
 - **Orchestrator chat panel** (`Ctrl+Shift+K`) with the approvals the AI is waiting for (approve / reject).
 - **AIs know about secrets:** Claude Code sessions are told the secret *names* of the project at start and what was added or removed
-  on the next prompt (never values); `raidpoint mcp` now ships usage instructions to every MCP client. The orchestrator token can come
+  on the next prompt (never values); `devraid mcp` now ships usage instructions to every MCP client. The orchestrator token can come
   from a Project secret (`token_secret = "project/NAME"`).
 - **MCP catalog:** tools moved to `raidpoint/tools.py` (no change to names, parameters or output); `tools/list` now carries
   `_meta.devraid/catalogVersion`, and `tests/golden_tools.json` locks the catalog.
-- **Plugins:** out-of-process MCP plugins in `~/.raid_point/plugins/<name>/plugin.toml`, merged into `raidpoint mcp` as
-  `<plugin>__<tool>`. Off until enabled (`raidpoint plugin enable`), tied to the manifest hash, minimal environment, approval for
+- **Plugins:** out-of-process MCP plugins in `~/.raid_point/plugins/<name>/plugin.toml`, merged into `devraid mcp` as
+  `<plugin>__<tool>`. Off until enabled (`devraid plugin enable`), tied to the manifest hash, minimal environment, approval for
   every non-read-only call, untrusted-output fencing. See `docs/plugins.md` and `examples/plugins/hello`.
 - **English everywhere:** interface, CLI, installer, website and docs are now in English. The guide moved to
   `guide.html` (the old `guia.html` redirects).
-- **Automatic updates:** `devraid update` (or `raidpoint update`; `--check` only checks). The app checks every few hours:
+- **Automatic updates:** `devraid update` (or `devraid update`; `--check` only checks). The app checks every few hours:
   git checkouts are fast-forwarded (never over local changes), `curl | sh` installs get the latest GitHub release
   reinstalled in the same prefix, and distro packages (AUR/RPM) are left to the package manager. Toggle in
   Settings → Advanced → Automatic updates, or `[updates] auto = false` in `~/.raid_point/config.toml`.

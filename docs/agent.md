@@ -1,4 +1,4 @@
-# The /dev/raid agent (`raidpoint agent`)
+# The /dev/raid agent (`devraid agent`)
 
 A coding agent that runs in your terminal or in a /dev/raid pane, like Claude Code or agy, but with **any model on
 [OpenRouter](https://openrouter.ai)**. The default is DeepSeek (`deepseek/deepseek-v4.1-flash`): cheap, fast, and good with
@@ -7,19 +7,19 @@ tools. Claude Code is still there as the `Claude` preset. Both are first-class.
 ## Set up (once)
 
 1. Create a key at <https://openrouter.ai/keys>.
-2. `raidpoint openrouter key` (it asks for the key; `raidpoint openrouter key <file>` reads it from a file). The key goes to
+2. `devraid openrouter key` (it asks for the key; `devraid openrouter key <file>` reads it from a file). The key goes to
    the system keyring, never to `config.toml` or git. Exporting `OPENROUTER_API_KEY` also works and takes precedence.
-3. `raidpoint openrouter status` checks the key and shows your credit usage. `raidpoint doctor` checks it too.
+3. `devraid openrouter status` checks the key and shows your credit usage. `devraid doctor` checks it too.
 
 ## Use
 
 ```sh
-raidpoint agent                         # interactive, in the current folder
-raidpoint agent "fix the failing test"  # interactive, starting with a task
-raidpoint agent -p "explain src/x.py"   # one task, prints the answer (scripts, CI); stdin works too
-raidpoint agent -c                      # continue the last session in this folder
-raidpoint agent --resume <id>           # a specific session (/sessions lists them)
-raidpoint agent --model qwen/qwen3.7-plus --mode auto
+devraid agent                         # interactive, in the current folder
+devraid agent "fix the failing test"  # interactive, starting with a task
+devraid agent -p "explain src/x.py"   # one task, prints the answer (scripts, CI); stdin works too
+devraid agent -c                      # continue the last session in this folder
+devraid agent --resume <id>           # a specific session (/sessions lists them)
+devraid agent --model qwen/qwen3.7-plus --mode auto
 ```
 
 In the app, open the agent from the **Raid** presets (new pane), or let the orchestrator spawn one with `spawn_agent`:
@@ -33,7 +33,7 @@ In the app, open the agent from the **Raid** presets (new pane), or let the orch
 | Raid GLM | `z-ai/glm-5.3` | ~$0.07 / $1.40 |
 | Raid MiniMax | `minimax/minimax-m3` | ~$0.30 / $1.20 |
 
-Prices change; `raidpoint openrouter models [filter]` (or `/models` inside the agent) lists every model with tool support
+Prices change; `devraid openrouter models [filter]` (or `/models` inside the agent) lists every model with tool support
 and its current price. Any slug works with `--model` or `/model`.
 
 ## What it can do

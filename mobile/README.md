@@ -14,7 +14,7 @@ teclas para os menus dele e mensagens digitadas ou por voz (com ou sem as mãos,
 
 **Por SSH (servidor):** na primeira tela, informe servidor, porta e usuário e copie a chave pública do celular para o
 `~/.ssh/authorized_keys` desse usuário. A chave é gerada no aparelho; a identidade do servidor é fixada no primeiro acesso. Os pedidos
-viram `raidpoint rpc` e o botão de terminal anexa na sessão tmux do projeto. O servidor precisa do /dev/raid com `rpc`. Voz e
+viram `devraid rpc` e o botão de terminal anexa na sessão tmux do projeto. O servidor precisa do /dev/raid com `rpc`. Voz e
 orquestrador ainda só existem pela rede local. Toque longo no indicador de ligação para trocar de servidor.
 
 **Pela rede local (PC):** serviço `hub` (porta 8114, token em `~/.config/wt-copilot/hub.token`), que mora no repositório `wt-copilot`.

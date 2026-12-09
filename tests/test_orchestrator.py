@@ -147,7 +147,7 @@ class ClaudeCodeTests(unittest.TestCase):
         first, second = [json.loads(l) for l in self.argv.read_text().splitlines()]
         self.assertIn("--append-system-prompt", first); self.assertNotIn("--resume", first)
         self.assertEqual(second[second.index("--resume") + 1], "s1")
-        self.assertEqual(first[first.index("--allowedTools") + 1], "mcp__raidpoint")      # only the raidpoint tools
+        self.assertEqual(first[first.index("--allowedTools") + 1], "mcp__raidpoint")      # only the devraid tools
         self.assertNotIn("--dangerous-looking text", first)                              # never on argv
         self.assertEqual([m["role"] for m in p.history()], ["user", "assistant"] * 2)
 

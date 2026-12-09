@@ -2,7 +2,7 @@
 
 Each one answers status() -> {ok, detail, account} (fast, read-only, never prompts, no secret in the answer) and
 login_steps() -> the exact shell commands the human runs ONCE; /dev/raid never runs an interactive login itself.
-token() hands the credential to Python code (part 2); it is never printed by `raidpoint connect`.
+token() hands the credential to Python code (part 2); it is never printed by `devraid connect`.
 
 Config (config.toml, all optional): [connectors.google] client_id_file, quota_project; [connectors.proton-mail] host,
 imap_port, smtp_port, password_secret, account; [connectors.whatsapp] url, channel, token_secret.
@@ -58,7 +58,7 @@ def find_secret(ref):
 
 def _secret_set_cmd(ref):
     proj, _, name = ref.rpartition("/")
-    return f"raidpoint secret set {shlex.quote(proj or GLOBAL)} {shlex.quote(name)}"
+    return f"devraid secret set {shlex.quote(proj or GLOBAL)} {shlex.quote(name)}"
 
 
 def _result(ok, detail, account=None):
@@ -91,7 +91,7 @@ class Connector:
     def _cli_token(self, argv):
         code, out, _ = run(argv)
         if code != 0 or not out.strip():
-            raise ConnectorError(f"{self.name} is not logged in: raidpoint connect login {self.name}")
+            raise ConnectorError(f"{self.name} is not logged in: devraid connect login {self.name}")
         return out.strip()
 
 
@@ -142,7 +142,7 @@ class Google(Connector):
             f"gcloud auth application-default login --no-browser --client-id-file={f} --scopes={','.join(SCOPES)}",
             "# 4. Bill API quota to that project (if gcloud asks for an account first: gcloud auth login --no-launch-browser)",
             f"gcloud auth application-default set-quota-project {project}",
-            "raidpoint connect status google",
+            "devraid connect status google",
         ]
 
     def token(self):
@@ -162,7 +162,7 @@ class GitHub(Connector):
         return _result(True, "logged in", m.group(1) if m else None)
 
     def login_steps(self):
-        return ["gh auth login --hostname github.com --git-protocol https --web", "raidpoint connect status github"]
+        return ["gh auth login --hostname github.com --git-protocol https --web", "devraid connect status github"]
 
     def token(self):
         return self._cli_token(["gh", "auth", "token", "--hostname", "github.com"])
@@ -215,7 +215,7 @@ class ProtonMail(Connector):
             "systemctl --user daemon-reload",
             "systemctl --user enable --now protonmail-bridge.service",
             "loginctl enable-linger $USER",
-            "raidpoint connect status proton-mail",
+            "devraid connect status proton-mail",
         ]
 
     def token(self):
@@ -244,7 +244,7 @@ class ProtonPass(Connector):
             "pass-cli login",
             "pass-cli info",
             "# to verify: that the session survives a reboot on this server (see the pass-cli docs, key storage)",
-            "raidpoint connect status proton-pass",
+            "devraid connect status proton-pass",
         ]
 
 
@@ -327,7 +327,7 @@ class WhatsApp(Connector):
             "# and pick the channel in ~/.raid_point/config.toml:",
             "#   [connectors.whatsapp]",
             '#   channel = "<channel>"',
-            "raidpoint connect status whatsapp",
+            "devraid connect status whatsapp",
         ]
 
 
@@ -350,7 +350,7 @@ def overview():
 
 
 def main(argv):
-    """raidpoint connect [status [name] | login <name>] [--json] -> exit code (status <name>: 1 when not ok)"""
+    """devraid connect [status [name] | login <name>] [--json] -> exit code (status <name>: 1 when not ok)"""
     as_json = "--json" in argv
     a = [x for x in argv if x != "--json"]
     sub = a[0] if a else "list"
@@ -361,7 +361,7 @@ def main(argv):
             print(f"{'CONNECTOR':<13} {'OK':<4} {'ACCOUNT':<28} DETAIL")
             for r in rows:
                 print(f"{r['name']:<13} {'yes' if r['ok'] else 'no':<4} {r['account'] or '-':<28} {r['detail']}")
-            print("\nlog in: raidpoint connect login <name>")
+            print("\nlog in: devraid connect login <name>")
             return 0
         if sub == "status" and len(a) == 2:
             c = get(a[1]); r = info(c, c.status())
@@ -374,5 +374,5 @@ def main(argv):
             return 0
     except ConnectorError as e:
         print(f"connect: {e}", file=__import__("sys").stderr); return 1
-    print("raidpoint connect [list] | status <name> | login <name>   [--json]")
+    print("devraid connect [list] | status <name> | login <name>   [--json]")
     return 2

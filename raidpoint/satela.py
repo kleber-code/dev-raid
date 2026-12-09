@@ -2,7 +2,7 @@
 
 The PaaS is the only gate between agents and production: they push code, then read the deploy log, the app logs and the
 releases here; a redeploy or a rollback asks the human first. A failed deploy becomes a task on the project's board
-(`raidpoint satela watch`), so an agent can pick it up and fix it while nobody is looking.
+(`devraid satela watch`), so an agent can pick it up and fix it while nobody is looking.
 
 Config ([satela] in config.toml): url (default https://api.satela.com.br/manage/v1) and key, a Project secret as
 "<project>/<NAME>" (default: the calling project's SATELA_API_KEY, else the 'satela' project's). Stdlib only."""
@@ -92,7 +92,7 @@ def link(project, app, key=None):
 
 def _slug(a, project):
     s = (a.get("app") or linked_app(project) or "").strip()
-    if not s: raise SatelaError("which app? pass app=<slug> (see satela_apps) or link the project: raidpoint satela link <project> <app>")
+    if not s: raise SatelaError("which app? pass app=<slug> (see satela_apps) or link the project: devraid satela link <project> <app>")
     if not SLUG_RE.match(s): raise SatelaError("invalid app slug")
     return s
 
@@ -217,7 +217,7 @@ def watch_tick():
                 if last_err.get("msg") != msg:                                   # tell the people once
                     core.team_post(proj, "satela", core.HUMAN, f"The Satela app '{slug}' is not reachable with this "
                                    f"project's key ({msg[:160]}). Add the company's key (satela_key) or relink with "
-                                   "`raidpoint satela link`. Checking again every 6 h.", kind="satela")
+                                   "`devraid satela link`. Checking again every 6 h.", kind="satela")
                 seen[err_key] = {"msg": msg, "until": time.time() + 6 * 3600}
             did.append(f"{slug}: {msg}"); continue
         seen.pop(err_key, None)

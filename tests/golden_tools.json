@@ -203,7 +203,7 @@
   "name": "team_post"
  },
  {
-  "description": "Queue a task on the project's task board (agents or `raidpoint work` pick it up); agent= preferred preset",
+  "description": "Queue a task on the project's task board (agents or `devraid work` pick it up); agent= preferred preset",
   "inputSchema": {
    "properties": {
     "agent": {

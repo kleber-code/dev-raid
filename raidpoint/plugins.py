@@ -1,7 +1,7 @@
 """/dev/raid plugin system.
 
 A plugin is an out-of-process MCP server (stdio, JSON-RPC 2.0) described by
-``~/.raid_point/plugins/<name>/plugin.toml``. ``raidpoint mcp`` starts the enabled plugins and merges their
+``~/.raid_point/plugins/<name>/plugin.toml``. ``devraid mcp`` starts the enabled plugins and merges their
 tools into its own catalog as ``<plugin>__<tool>``, so any MCP client (Claude Code, Codex, the orchestrator)
 sees one server.
 
@@ -226,7 +226,7 @@ class Host:
     def load(self):
         for st in discover():
             if st["state"] == "changed":
-                self.errors[st["name"]] = "plugin.toml changed since it was enabled: run `raidpoint plugin enable` again"
+                self.errors[st["name"]] = "plugin.toml changed since it was enabled: run `devraid plugin enable` again"
             if st["state"] != "enabled" or (self.only and st["name"] != self.only):
                 continue
             try:

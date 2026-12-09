@@ -1,61 +1,61 @@
 #!/usr/bin/env python3
 """raidpoint - /dev/raid CLI: event hook, MCP server, memory, secrets, installation.
 
-  raidpoint [open] <project>     open/return to the project in the terminal (tmux)
-  raidpoint ls | add <name> [dir] | rm <name> | kill <name> | stop
-  raidpoint resume [project]     "where was I?" summary (branch, changes, worktrees, panes, memory)
-  raidpoint pin|unpin <project>  pin/unpin a project to the top of the list
-  raidpoint note <project> [txt] set or clear a 1-line sticky note on a project
-  raidpoint repos                list your GitHub repositories
-  raidpoint open-repo <owner/repo> clone into ~/.raid_point/workspaces/<repo> and register it as a project
-  raidpoint hook                 (harness JSON on stdin; logs an event)
-  raidpoint mcp                  stdio MCP server (list_agents, spawn_agent, send_message, ...)
-  raidpoint mem add|search|recent|reindex|backfill ...
-  raidpoint web [--port N] [--no-auth] | service install   the web panel / PWA for the phone (Satela Google login; see raidpoint/web.py)
-  raidpoint nvim                  the Neovim client: channels on the left, chat, Space opens a project straight into its agent
- raidpoint view overview|feed|say|live   JSON for front-ends
- raidpoint dictate [--en]        dictation on this PC: 1st call records, 2nd types the text where the cursor is (any app, ssh too)
- raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
-  raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
-  raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
-  raidpoint hub serve | token | service install   crew tools for Luna over HTTP (Docker bridge only, Bearer token)
-  raidpoint node run [--hub <ssh alias>] [--once] | report <id> <text> | service install --hub <alias>
+  devraid [open] <project>     open/return to the project in the terminal (tmux)
+  devraid ls | add <name> [dir] | rm <name> | kill <name> | stop
+  devraid resume [project]     "where was I?" summary (branch, changes, worktrees, panes, memory)
+  devraid pin|unpin <project>  pin/unpin a project to the top of the list
+  devraid note <project> [txt] set or clear a 1-line sticky note on a project
+  devraid repos                list your GitHub repositories
+  devraid open-repo <owner/repo> clone into ~/.raid_point/workspaces/<repo> and register it as a project
+  devraid hook                 (harness JSON on stdin; logs an event)
+  devraid mcp                  stdio MCP server (list_agents, spawn_agent, send_message, ...)
+  devraid mem add|search|recent|reindex|backfill ...
+  devraid web [--port N] [--no-auth] | service install   the web panel / PWA for the phone (Satela Google login; see raidpoint/web.py)
+  devraid nvim                  the Neovim client: channels on the left, chat, Space opens a project straight into its agent
+ devraid view overview|feed|say|live   JSON for front-ends
+ devraid dictate [--en]        dictation on this PC: 1st call records, 2nd types the text where the cursor is (any app, ssh too)
+ devraid tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
+  devraid task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
+  devraid work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
+  devraid hub serve | token | service install   crew tools for Luna over HTTP (Docker bridge only, Bearer token)
+  devraid node run [--hub <ssh alias>] [--once] | report <id> <text> | service install --hub <alias>
                                  the PC node: privileged workers for the hub's leaders, only after /allow
-  raidpoint crew status | say @alias <msg> | alias <alias> <project> | inbox|sleep @alias | on|off|up <project> | watch | lock|unlock <provider>
+  devraid crew status | say @alias <msg> | alias <alias> <project> | inbox|sleep @alias | on|off|up <project> | watch | lock|unlock <provider>
                                  the crew: permanent leaders per project, workers, model chains and the rail of locks
-  raidpoint satela apps | status <app> | link <project> [app] [--key NAME] | watch [--once]   Satela PaaS: apps, linking an app to a
+  devraid satela apps | status <app> | link <project> [app] [--key NAME] | watch [--once]   Satela PaaS: apps, linking an app to a
                                  project, and turning failed deploys into tasks (`work` also does it for linked projects)
-  raidpoint team [project] [-f] [@agent] [message]   the team channel: read it, follow it (-f), or post as the human
+  devraid team [project] [-f] [@agent] [message]   the team channel: read it, follow it (-f), or post as the human
                                  (@name also types the message into that agent's pane)
-  raidpoint connect [status <name> | login <name>] [--json]   connectors (google, github, proton-mail, proton-pass,
+  devraid connect [status <name> | login <name>] [--json]   connectors (google, github, proton-mail, proton-pass,
                                  whatsapp): what is logged in, and the one-time login commands (see README "Connectors")
-  raidpoint secret set|list|rm <project> [NAME]
-  raidpoint secret sync <host>   copy every secret to another machine's keyring (ssh; values never printed)
-  raidpoint usage                Claude Code token usage (5h / 24h / 7d, per project)
-  raidpoint statusline           (Claude Code JSON on stdin) stores plan limits and prints "5h x% · 7d y%"
-  raidpoint install-statusline   enable the statusLine in Claude Code (only if you don't have one)
-  raidpoint events               recent events
-  raidpoint transcript <file> [-f]
-  raidpoint install              register hooks + MCP in Claude Code, Antigravity (agy), Codex and OpenCode
-  raidpoint update [--check]     update /dev/raid (--check: only report whether an update exists)
-  raidpoint agents-md [project] [--remove]   add/refresh a managed /dev/raid block in <project>/AGENTS.md (opt-in: edits the repo)
-  raidpoint doctor [--fix]       health check (tools, config, keyring, Claude/Agy/Codex hooks & MCP paths); --fix repairs what it can
-  raidpoint bridge install <host> | up <host> | status   let agents on an ssh/mosh host talk to /dev/raid here
+  devraid secret set|list|rm <project> [NAME]
+  devraid secret sync <host>   copy every secret to another machine's keyring (ssh; values never printed)
+  devraid usage                Claude Code token usage (5h / 24h / 7d, per project)
+  devraid statusline           (Claude Code JSON on stdin) stores plan limits and prints "5h x% · 7d y%"
+  devraid install-statusline   enable the statusLine in Claude Code (only if you don't have one)
+  devraid events               recent events
+  devraid transcript <file> [-f]
+  devraid install              register hooks + MCP in Claude Code, Antigravity (agy), Codex and OpenCode
+  devraid update [--check]     update /dev/raid (--check: only report whether an update exists)
+  devraid agents-md [project] [--remove]   add/refresh a managed /dev/raid block in <project>/AGENTS.md (opt-in: edits the repo)
+  devraid doctor [--fix]       health check (tools, config, keyring, Claude/Agy/Codex hooks & MCP paths); --fix repairs what it can
+  devraid bridge install <host> | up <host> | status   let agents on an ssh/mosh host talk to /dev/raid here
  servers (no app; see docs/server.md):
-  raidpoint up [project ...|--all]      start (detached) the sessions that should be running, with their startup panes
-  raidpoint startup <project> [entry ...|--clear]   what `up` opens in a project: agent preset names or commands
-  raidpoint service install|remove|status           run `raidpoint up` at boot (systemd user unit + linger)
-  raidpoint rpc                         (phone app over ssh: one JSON request on stdin, one JSON answer)
-  raidpoint approvals [--watch]         requests from agents waiting for you (the app shows a dialog instead)
-  raidpoint approve|deny <id>           answer one
-  raidpoint config [section.key [value]]   read or change ~/.raid_point/config.toml (e.g. secrets.backend file)
-  raidpoint plugin ls | info|enable|disable|tools <name>   manage MCP plugins (~/.raid_point/plugins)
+  devraid up [project ...|--all]      start (detached) the sessions that should be running, with their startup panes
+  devraid startup <project> [entry ...|--clear]   what `up` opens in a project: agent preset names or commands
+  devraid service install|remove|status           run `devraid up` at boot (systemd user unit + linger)
+  devraid rpc                         (phone app over ssh: one JSON request on stdin, one JSON answer)
+  devraid approvals [--watch]         requests from agents waiting for you (the app shows a dialog instead)
+  devraid approve|deny <id>           answer one
+  devraid config [section.key [value]]   read or change ~/.raid_point/config.toml (e.g. secrets.backend file)
+  devraid plugin ls | info|enable|disable|tools <name>   manage MCP plugins (~/.raid_point/plugins)
  coding agent and OpenRouter (see docs/agent.md):
-  raidpoint agent [prompt] [-p] [-c|--resume <id>] [--model <slug>] [--mode ask|auto|yolo]   the /dev/raid coding agent
-  raidpoint openrouter key [file]  store the OpenRouter API key in the system keyring (prompted, or read from a file)
-  raidpoint openrouter status | models [filter]   is a key configured / models with tool support
+  devraid agent [prompt] [-p] [-c|--resume <id>] [--model <slug>] [--mode ask|auto|yolo]   the /dev/raid coding agent
+  devraid openrouter key [file]  store the OpenRouter API key in the system keyring (prompted, or read from a file)
+  devraid openrouter status | models [filter]   is a key configured / models with tool support
  orchestrator (see docs/orchestrator.md):
-  raidpoint ask [--model <slug>] [--project <p>] [--no-tools] <text>   one message to the orchestrator, streamed;
+  devraid ask [--model <slug>] [--project <p>] [--no-tools] <text>   one message to the orchestrator, streamed;
                                   --model uses OpenRouter (key in OPENROUTER_API_KEY), e.g. anthropic/claude-opus-5.5
 """
 import atexit, json, os, re, sys, time, shutil, subprocess
@@ -153,7 +153,7 @@ def cmd_bridge(a):
             socks = sorted(d.glob("*.sock")) if d.is_dir() else []
             for s in socks: print(f"{s.stem:<30} {'up' if bridge.serving(s) else 'stale'}")
             if not socks: print("no bridges running")
-        else: sys.exit("usage: raidpoint bridge install <host> | up <host> | status")
+        else: sys.exit("usage: devraid bridge install <host> | up <host> | status")
     except (ValueError, RuntimeError) as e:
         sys.exit(str(e))
 
@@ -162,11 +162,11 @@ def cmd_up(a):
     names = [x for x in a if not x.startswith("--")]
     res = core.up(names or None, everything="--all" in a)
     for n, st in res: print(f"  {n:<22} {st}")
-    if not res: print("nothing to start: give a project a startup list (raidpoint startup <project> <agent|command> ...) or use --all")
+    if not res: print("nothing to start: give a project a startup list (devraid startup <project> <agent|command> ...) or use --all")
     sys.exit(1 if any(st.startswith(("failed", "unknown")) for _, st in res) else 0)
 
 def cmd_startup(a):
-    if not a or a[0] not in core.load_projects(): sys.exit("usage: raidpoint startup <project> [agent preset or command ...] | --clear")
+    if not a or a[0] not in core.load_projects(): sys.exit("usage: devraid startup <project> [agent preset or command ...] | --clear")
     name, rest = a[0], a[1:]
     if rest:
         new = [] if rest == ["--clear"] else rest
@@ -196,7 +196,7 @@ def cmd_service(a):
         if not _linger(): subprocess.run(["loginctl", "enable-linger"], capture_output=True)
         print("linger: on (sessions start at boot and survive logout)" if _linger() else
               f"linger is OFF: without it nothing starts at boot. Run as root:  loginctl enable-linger {os.environ.get('USER') or os.getuid()}")
-        print("start now with: raidpoint up")
+        print("start now with: devraid up")
     elif sub == "remove":
         _sysd("disable", "devraid.service")
         try: os.remove(UNIT)
@@ -210,7 +210,7 @@ def cmd_service(a):
         for n, p in core.load_projects().items():
             st = p.get("startup") or []
             if st or p.get("autostart"): print(f"  {'●' if core.sess(n) in on else '○'} {n:<22} startup: {', '.join(map(str, st)) or '(session only)'}")
-    else: sys.exit("usage: raidpoint service install|remove|status")
+    else: sys.exit("usage: devraid service install|remove|status")
 
 def cmd_config(a):
     cfg = core.load_config()
@@ -220,7 +220,7 @@ def cmd_config(a):
                 for k, v in vals.items(): print(f"{sec}.{k} = {json.dumps(v, ensure_ascii=False)}")
         return
     sec, _, key = a[0].partition(".")
-    if not key or sec not in cfg or key not in cfg[sec]: sys.exit(f"unknown setting '{a[0]}' (run `raidpoint config` to list them)")
+    if not key or sec not in cfg or key not in cfg[sec]: sys.exit(f"unknown setting '{a[0]}' (run `devraid config` to list them)")
     if len(a) == 1: print(cfg[sec][key]); return
     old, v = cfg[sec][key], " ".join(a[1:])
     if isinstance(old, bool):
@@ -241,7 +241,7 @@ def cmd_approvals(a):
     if "--watch" not in a:
         reqs = core.pending_requests()
         for r in reqs: print(_req_line(r)); print("    " + str(r.get("detail", "")).replace("\n", "\n    "))
-        print("\nanswer with: raidpoint approve <id>  |  raidpoint deny <id>" if reqs else "no pending requests")
+        print("\nanswer with: devraid approve <id>  |  devraid deny <id>" if reqs else "no pending requests")
         return
     print("waiting for requests from agents (Ctrl+C to leave; unanswered requests are denied after 2 minutes)", flush=True)
     seen = set()
@@ -258,7 +258,7 @@ def cmd_approvals(a):
 
 def cmd_answer(rid, ok):
     r = core.answer_request(rid, ok)
-    if not r: sys.exit("no pending request with that id (see: raidpoint approvals)")
+    if not r: sys.exit("no pending request with that id (see: devraid approvals)")
     print(f"{'approved' if ok else 'denied'}: [{r.get('kind')}] project {r.get('project')}")
 
 # ------------------------------------------------------------------ plugins
@@ -274,7 +274,7 @@ def cmd_ask(a):
         elif x == "--no-tools": tools_on = False
         else: words.append(x)
     text = " ".join(words).strip() or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")
-    if not text: sys.exit("usage: raidpoint ask [--model <slug>] [--project <p>] [--no-tools] <text>")
+    if not text: sys.exit("usage: devraid ask [--model <slug>] [--project <p>] [--no-tools] <text>")
     try:
         p = orch.get_provider(cfg, proj)
         if not tools_on and hasattr(p, "use_tools"): p.use_tools = False
@@ -298,12 +298,12 @@ def cmd_openrouter(a):
         else:
             import getpass; key = getpass.getpass(f"OpenRouter API key (create one at {llm.KEYS_URL}): ").strip()
         if not key or any(c.isspace() for c in key): sys.exit("error: empty or invalid key")
-        if not core.secret_set(llm.GLOBAL, llm.KEY_NAME, key): sys.exit("error: could not store the key (keyring unavailable? see `raidpoint config secrets.backend file`)")
+        if not core.secret_set(llm.GLOBAL, llm.KEY_NAME, key): sys.exit("error: could not store the key (keyring unavailable? see `devraid config secrets.backend file`)")
         print(f"ok: key stored in the {core.secrets_backend()} as {llm.GLOBAL}/{llm.KEY_NAME}")
         if len(a) > 1: print(f"you can now delete {a[1]}")
     elif sub == "status":
         src = "env " + llm.KEY_NAME if os.environ.get(llm.KEY_NAME, "").strip() else ("keyring" if llm.has_global_key() else None)
-        print(f"key: {src or 'missing — create one at ' + llm.KEYS_URL + ' and run `raidpoint openrouter key`'}")
+        print(f"key: {src or 'missing — create one at ' + llm.KEYS_URL + ' and run `devraid openrouter key`'}")
         ag = core.load_config().get("agent", {})
         print(f"agent model: {ag.get('model') or llm.DEFAULT_MODEL} · mode {ag.get('mode') or 'ask'}")
         if src:
@@ -321,7 +321,7 @@ def cmd_openrouter(a):
         for m in sorted((m for m in ms if m["tools"] and f in m["id"].lower()), key=lambda m: m["id"]):
             print(f"{m['id']:<50} {m['context_length'] // 1000:>5}k  ${m['prompt_price']:.2f}/${m['completion_price']:.2f} per M")
     else:
-        sys.exit("usage: raidpoint openrouter key [file] | status | models [filter]")
+        sys.exit("usage: devraid openrouter key [file] | status | models [filter]")
 
 def cmd_plugin(a):
     sub, name = (a + ["", ""])[:2]
@@ -367,7 +367,7 @@ def cmd_mem(a):
     if sub == "backfill":
         res = core.mem_backfill(); print("\n".join(f"{p}: {n} session(s) added" for p, n in res.items()) or "nothing to add"); return
     proj = a[1] if len(a) > 1 else core.project_for_cwd(os.getcwd())
-    if not proj: sys.exit("no project: run inside a project folder or pass its name (raidpoint mem <add|search|recent> <project> ...)")
+    if not proj: sys.exit("no project: run inside a project folder or pass its name (devraid mem <add|search|recent> <project> ...)")
     if sub == "add": print(core.mem_add(proj, " ".join(a[2:])))
     elif sub == "search":
         for m in core.mem_search(proj, " ".join(a[2:])): print(f"[{m['kind']}] {m['ts']}  {m['text'][:200]}")
@@ -385,7 +385,7 @@ def cmd_team(a):
     a = ["_general" if x in ("general", "#general") else x for x in a]
     proj = a[0] if a and a[0] in projs else core.project_for_cwd(os.getcwd())
     if a and a[0] == proj: a = a[1:]
-    if not proj: sys.exit("no project: run inside a project folder or pass its name (raidpoint team <project> [message])")
+    if not proj: sys.exit("no project: run inside a project folder or pass its name (devraid team <project> [message])")
     if a:
         to = a[0][1:] if a[0].startswith("@") and len(a) > 1 else "all"
         text = " ".join(a[1:] if to != "all" else a)
@@ -460,7 +460,7 @@ def cmd_crew(a):
             print(f"#{info['alias']} ({p}): " + (", ".join(f"{m['name']}[{m.get('role')},{m.get('link')},{m['state']}]" for m in ms) or "asleep")
                   + (f" · {info['queued']} queued" if info["queued"] else ""))
     elif sub in ("on", "off") and len(a) == 2:
-        crew.enable(a[1], sub == "on"); print(f"crew {sub} for {a[1]}" + (" (run: raidpoint crew up " + a[1] + ")" if sub == "on" else ""))
+        crew.enable(a[1], sub == "on"); print(f"crew {sub} for {a[1]}" + (" (run: devraid crew up " + a[1] + ")" if sub == "on" else ""))
     elif sub == "up" and len(a) == 2:
         crew.enable(a[1]); print(crew.ensure_leader(a[1]) or "leader already running")
     elif sub == "watch":
@@ -526,7 +526,7 @@ def cmd_node(a):
     hub = opt("--hub") or crew.node_cfg()["hub"]
     if sub == "report" and len(a) >= 3:
         print(crew.node_report(a[1], " ".join(a[2:])), "— reported; your permission ends now"); return
-    if sub in ("run", "service") and not hub: sys.exit("which hub? --hub <ssh alias> (or: raidpoint config node.hub vps-suna-dev)")
+    if sub in ("run", "service") and not hub: sys.exit("which hub? --hub <ssh alias> (or: devraid config node.hub vps-suna-dev)")
     if sub == "service" and a[1:2] == ["install"]: print(crew.node_install_service(hub)); return
     if sub == "run":
         print(f"PC node for {hub}: folders {crew.node_cfg()['folders']}", flush=True)
@@ -597,7 +597,7 @@ def cmd_secret_sync(host):
         for name in core.secret_names(proj):
             v = core.secret_get(proj, name)
             if v is None: print(f"  - {proj}/{name}: could not read locally"); failed += 1; continue
-            remote = "PATH=$HOME/.local/bin:/usr/local/bin:$PATH raidpoint secret set " + core._q([proj, name, "--stdin"])
+            remote = "PATH=$HOME/.local/bin:/usr/local/bin:$PATH devraid secret set " + core._q([proj, name, "--stdin"])
             r = subprocess.run([*ssh, remote], input=v, text=True, capture_output=True, timeout=60)
             ok = r.returncode == 0 and r.stdout.strip().endswith("ok")
             print(f"  {'✓' if ok else '✗'} {proj}/{name}" + ("" if ok else f"  ({(r.stderr or r.stdout).strip()[-100:] or 'failed'})"))
@@ -681,7 +681,7 @@ def cmd_install():
         subprocess.run(["claude", "mcp", "remove", "--scope", "user", "termos"], capture_output=True)
         r = subprocess.run(["claude", "mcp", "add", "--scope", "user", "raidpoint", "--", SELF, "mcp"], text=True, capture_output=True)
         print("MCP Claude Code:", (r.stdout + r.stderr).strip()[:160] or "ok")
-    else: print("MCP Claude Code: skipped (claude not found in PATH; run `raidpoint install` again after installing it)")
+    else: print("MCP Claude Code: skipped (claude not found in PATH; run `devraid install` again after installing it)")
     # 3) Antigravity CLI (agy) hooks + MCP
     if shutil.which("agy") or os.path.exists(os.path.expanduser("~/.gemini/config")) or os.path.exists(os.path.expanduser("~/.gemini/antigravity-cli")):
         _install_agy()
@@ -719,7 +719,7 @@ def _claude_integration():
             for g in lst:
                 for h in g.get("hooks", []):
                     c = h.get("command", "")
-                    if c.endswith("raidpoint hook") or " raidpoint hook" in c:
+                    if c.endswith("raidpoint hook") or " devraid hook" in c:
                         if c.split()[0] == SELF: cur = True
                         else: stale.append(c.split()[0])
         c = (st.get("statusLine") or {}).get("command", "")
@@ -845,10 +845,10 @@ def doctor_checks():
     stale, cur, mcp, sl = _claude_integration()
     if os.path.exists(os.path.expanduser("~/.claude/settings.json")):
         if stale: add("fail", "Claude Code hooks point to a path that is not this install", f"{len(stale)} stale entr{'y' if len(stale) == 1 else 'ies'}, e.g. {stale[0]}")
-        if not cur: add("warn", "Claude Code hooks not registered for this install", "run: raidpoint doctor --fix")
+        if not cur: add("warn", "Claude Code hooks not registered for this install", "run: devraid doctor --fix")
         if cur and not stale: add("ok", "Claude Code hooks")
         if sl and sl != SELF: add("fail", "Claude Code statusLine points to another path", sl)
-        if mcp is None: add("warn", "MCP not registered in Claude Code", "run: raidpoint doctor --fix")
+        if mcp is None: add("warn", "MCP not registered in Claude Code", "run: devraid doctor --fix")
         elif mcp != SELF: add("fail", "MCP in Claude Code points to another path", mcp)
         else: add("ok", "MCP in Claude Code")
     else:
@@ -857,34 +857,34 @@ def doctor_checks():
     if agy_present:
         astale, acur, amcp = _agy_integration()
         if astale: add("fail", "Antigravity (agy) hooks point to a path that is not this install", astale[0])
-        elif not acur: add("warn", "Antigravity (agy) hooks not registered for this install", "run: raidpoint doctor --fix")
+        elif not acur: add("warn", "Antigravity (agy) hooks not registered for this install", "run: devraid doctor --fix")
         else: add("ok", "Antigravity (agy) hooks")
-        if amcp is None: add("warn", "MCP not registered in Antigravity (agy)", "run: raidpoint doctor --fix")
+        if amcp is None: add("warn", "MCP not registered in Antigravity (agy)", "run: devraid doctor --fix")
         elif amcp != SELF: add("fail", "MCP in Antigravity (agy) points to another path", amcp)
         else: add("ok", "MCP in Antigravity (agy)")
     if shutil.which("codex") or os.path.exists(os.path.expanduser("~/.codex/config.toml")):
         cmcp = _codex_integration()
-        if cmcp is None: add("warn", "MCP not registered in Codex", "run: raidpoint doctor --fix")
+        if cmcp is None: add("warn", "MCP not registered in Codex", "run: devraid doctor --fix")
         elif cmcp != SELF: add("fail", "MCP in Codex points to another path", cmcp)
         else: add("ok", "MCP in Codex")
     if shutil.which("opencode"):
         omcp = _opencode_integration()
-        if omcp is None: add("warn", "MCP not registered in OpenCode", "run: raidpoint doctor --fix")
+        if omcp is None: add("warn", "MCP not registered in OpenCode", "run: devraid doctor --fix")
         elif omcp != SELF: add("fail", "MCP in OpenCode points to another path", omcp)
         else: add("ok", "MCP in OpenCode")
     if headless and shutil.which("systemctl"):
         if os.path.exists(UNIT):
             add("ok" if _linger() else "warn", "sessions at boot (systemd unit)", "" if _linger() else
                 f"linger is off, nothing starts at boot: as root run  loginctl enable-linger {os.environ.get('USER') or os.getuid()}")
-        else: add("warn", "sessions at boot", "not set up: raidpoint service install")
+        else: add("warn", "sessions at boot", "not set up: devraid service install")
     mode = core.install_mode(); ic = core.installed_commit()
     add("ok" if (ic or mode == "package") else "warn", f"update tracking ({mode})",
         f"installed commit {ic[:7]}" if ic else ("managed by the package manager" if mode == "package" else "unknown version: run install.sh once"))
     try:                                              # /dev/raid agent: an OpenRouter key (warning only: Claude works without it)
         from raidpoint import llm
         k = "env" if os.environ.get(llm.KEY_NAME, "").strip() else ("keyring" if llm.has_global_key() else "")
-        add("ok" if k else "warn", "OpenRouter key (raidpoint agent / Raid presets)",
-            f"from {k}" if k else f"missing: create one at {llm.KEYS_URL} and run `raidpoint openrouter key`")
+        add("ok" if k else "warn", "OpenRouter key (devraid agent / Raid presets)",
+            f"from {k}" if k else f"missing: create one at {llm.KEYS_URL} and run `devraid openrouter key`")
     except Exception as e:
         add("warn", "OpenRouter key", str(e)[:120])
     return out
@@ -944,7 +944,7 @@ def cmd_doctor(a):
     sym = {"ok": "\033[32m✓\033[0m", "warn": "\033[33m!\033[0m", "fail": "\033[31m✗\033[0m"}
     for c in res: print(f"  {sym[c['level']]} {c['name']}" + (f"  — {c['detail']}" if c["detail"] else ""))
     bad = [c for c in res if c["level"] == "fail"]
-    print(("\n%d problem(s). " % len(bad) + ("" if fix else "Try: raidpoint doctor --fix")) if bad else "\nall good" + (" (some warnings)" if any(c["level"] == "warn" for c in res) else ""))
+    print(("\n%d problem(s). " % len(bad) + ("" if fix else "Try: devraid doctor --fix")) if bad else "\nall good" + (" (some warnings)" if any(c["level"] == "warn" for c in res) else ""))
     sys.exit(1 if bad else 0)
 
 # ------------------------------------------------------------------ projects (terminal)
@@ -959,7 +959,7 @@ def cmd_ls():
 
 def cmd_resume(a):
     proj = a[0] if a else core.project_for_cwd(os.getcwd())
-    if not proj: sys.exit("no project: run inside a project folder or pass its name (raidpoint resume <project>)")
+    if not proj: sys.exit("no project: run inside a project folder or pass its name (devraid resume <project>)")
     print(core.project_resume(proj), end="")
 
 def cmd_pin(a, pinned=True):
@@ -969,7 +969,7 @@ def cmd_pin(a, pinned=True):
     print(f"{'pinned' if pinned else 'unpinned'}: {a[0]}")
 
 def cmd_note(a):
-    if not a: sys.exit("usage: raidpoint note <project> [text...]")
+    if not a: sys.exit("usage: devraid note <project> [text...]")
     proj, text = a[0], " ".join(a[1:]).strip()
     try: core.set_project_note(proj, text)
     except KeyError: sys.exit(f"project '{proj}' does not exist")
@@ -986,7 +986,7 @@ def cmd_add(a):
 
 def cmd_open(name):
     p = core.load_projects().get(name)
-    if not p: sys.exit(f"project '{name}' does not exist. Use: raidpoint add {name} [dir]")
+    if not p: sys.exit(f"project '{name}' does not exist. Use: devraid add {name} [dir]")
     if p.get("host"):
         argv = core.remote_argv(name, p)
         os.execvp(argv[0], argv)
@@ -1141,7 +1141,7 @@ def main():
             for label, k in (("5h", "five_hour"), ("week", "seven_day")):
                 w = pl.get(k)
                 if w: print(f"plan {label}: {w.get('used_percentage', 0):.0f}% used, resets {time.strftime('%d/%m %H:%M', time.localtime(w['resets_at']))}  (data from {int(pl['age_s'] // 60)} min ago)")
-        else: print("plan: no data (enable with `raidpoint install-statusline`)")
+        else: print("plan: no data (enable with `devraid install-statusline`)")
         cx = core.codex_plan()
         if cx:
             for label, k in (("5h", "primary"), ("week", "secondary")):

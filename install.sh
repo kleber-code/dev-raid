@@ -43,7 +43,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 if [ "$ACTION" = "uninstall" ]; then
   say "removing from $PREFIX"
   rm -rf "$PREFIX/lib/devraid"
-  rm -f  "$PREFIX/bin/devraid" "$PREFIX/bin/raidpoint" "$PREFIX/share/applications/br.com.satela.DevRaid.desktop" "$PREFIX/share/applications/br.com.satela.DevRaid.Here.desktop" \
+  rm -f  "$PREFIX/bin/devraid" "$PREFIX/bin/raidpoint" "$PREFIX/bin/raid" "$PREFIX/share/applications/br.com.satela.DevRaid.desktop" "$PREFIX/share/applications/br.com.satela.DevRaid.Here.desktop" \
          "$PREFIX/share/icons/hicolor/scalable/apps/devraid.svg" "$PREFIX/share/metainfo/br.com.satela.DevRaid.metainfo.xml"
   for s in 512 256 128 64 48 32 16; do rm -f "$PREFIX/share/icons/hicolor/${s}x${s}/apps/devraid.png"; done
   say "done. Your data is still in ~/.raid_point (delete it by hand if you want)."
@@ -140,7 +140,7 @@ esac
 
 # health check: fixes what an update/migration leaves behind (stale hooks/MCP paths, missing tools) and shows the result
 say "health check"
-"$PREFIX/bin/raidpoint" doctor --fix || warn "some checks failed (see above); run: raidpoint doctor"
+"$PREFIX/bin/devraid" doctor --fix || warn "some checks failed (see above); run: devraid doctor"
 # if the app is open, restart it into the new version (the tmux sessions survive)
 if [ "${DEVRAID_NO_RESTART:-0}" != 1 ] && have gapplication && gapplication list-actions br.com.satela.DevRaid 2>/dev/null | grep -qx restart; then
   say "restarting the running app (your sessions stay open)"; gapplication action br.com.satela.DevRaid restart || true

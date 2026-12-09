@@ -1,5 +1,5 @@
 # Proton Mail Bridge without a desktop, as a systemd --user service. Template, not installed by /dev/raid:
-# log in once first, then see `raidpoint connect login proton-mail`.
+# log in once first, then see `devraid connect login proton-mail`.
 [Unit]
 Description=Proton Mail Bridge (IMAP 1143 / SMTP 1025 on 127.0.0.1)
 After=network-online.target

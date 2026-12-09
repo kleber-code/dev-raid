@@ -1,4 +1,4 @@
-"""OpenRouter client shared by the orchestrator and `raidpoint agent` (stdlib only, no SDK).
+"""OpenRouter client shared by the orchestrator and `devraid agent` (stdlib only, no SDK).
 
 OpenRouter speaks the OpenAI chat-completions API at https://openrouter.ai/api/v1 and routes to any model by slug
 (anthropic/claude-opus-5.5, deepseek/deepseek-v4.1-flash, z-ai/glm-5.4 ...; list at https://openrouter.ai/models).
@@ -54,12 +54,12 @@ def resolve_token(token_secret="", token_file="", token_env="", missing=None, er
 
 GLOBAL = "_global"                # keyring namespace of machine-wide secrets (not a project)
 KEY_NAME = "OPENROUTER_API_KEY"
-MISSING = (f"OpenRouter API key not found: create one at {KEYS_URL}, then run `raidpoint openrouter key` "
+MISSING = (f"OpenRouter API key not found: create one at {KEYS_URL}, then run `devraid openrouter key` "
            f"(stores it in the system keyring) or export {KEY_NAME}=...")
 
 def get_key(token_secret="", token_file="", token_env=KEY_NAME):
     """explicit token_secret/token_file win; otherwise the env variable, then the machine-wide keyring entry
-    (`raidpoint openrouter key`)"""
+    (`devraid openrouter key`)"""
     if token_secret or token_file:
         return resolve_token(token_secret, token_file, missing=MISSING)
     env = token_env or KEY_NAME

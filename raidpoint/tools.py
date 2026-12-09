@@ -1,6 +1,6 @@
 """The /dev/raid tool catalog: the actions agents (and the local API) can run.
 
-Shared by the MCP server (``raidpoint mcp``) and anything else that needs the same tools with the same rules
+Shared by the MCP server (``devraid mcp``) and anything else that needs the same tools with the same rules
 (approval for plain shells, secrets never returned, output redaction)."""
 import contextvars, json, os, shlex, time
 from . import core
@@ -80,7 +80,7 @@ def t_list_agents(a):
     return {"project": p, "panes": panes,
             "ai_sessions": [{**s, "subagents": list(s.pop("subs").values())} for s in S.values()]}
 
-KNOWN_CLIS = {"claude", "codex", "agy", "gemini", "aider", "cursor-agent", "opencode", "raidpoint", "ollama"}
+KNOWN_CLIS = {"claude", "codex", "agy", "gemini", "aider", "cursor-agent", "opencode", "raidpoint", "devraid", "ollama"}
 
 def _agent_names():
     return {x["name"].lower() for x in core.agents_cfg() if x.get("cmd")}
@@ -95,7 +95,7 @@ def t_spawn_agent(a):
         return {"error": "denied by the user"}
     ag = dict(ag)
     if a.get("model"):
-        if not ag["cmd"].startswith("raidpoint agent"): raise ValueError("model= only works with Raid agents (raidpoint agent)")
+        if not ag["cmd"].startswith(("devraid agent", "raidpoint agent")): raise ValueError("model= only works with Raid agents (devraid agent)")
         ag["cmd"] = f"raidpoint agent --model {shlex.quote(a['model'])}"
     name = (a.get("name") or "").strip()[:40] or ag["name"]
     role = (a.get("role") or ag.get("role") or "").strip()
@@ -278,7 +278,7 @@ TOOLS = {
     "team_post": ("Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into "
                   "its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too)",
                   _s({"text": {"type": "string"}, "to": {"type": "string"}, "deliver": {"type": "boolean"}}, ["text"]), t_team_post),
-    "task_add": ("Queue a task on the project's task board (agents or `raidpoint work` pick it up); agent= preferred preset",
+    "task_add": ("Queue a task on the project's task board (agents or `devraid work` pick it up); agent= preferred preset",
                  _s({"title": {"type": "string"}, "detail": {"type": "string"}, "agent": {"type": "string"}}, ["title"]), t_task_add),
     "task_list": ("List the project's task board (status= todo|doing|done|blocked)", _s({"status": {"type": "string"}}), t_task_list),
     "task_take": ("Claim a task from the board (the oldest open one, or id=)", _s({"id": {"type": "string"}}), t_task_take),
@@ -402,7 +402,7 @@ TOOLS["task_report"] = (
 
 
 def mcp_dispatch(m, allow=None, plugin_host=None, instructions=MCP_INSTRUCTIONS):
-    """one JSON-RPC message -> response dict (None for notifications). Used by `raidpoint mcp` and by the bridge.
+    """one JSON-RPC message -> response dict (None for notifications). Used by `devraid mcp` and by the bridge.
     allow: set of tool names this client may see/call (None = all); plugin_host: callable -> plugins.Host or None"""
     i, meth = m.get("id"), m.get("method")
     def ok(r): return {"jsonrpc": "2.0", "id": i, "result": r}
