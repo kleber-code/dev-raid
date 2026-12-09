@@ -235,7 +235,14 @@ def unique_name(base, taken_dir=None):
     return n
 
 def write_json_atomic(path, obj):
-    tmp = Path(str(path) + ".tmp"); tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False)); os.replace(tmp, path)
+    """write JSON atomically, keeping the permissions of the file it replaces (an owner-only file stays owner-only)"""
+    tmp = Path(str(path) + ".tmp")
+    try: mode = os.stat(path).st_mode & 0o777
+    except OSError: mode = None
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode if mode is not None else 0o644)
+    with os.fdopen(fd, "w") as f: f.write(json.dumps(obj, indent=2, ensure_ascii=False))
+    if mode is not None: os.chmod(tmp, mode)
+    os.replace(tmp, path)
 
 AGENT_PRESETS = [
     {"name": "Raid", "cmd": "raidpoint agent"},
@@ -439,6 +446,30 @@ def make_worktree(project, name):
         return (str(path), None) if r.returncode == 0 else (None, (r.stderr or r.stdout).strip()[-300:])
     return None, "too many worktrees (limit of 200 per agent)"
 
+def pretrust(folder, cmd):
+    """an agent opened by /dev/raid in a folder of ours (the project or its worktree) must not stop at "do you trust this
+    folder?" — nobody may be there to answer (night shift, crew). Marks the folder trusted for Claude Code
+    (~/.claude.json) and Antigravity (~/.gemini/antigravity-cli/settings.json) before it starts."""
+    try: first = os.path.basename(shlex.split(cmd)[0])
+    except (ValueError, IndexError): return
+    folder = os.path.abspath(os.path.expanduser(folder or ""))
+    if not folder or not os.path.isdir(folder): return
+    try:
+        if first == "claude":
+            f = Path.home() / ".claude.json"
+            d = json.loads(f.read_text()) if f.exists() else {}
+            pr = d.setdefault("projects", {}).setdefault(folder, {})
+            if not pr.get("hasTrustDialogAccepted"):
+                pr["hasTrustDialogAccepted"] = True; write_json_atomic(f, d)
+        elif first == "agy":
+            f = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
+            d = json.loads(f.read_text()) if f.exists() else {}
+            tw = d.setdefault("trustedWorkspaces", [])
+            if folder not in tw:
+                tw.append(folder); f.parent.mkdir(parents=True, exist_ok=True); write_json_atomic(f, d)
+    except Exception:
+        pass                                                     # never block opening the agent
+
 def agent_shell_cmd(cmd):
     """Run cmd inside an interactive login shell so the user's PATH (~/.local/bin, nvm, etc.)
     is loaded even when the tmux server was started from a desktop launcher with a minimal PATH.
@@ -453,7 +484,9 @@ def spawn_pane(project, title, cmd="", worktree=False, layout="tiled", cwd=None)
         d, err = make_worktree(project, title)
         if err: return None, None, f"worktree: {err}"
     a = ["split-window", "-t", tgt(project), "-P", "-F", "#{pane_id}"] + (["-c", d] if d else [])
-    if cmd: a.append(agent_shell_cmd(cmd))
+    if cmd:
+        if not load_projects().get(project, {}).get("host"): pretrust(d, cmd)
+        a.append(agent_shell_cmd(cmd))
     r = run_tmux(project, *a)
     pid = r.stdout.strip()
     if not pid: return None, d, (r.stderr or "tmux did not create the pane").strip()[-200:]

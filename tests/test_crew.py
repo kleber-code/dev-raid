@@ -63,6 +63,18 @@ class Crew(unittest.TestCase):
         self.assertTrue(any("no model available" in d for d in did))             # every link of the chain is cmd: none left
         self.assertTrue(any("is up on" in m["text"] or "is back" in m["text"] for m in core.team_read("demo")))
 
+    def test_agents_never_stop_at_trust_prompts_and_private_files_stay_private(self):
+        home = Path(tempfile.mkdtemp()); old = os.environ.get("HOME"); os.environ["HOME"] = str(home)
+        self.addCleanup(lambda: os.environ.__setitem__("HOME", old) if old else None)
+        cj = home / ".claude.json"; cj.write_text("{}"); os.chmod(cj, 0o600)
+        core.pretrust(self.dir, "claude --model opus --dangerously-skip-permissions")
+        core.pretrust(self.dir, "agy --model x")
+        self.assertTrue(json.loads(cj.read_text())["projects"][os.path.abspath(self.dir)]["hasTrustDialogAccepted"])
+        self.assertEqual(os.stat(cj).st_mode & 0o777, 0o600)                         # stays owner-only
+        st = json.loads((home / ".gemini/antigravity-cli/settings.json").read_text())
+        self.assertIn(os.path.abspath(self.dir), st["trustedWorkspaces"])
+        core.pretrust("/nonexistent/folder", "claude")                                # never raises
+
     def test_workers_and_think(self):
         w = crew.spawn_worker("demo", "write the docs", "docs", by="Lead")
         self.assertTrue(w["name"].startswith("w-docs")); self.assertNotEqual(w["dir"], self.dir)   # its own worktree
