@@ -197,6 +197,93 @@ for_window [app_id="br.com.satela.DevRaid"] move to workspace 2
 
 The app used to be called Raid Point. The command is `devraid` (no arguments opens the window; with a verb it's the CLI: `devraid ls`, `devraid mcp`…) and the `app_id` is `br.com.satela.DevRaid`. The old `raidpoint` command, the `~/.raid_point` folder and the `raidpoint` MCP server were kept so existing installs don't break.
 
+## Connectors
+
+Integrations, CLI first. `devraid connect` shows what is logged in, `devraid connect status <name>` checks one (exit 1 when not
+ok), `devraid connect login <name>` **prints** the one-time commands (it never runs a login itself); `--json` for tools.
+
+| Connector | Uses | ok means | Token for code |
+|---|---|---|---|
+| `google` | `gcloud` | Application Default Credentials give a token (scopes not checked) | ADC access token |
+| `github` | `gh` | `gh auth status` | `gh auth token` |
+| `proton-mail` | Proton Mail Bridge (paid plan) | IMAP 1143 and SMTP 1025 listening, bridge password stored | secret `PROTON_BRIDGE_PASS` |
+| `proton-pass` | `pass-cli` | `pass-cli info` | none (the CLI keeps the session) |
+| `whatsapp` | WhatsApp Hub (`whatsapp-hub` service) | `GET /canais/<channel>/contatos` answers 2xx | secret `HUB_SECRET` |
+
+Secrets are looked up in the machine-wide `_global` place, then in the `dev-raid` project (or set `"<project>/<NAME>"` in the
+config). All agents run as the same Linux user, so they can read these credentials too (see "Security and limits").
+
+Optional settings in `~/.raid_point/config.toml`:
+
+```toml
+[connectors.google]
+client_id_file = "~/.raid_point/secrets/google_oauth_client.json"   # default
+quota_project = "my-project-id"
+
+[connectors.proton-mail]
+account = "me@proton.me"       # shown in the status; also host, imap_port, smtp_port, password_secret
+
+[connectors.whatsapp]
+channel = "test-ukari"         # empty (default) = not configured; also url (default http://127.0.0.1:3333), token_secret
+```
+
+### One-time login: google
+
+Google blocks Gmail/Calendar for gcloud's own OAuth client, so you need yours. In the [Cloud console](https://console.cloud.google.com):
+enable the Gmail and Google Calendar APIs; OAuth consent screen: External, your account as test user, then **Publish app** (in
+"Testing" the login expires every 7 days); Credentials > OAuth client ID > **Desktop app** > download the JSON. Then, on the server:
+
+```bash
+mkdir -p ~/.raid_point/secrets
+# from the computer that downloaded it: scp client_secret_*.json <vps>:.raid_point/secrets/google_oauth_client.json
+chmod 600 ~/.raid_point/secrets/google_oauth_client.json
+# prints a "--remote-bootstrap=..." command: run it on a computer with a browser and gcloud, paste the output back
+gcloud auth application-default login --no-browser --client-id-file=$HOME/.raid_point/secrets/google_oauth_client.json --scopes=openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/gmail.modify,https://www.googleapis.com/auth/calendar
+# if it asks for an account first: gcloud auth login --no-launch-browser
+gcloud auth application-default set-quota-project <PROJECT_ID>
+devraid connect status google
+```
+
+(`--no-launch-browser` no longer works together with `--client-id-file`; gcloud asks for `--no-browser`.)
+
+### One-time login: proton-mail
+
+The Bridge GUI does not start on this server (no libOpenGL), so use `--cli`. Without a desktop the keychain is `pass`, with a GPG
+key that has no passphrase (the service must read it alone).
+
+```bash
+gpg --batch --passphrase '' --quick-gen-key 'protonmail-bridge' default default never
+pass init protonmail-bridge
+protonmail-bridge --cli          # login, then info (copy the BRIDGE password), then exit
+devraid secret set _global PROTON_BRIDGE_PASS
+mkdir -p ~/.config/systemd/user
+cp "$(dirname "$(readlink -f "$(command -v devraid)")")/../config/protonmail-bridge.service" ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now protonmail-bridge.service
+loginctl enable-linger $USER
+devraid connect status proton-mail
+```
+
+### One-time login: proton-pass
+
+```bash
+curl -fsSL https://proton.me/download/pass-cli/install.sh | bash     # official installer, needs curl and jq
+pass-cli login                   # prints a URL: open it in any browser
+pass-cli info
+devraid connect status proton-pass
+```
+
+To verify: that the session survives a server reboot (see the [pass-cli docs](https://protonpass.github.io/pass-cli/)).
+
+### One-time setup: github and whatsapp
+
+```bash
+gh auth login --hostname github.com --git-protocol https --web
+devraid secret set _global HUB_SECRET     # no QR: the hub is already paired; then set the channel in config.toml
+```
+
+The hub's webhooks (one per channel) are not managed here. `connectors.verify_signature()` checks the signature of an incoming one.
+
 ## Moving secrets to another machine
 
 `devraid secret sync <host>` copies every project secret from this keyring to the other machine's keyring over ssh. Values go

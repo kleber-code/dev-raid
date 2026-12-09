@@ -150,8 +150,11 @@ def save_config(cfg):
     for sec, vals in cfg.items():
         if not isinstance(vals, dict): continue
         lines.append(f"[{sec}]")
-        lines += [f"{k} = {_toml_val(v)}" for k, v in vals.items()]
+        lines += [f"{k} = {_toml_val(v)}" for k, v in vals.items() if not isinstance(v, dict)]
         lines.append("")
+        for sub, subvals in vals.items():                 # sub-tables such as [connectors.google]
+            if isinstance(subvals, dict):
+                lines += [f"[{sec}.{sub}]", *[f"{k} = {_toml_val(v)}" for k, v in subvals.items()], ""]
     f = HOME / "config.toml"; tmp = Path(str(f) + ".tmp")
     HOME.mkdir(parents=True, exist_ok=True)
     tmp.write_text("\n".join(lines)); os.replace(tmp, f)
