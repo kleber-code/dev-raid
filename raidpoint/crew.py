@@ -582,11 +582,26 @@ def ask_master(text, who=core.HUMAN):
     if not m: return "posted to #general (Suna is not connected yet: [crew] master)"
     try:
         from . import orchestrator
-        reply = orchestrator.get_provider().send(f"[from {who} in #general] {text}")
-        core.team_post(GENERAL, "suna", who, reply, kind="master")
-        return "Suna answered"
+        reply = orchestrator.get_provider().send(f"[{who} in #general] {text}\n\n{master_briefing()}")
     except Exception as e:
         return f"Suna did not answer: {str(e)[:160]}"
+    core.team_post(GENERAL, "suna", who, reply, kind="master")
+    woke = [t for t in mentions(reply)]                       # her @alias lines are orders to those leaders
+    for t in woke: enable(t); wake(t, "suna", reply)
+    return "Suna answered" + (" and woke " + ", ".join("@" + alias_of(t) for t in woke) if woke else "")
+
+def master_briefing():
+    """what Suna is told with every #general message: the crew and how to give a leader work"""
+    rows = []
+    for p in core.load_projects():
+        if p.startswith("_"): continue
+        lead = next((m for m in members(p) if m.get("role") == "leader"), None)
+        st = "asleep" if not lead or lead["state"] == "gone" else lead["state"]
+        workers = sum(1 for m in members(p) if m.get("role") == "worker" and m["state"] != "gone")
+        opn = sum(1 for t in core.task_list(p) if t["status"] in ("todo", "doing"))
+        rows.append(f"@{alias_of(p)} ({p}): leader {st}" + (f", {workers} workers" if workers else "") + (f", {opn} open tasks" if opn else ""))
+    return ("(/dev/raid crew — you are the master. To give a project's leader work, write a line starting with its @alias "
+            "and the instruction; it is woken with your message. Leaders: " + "; ".join(rows) + ")")
 
 # ---------------------------------------------------------------- privileged workers on the PC (behind /allow)
 PRIV = CREWDIR / "privileges.json"

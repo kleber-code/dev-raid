@@ -225,5 +225,21 @@ class Crew(unittest.TestCase):
         self.assertIn("denied", crew.chat("demo", "/deny @scm"))
         self.assertEqual(crew.privileges()[0]["status"], "denied")
 
+    def test_suna_master_bridge(self):
+        from raidpoint import orchestrator
+        crew.set_alias("scm", "demo")
+        self.conf["crew"]["master"] = "orchestrator"
+        sent = []
+        class FakeSuna:
+            def send(self, text, on_delta=None):
+                sent.append(text); return "Ok! @scm please run the tests and report back."
+        old = orchestrator.get_provider; orchestrator.get_provider = lambda *a, **k: FakeSuna()
+        self.addCleanup(setattr, orchestrator, "get_provider", old)
+        r = crew.chat(crew.GENERAL, "how is scm doing?")
+        self.assertEqual(r, "Suna answered and woke @scm")
+        self.assertIn("@scm (demo): leader asleep", sent[0])                       # she gets the crew briefing
+        self.assertEqual(core.team_read(crew.GENERAL)[-1]["from"], "suna")          # her answer on #general
+        self.assertTrue(any(i["from"] == "suna" for i in crew.inbox("demo")))      # her @scm line woke the leader
+
 if __name__ == "__main__":
     unittest.main()

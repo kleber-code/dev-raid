@@ -464,7 +464,7 @@ def cmd_crew(a):
         crew.set_alias(a[1], a[2]); print(f"@{a[1].lstrip('@').lower()} = {a[2]}")
     elif sub == "say" and len(a) >= 2:
         text = " ".join(a[1:]); targets = crew.mentions(text)
-        if not targets: sys.exit("mention a leader: raidpoint crew say @scm <message>")
+        if not targets: print("#general:", crew.chat(crew.GENERAL, text, core.HUMAN)); return
         for p in targets:
             crew.enable(p); print(f"@{crew.alias_of(p)}:", crew.wake(p, core.HUMAN, text)["delivery"])
     elif sub == "inbox" and len(a) == 2:

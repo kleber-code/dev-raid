@@ -58,7 +58,7 @@ CONFIG_DEFAULT = {
     "satela": {"url": "https://api.satela.com.br/manage/v1", "key": ""},
     # the crew (raidpoint/crew.py): yolo = agents start without permission prompts; the model chains (leader / worker /
     # thinker = ["provider:model", ...]) can be set here by hand, the defaults are in crew.DEFAULT_CHAINS
-    "crew": {"yolo": False},
+    "crew": {"yolo": False, "master": ""},   # master = "orchestrator": #general goes to the orchestrator provider (Suna)
     # the PC node (raidpoint node): the hub it lends privileged workers to (an ssh alias) and, by hand, the folders those
     # workers may use: folders = ["~/Games", "~/Projects/varredura"] (default: your home)
     "node": {"hub": ""},
