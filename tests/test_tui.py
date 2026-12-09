@@ -21,7 +21,7 @@ class TUI(unittest.TestCase):
         names = ("TMUX", "PROJ", "CFG", "DATA", "TEAMDIR", "TASKDIR", "LIVE", "EVENTS", "REQDIR", "MEMDIR", "BRIEFING_DIR", "PLAN_FILE")
         saved = {k: getattr(core, k) for k in names}
         self.addCleanup(lambda: [setattr(core, k, v) for k, v in saved.items()])
-        core.TMUX = ["tmux", "-L", f"devraid-test-tui-{os.getpid()}", "-f", "/dev/null"]
+        core.TMUX = ["tmux", "-L", f"devraid-test-tui-{os.getpid()}-{id(self)}", "-f", "/dev/null"]
         core.PROJ = self.tmp / "projects.json"; core.CFG = self.tmp; core.DATA = self.tmp
         for k, sub in (("TEAMDIR", "team"), ("TASKDIR", "tasks"), ("REQDIR", "req"), ("MEMDIR", "memory"), ("BRIEFING_DIR", "briefing")):
             d = self.tmp / sub; d.mkdir(); setattr(core, k, d)
@@ -45,7 +45,7 @@ class TUI(unittest.TestCase):
     def test_projects_tabs_tasks_and_team(self):
         async def steps(app, pilot):
             self.assertEqual(app.proj, "alpha")
-            self.assertEqual(app.query_one("#agents-t").row_count, 1)                 # the running pane
+            self.assertEqual(len(app.query(tui_app.PaneView)), 1)                     # the running pane, as a live tile
             await pilot.press("2"); self.assertEqual(app.tab_id(), "tasks")
             self.assertFalse(app.check_action("new_agent", ())); self.assertTrue(app.check_action("add_task", ()))
             await pilot.press("a"); await pilot.pause()
@@ -73,20 +73,40 @@ class TUI(unittest.TestCase):
 
     def test_sidebar_tree_walks_projects_and_sections(self):
         async def steps(app, pilot):
-            tree = app.query_one("#nav")
+            tree = app.query_one("#nav"); node = lambda n: app._proj_nodes[n]
             self.assertIs(app.focused, tree); self.assertEqual((app.proj, app.section), ("alpha", "agents"))
+            self.assertTrue(node("alpha").is_expanded); self.assertFalse(node("beta").is_expanded)   # running ones open
             await pilot.press("down"); await pilot.pause(0.3); self.assertEqual(app.section, "tasks")
             await pilot.press("down", "down"); await pilot.pause(0.3); self.assertEqual(app.section, "deploys")
-            await pilot.press("down"); await pilot.pause(0.6)                       # next item: the project 'beta'
-            self.assertEqual(app.proj, "beta")
-            await pilot.press("up"); await pilot.pause(0.6); self.assertEqual(app.proj, "alpha")
-            self.assertEqual(app.query_one("#nav").cursor_node.data[0], "proj")       # on the project 'alpha' itself
-            await pilot.press("down"); await pilot.pause(0.3); self.assertEqual(app.section, "agents")
+            await pilot.press("down"); await pilot.pause(0.6)                       # onto 'beta': it opens by itself
+            self.assertEqual(app.proj, "beta"); self.assertTrue(node("beta").is_expanded)
+            self.assertTrue(node("alpha").is_expanded)                              # and 'alpha' stays open
+            await pilot.press("right"); await pilot.pause(0.4)                      # → into beta's sections
+            self.assertEqual(tree.cursor_node.data[0], "sec")
+            await pilot.press("left"); await pilot.pause(0.3)                       # ← back up to the project
+            self.assertEqual(tree.cursor_node.data, ("proj", "beta", None))
+            await pilot.press("left"); await pilot.pause(0.3); self.assertFalse(node("beta").is_expanded)   # ← closes it
+            await pilot.press("space"); await pilot.pause(0.3); self.assertTrue(node("beta").is_expanded)   # Space reopens
+            await pilot.press("up"); await pilot.pause(0.6); self.assertEqual((app.proj, app.section), ("alpha", "deploys"))
+            await pilot.press("up", "up", "up"); await pilot.pause(0.3); self.assertEqual(app.section, "agents")
             await pilot.press("enter"); await pilot.pause(0.3)
-            self.assertEqual(app.focused.id, "agents-t")                            # Enter: into the list
+            self.assertIsInstance(app.focused, tui_app.PaneView)                    # Enter: into the live screens
             await pilot.press("escape"); await pilot.pause(0.2); self.assertIs(app.focused, tree)   # Esc: back
             core.task_add("alpha", "write docs"); app.reload(); await pilot.pause(0.6)
             self.assertEqual(str(app._sec_leaves[("alpha", "tasks")].label), "Tasks (1)")     # live counts in the sidebar
+        self.run_app(steps)
+
+    def test_live_screen_and_typing_into_an_agent(self):
+        core.run_tmux("alpha", "split-window", "-t", core.tgt("alpha"), "cat")         # an 'agent' that echoes what it gets
+        async def steps(app, pilot):
+            await pilot.pause(2.5)
+            views = list(app.query(tui_app.PaneView)); self.assertEqual(len(views), 2)
+            views[1].focus(); await pilot.pause(0.2)
+            await pilot.press("t"); self.assertEqual(app._typing, views[1].pid)
+            await pilot.press(*"hello-raid", "enter"); await pilot.pause(1.5)
+            self.assertIn("hello-raid", str(views[1].render()))                     # what we typed, seen live
+            await pilot.press("ctrl+right_square_bracket"); self.assertIsNone(app._typing)
+            await pilot.press("left"); self.assertIs(app.focused, views[0])         # arrows move between screens
         self.run_app(steps)
 
     def test_approvals_banner_and_answer(self):

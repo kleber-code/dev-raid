@@ -6,7 +6,7 @@ from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import (Button, ContentSwitcher, DataTable, Footer, Header, Input, Label, OptionList, RichLog, Static,
                              Tree)
@@ -23,6 +23,26 @@ STATE_STYLE = {"todo": "", "doing": "yellow", "done": "green", "blocked": "red",
 
 def _raidpoint_cmd(*args):
     return core._q([sys.executable, str(core.APP_ROOT / "bin" / "raidpoint"), *args])
+
+
+# ---------------------------------------------------------------- a live agent screen
+TMUX_KEYS = {"enter": "Enter", "tab": "Tab", "backspace": "BSpace", "escape": "Escape", "delete": "DC", "up": "Up",
+             "down": "Down", "left": "Left", "right": "Right", "home": "Home", "end": "End", "pageup": "PPage",
+             "pagedown": "NPage", "shift+tab": "BTab", "space": "Space"}
+LEAVE_TYPING = ("ctrl+right_square_bracket", "ctrl+]")
+
+
+class PaneView(Static, can_focus=True):
+    """one agent's screen, refreshed live from tmux (capture-pane, with colors). Enter: full screen; t: type into it."""
+    def __init__(self, pid, title):
+        super().__init__(id=f"pv{pid.lstrip('%')}"); self.pid, self.title_ = pid, title; self.border_title = title
+
+    def show(self, raw):
+        h = max(1, self.size.height); w = max(10, self.size.width)
+        lines = raw.rstrip("\n").split("\n")
+        while lines and not lines[-1].strip(): lines.pop()                # the empty bottom of a short screen
+        t = Text.from_ansi("\n".join(lines[-h:])); t.no_wrap = True; t.overflow = "crop"
+        self.update(t)
 
 
 # ---------------------------------------------------------------- dialogs
@@ -97,6 +117,11 @@ class Raid(App):
     #banner.show { display: block; }
     #night { height: 1; margin: 0 0 1 0; }
     #empty-agents, #empty-tasks, #empty-deploys { color: $text-muted; padding: 1 0; }
+    #agents-grid { layout: grid; grid-size: 2; grid-gutter: 0 1; height: 1fr; }
+    PaneView { border: round $panel-lighten-2; height: 1fr; min-height: 6; padding: 0 1; background: $background; }
+    PaneView:focus { border: round $accent; }
+    PaneView.typing { border: heavy $warning; }
+    #agents-hint { height: 1; color: $text-muted; }
     #teamlog { height: 1fr; border: none; }
     #teamin { dock: bottom; }
     DataTable { height: 1fr; }
@@ -112,6 +137,7 @@ class Raid(App):
     BINDINGS = [
         Binding("n", "new_agent", "New agent"),
         Binding("x", "close_agent", "Close agent"),
+        Binding("t", "type", "Type into agent"),
         Binding("s", "start", "Start project"),
         Binding("a", "add_task", "Add task"),
         Binding("w", "night", "Night shift"),
@@ -130,7 +156,7 @@ class Raid(App):
         Binding("q", "quit", "Quit"),
     ]
     # which actions show in the footer on which tab
-    TAB_ACTIONS = {"agents": {"new_agent", "close_agent", "start"}, "tasks": {"add_task", "night", "del_task"},
+    TAB_ACTIONS = {"agents": {"new_agent", "close_agent", "start", "type"}, "tasks": {"add_task", "night", "del_task"},
                    "team": {"write"}, "deploys": {"redeploy", "rollback", "applogs"}}
 
     def __init__(self):
@@ -140,6 +166,9 @@ class Raid(App):
         self._team_last = 0.0
         self._rebuilding = False; self._paints = 0
         self.section = "agents"; self._proj_nodes = {}; self._sec_leaves = {}
+        self._typing = None                                    # pane id the keys go to (type mode), or None
+        self._tiles_sig = None
+        self._expanded = None                                  # projects open in the sidebar (None: decide on the first build)
 
     # ---------------- layout
     def compose(self) -> ComposeResult:
@@ -153,7 +182,8 @@ class Raid(App):
                 with ContentSwitcher(id="sections", initial="agents"):
                     with Vertical(id="agents"):
                         yield Static("", id="empty-agents")
-                        yield DataTable(id="agents-t", cursor_type="row", zebra_stripes=True)
+                        yield Container(id="agents-grid")
+                        yield Static("←↑↓→ choose · Enter full screen · t type into it (Ctrl+] stops) · x close", id="agents-hint")
                     with Vertical(id="tasks"):
                         yield Static(id="night")
                         yield Static("", id="empty-tasks")
@@ -168,10 +198,9 @@ class Raid(App):
 
     def on_mount(self):
         self.sub_title = os.uname().nodename
-        self.query_one("#agents-t").add_columns("", "Name", "Status", "Program")
         self.query_one("#tasks-t").add_columns("", "Task", "Status", "Who")
         self.query_one("#deploys-t").add_columns("Version", "State", "When", "Message")
-        self.reload(); self.set_interval(2, self.reload)
+        self.reload(); self.set_interval(2, self.reload); self.set_interval(0.7, self.live)
         self.query_one("#nav").focus()
         self.call_after_refresh(self.refresh_bindings)          # footer: only the current section's keys
 
@@ -250,15 +279,68 @@ class Raid(App):
             if cur in keys: t.move_cursor(row=keys.index(cur), animate=False)
 
     def fill_agents(self):
-        d = self.d
-        rows = []
-        for pn in d["panes"]:
-            busy = pn["idle_s"] < 4
-            rows.append((pn["id"], [Text("●" if pn["agent"] else "›", style="green" if pn["agent"] else "grey50"), Text(pn["title"]),
-                                    Text("working" if busy else "idle", style="yellow" if busy else "grey50"),
-                                    Text(pn["cmd"] if pn["agent"] else f"{pn['cmd']} (terminal)")]))
-        msg = "No agents. Press n to open one." if d["on"] else "This project is not running. Press s to start it, or n to open an agent."
-        self._fill("#agents-t", rows, "#empty-agents", msg)
+        d = self.d; grid = self.query_one("#agents-grid", Container)
+        panes = d.get("panes", [])
+        sig = (self.proj, tuple((pn["id"], pn["title"]) for pn in panes))
+        e = self.query_one("#empty-agents", Static)
+        msg = "No agents. Press n to open one." if d.get("on") else "This project is not running. Press s to start it, or n to open an agent."
+        e.update("" if panes else msg); e.display = not panes; grid.display = bool(panes)
+        self.query_one("#agents-hint").display = bool(panes)
+        if sig == self._tiles_sig:
+            for pn in panes:                                       # just the titles (busy/idle) may change
+                for v in grid.query(PaneView):
+                    if v.pid == pn["id"]: v.border_subtitle = "working" if pn["idle_s"] < 4 else ""
+            return
+        had_focus = isinstance(self.focused, PaneView) and self.focused.pid
+        self._tiles_sig = sig; grid.remove_children()
+        n = len(panes); grid.styles.grid_size_columns = 1 if n == 1 else (2 if n <= 4 else 3)
+        views = [PaneView(pn["id"], pn["title"] + ("" if pn["agent"] else f" · {pn['cmd']}")) for pn in panes]
+        grid.mount_all(views)
+        if had_focus:
+            for v in views:
+                if v.pid == had_focus: self.call_after_refresh(v.focus)
+        self.live()
+
+    def live(self):
+        """refresh the visible agent screens (capture-pane in a thread, ~1.4 times a second)"""
+        if self.section != "agents" or not self.proj or not self.d.get("panes"): return
+        self._capture(self.proj, [v.pid for v in self.query(PaneView)])
+
+    @work(thread=True, exclusive=True, group="live")
+    def _capture(self, p, pids):
+        out = {pid: core.run_tmux(p, "capture-pane", "-p", "-e", "-t", pid).stdout for pid in pids}
+        self.call_from_thread(self._paint, p, out)
+
+    def _paint(self, p, out):
+        if p != self.proj: return
+        for v in self.query(PaneView):
+            if v.pid in out: v.show(out[v.pid])
+
+    def tile_pid(self):
+        return self.focused.pid if isinstance(self.focused, PaneView) else None
+
+    def _type(self, e):
+        """type mode: every key goes to the agent's pane; Ctrl+] gives the keyboard back"""
+        if e.key in LEAVE_TYPING:
+            self._stop_typing(); return
+        p, pid = self.proj, self._typing
+        if e.character and e.is_printable and e.key not in TMUX_KEYS:
+            core.run_tmux(p, "send-keys", "-t", pid, "-l", "--", e.character)
+        elif e.key in TMUX_KEYS:
+            core.run_tmux(p, "send-keys", "-t", pid, TMUX_KEYS[e.key])
+        elif e.key.startswith("ctrl+") and len(e.key) == 6:
+            core.run_tmux(p, "send-keys", "-t", pid, "C-" + e.key[-1])
+        self.set_timer(0.08, self.live)
+
+    def _stop_typing(self):
+        for v in self.query(PaneView): v.remove_class("typing")
+        self._typing = None; self.notify("typing stopped"); self.refresh_bindings()
+
+    def action_type(self):
+        pid = self.tile_pid()
+        if not pid: return self.notify("choose an agent first (arrow keys)", severity="warning")
+        self._typing = pid; self.focused.add_class("typing")
+        self.notify("typing into the agent — Ctrl+] to stop"); self.refresh_bindings()
 
     def fill_tasks(self):
         d = self.d
@@ -322,9 +404,11 @@ class Raid(App):
     def _build_tree(self, sig):
         tree = self.query_one("#nav", Tree); self._rebuilding = True
         tree.clear(); self._proj_nodes, self._sec_leaves = {}, {}
+        if self._expanded is None:                             # first look: every running project open, plus the current one
+            self._expanded = {n for n, alive in sig if alive} | ({self.proj} if self.proj else set())
         for n, alive in sig:
             node = tree.root.add(Text.assemble(("● " if alive else "○ ", "green" if alive else "grey50"), n),
-                                 data=("proj", n, None), expand=(n == self.proj))
+                                 data=("proj", n, None), expand=(n in self._expanded))
             self._proj_nodes[n] = node
             for sec, title in SECTIONS:
                 self._sec_leaves[(n, sec)] = node.add_leaf(self._sec_label(n, sec, title), data=("sec", n, sec))
@@ -346,11 +430,8 @@ class Raid(App):
             self.section = sec; self.query_one("#sections", ContentSwitcher).current = sec
         if name != self.proj:
             self._rebuilding = True
-            old = self._proj_nodes.get(self.proj)
-            if old is not None: old.collapse()
             self.proj = name; self.d = {}; self._team_last = 0.0; self.query_one("#teamlog", RichLog).clear()
-            node = self._proj_nodes.get(name)
-            if node is not None: node.expand()
+            self._open(name)
             def done():
                 t = target if target is not None else self._sec_leaves.get((name, self.section))
                 if t is not None: self.query_one("#nav", Tree).move_cursor(t)
@@ -358,6 +439,46 @@ class Raid(App):
             self.call_after_refresh(done)
             self.reload()
         self.refresh_bindings()
+
+    def _open(self, name, opened=True):
+        node = self._proj_nodes.get(name)
+        if node is None: return
+        if opened: node.expand(); (self._expanded or set()).add(name)
+        else: node.collapse(); (self._expanded or set()).discard(name)
+
+    def on_key(self, e):
+        nav = self.query_one("#nav", Tree)
+        if self.screen is not self.screen_stack[0]: return
+        if self._typing:
+            e.stop(); e.prevent_default(); self._type(e); return
+        if isinstance(self.focused, PaneView) and e.key in ("left", "right", "up", "down", "enter"):
+            e.stop(); e.prevent_default()
+            views = list(self.query(PaneView)); i = views.index(self.focused)
+            cols = self.query_one("#agents-grid").styles.grid_size_columns or 1
+            if e.key == "enter": return self.attach(self.focused.pid)
+            j = {"left": i - 1, "right": i + 1, "up": i - cols, "down": i + cols}[e.key]
+            if e.key == "left" and i % cols == 0: return nav.focus()       # ← from the first column: back to the sidebar
+            if 0 <= j < len(views): views[j].focus()
+            return
+        if e.key == "escape" and self.focused is not None and self.focused is not nav:
+            nav.focus(); e.stop(); return                        # Esc: back to the sidebar
+        if self.focused is not nav or e.key not in ("left", "right") or nav.cursor_node is None or not nav.cursor_node.data: return
+        kind, name, sec = nav.cursor_node.data; e.stop()
+        if e.key == "right":
+            if kind == "proj":
+                self._open(name)
+                leaf = self._sec_leaves.get((name, self.section)) or self._sec_leaves.get((name, "agents"))
+                if leaf is not None: self.call_after_refresh(nav.move_cursor, leaf)
+            else: self.focus_section()                            # → on a section: into its list
+        else:
+            if kind == "sec": nav.move_cursor(self._proj_nodes[name])  # ← on a section: up to its project
+            else: self._open(name, False)                         # ← on a project: close it
+
+    @on(Tree.NodeExpanded, "#nav")
+    @on(Tree.NodeCollapsed, "#nav")
+    def nav_toggled(self, e):                                     # Space / clicks on the arrow: remember what is open
+        if e.node.data and e.node.data[0] == "proj" and self._expanded is not None and not self._rebuilding:
+            (self._expanded.add if e.node.is_expanded else self._expanded.discard)(e.node.data[1])
 
     @on(Tree.NodeHighlighted, "#nav")
     def nav_moved(self, e):
@@ -369,14 +490,16 @@ class Raid(App):
     def nav_enter(self, e):
         if not e.node.data: return
         kind, name, sec = e.node.data
-        if kind == "proj":                                       # Enter on a project: go to its current section
-            leaf = self._sec_leaves.get((name, self.section))
-            if leaf is not None: self.query_one("#nav", Tree).move_cursor(leaf)
-            return
+        if kind == "proj":                                       # Enter/Space on a project: open or close it
+            self._open(name, not e.node.is_expanded); return
         self.focus_section()
 
     def focus_section(self):
-        w = {"agents": "#agents-t", "tasks": "#tasks-t", "team": "#teamin", "deploys": "#deploys-t"}[self.section]
+        if self.section == "agents":
+            views = list(self.query(PaneView))
+            if views: views[0].focus()
+            return
+        w = {"tasks": "#tasks-t", "team": "#teamin", "deploys": "#deploys-t"}[self.section]
         target = self.query_one(w)
         if getattr(target, "display", True): target.focus()
 
@@ -394,9 +517,6 @@ class Raid(App):
         self._show(names[i], self.section)
 
     # ---------------- agents
-    @on(DataTable.RowSelected, "#agents-t")
-    def open_agent(self, e): self.attach(e.row_key.value)
-
     def attach(self, pid):
         p = self.proj; zoomed = False
         core.run_tmux(p, "select-window", "-t", pid); core.run_tmux(p, "select-pane", "-t", pid)
@@ -438,7 +558,7 @@ class Raid(App):
 
     @work
     async def action_close_agent(self):
-        pid = self.selected("#agents-t")
+        pid = self.tile_pid()
         pn = next((x for x in self.d.get("panes", []) if x["id"] == pid), None)
         if pn and await self.push_screen_wait(Confirm(f"Close '{pn['title']}'? What it is doing stops.", danger=True)):
             core.run_tmux(self.proj, "kill-pane", "-t", pid); self.notify("closed"); self.load_project()
@@ -488,10 +608,6 @@ class Raid(App):
     # ---------------- team
     def action_write(self):
         self.action_section("team"); self.query_one("#teamin").focus()
-
-    def on_key(self, e):
-        if e.key == "escape" and self.focused is not None and self.focused is not self.query_one("#nav") and self.screen is self.screen_stack[0]:
-            self.query_one("#nav").focus(); e.stop()                  # Esc: back to the sidebar
 
     @on(Input.Submitted, "#teamin")
     def send(self, e):
