@@ -15,7 +15,7 @@
   raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
   raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
   raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
-  raidpoint satela apps | status <app> | link <project> [app] | watch [--once]   Satela PaaS: apps, linking an app to a
+  raidpoint satela apps | status <app> | link <project> [app] [--key NAME] | watch [--once]   Satela PaaS: apps, linking an app to a
                                  project, and turning failed deploys into tasks (`work` also does it for linked projects)
   raidpoint team [project] [-f] [@agent] [message]   the team channel: read it, follow it (-f), or post as the human
                                  (@name also types the message into that agent's pane)
@@ -438,8 +438,10 @@ def cmd_satela(a):
                       f"{('→ ' + x['devraid_project']) if x.get('devraid_project') else ''}")
         elif sub == "status" and len(a) == 2:
             print(json.dumps(satela.call("GET", f"/apps/{a[1]}/status")[1], ensure_ascii=False, indent=1))
-        elif sub == "link" and len(a) in (2, 3):
-            satela.link(a[1], a[2] if len(a) == 3 else ""); print("linked" if len(a) == 3 else "unlinked")
+        elif sub == "link" and len(a) >= 2:
+            key = None
+            if "--key" in a: i = a.index("--key"); key = a[i + 1] if i + 1 < len(a) else None; del a[i:i + 2]
+            satela.link(a[1], a[2] if len(a) >= 3 else "", key); print("linked" if len(a) >= 3 else "unlinked")
         elif sub == "watch":
             every = 60
             while True:

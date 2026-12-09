@@ -84,6 +84,13 @@ class T(unittest.TestCase):
         self.secrets[("satela", "SATELA_API_KEY")] = KEY                  # the shared 'satela' project key is the fallback
         self.assertEqual(len(self.call("satela_apps")), 2)
 
+    def test_a_client_company_key_per_project(self):
+        self.secrets.clear(); self.secrets[("satela", "SATELA_API_KEY_CLIENT")] = KEY
+        self.assertIn("no Satela API key", self.call("satela_apps")["error"])
+        satela.link("shop", "loja", "SATELA_API_KEY_CLIENT")
+        self.assertEqual(len(self.call("satela_apps")), 2)                     # found under the 'satela' project
+        with self.assertRaises(satela.SatelaError): satela.link("shop", "loja", "bad name")
+
     def test_deploy_log_reads_every_chunk_and_keeps_the_end(self):
         STATE["releases"].insert(0, {"id": "r2", "versao": "bbb2222", "estado": "falhou", "mensagem": "deps"})
         r = self.call("satela_deploy_log", app="loja", tail=1000)

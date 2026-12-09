@@ -34,6 +34,8 @@ def api_key(project=None):
         if not (proj and name): raise SatelaError('[satela] key must be "<project>/<NAME>" (a Project secret)')
         cands.append((proj, name))
     else:
+        own = (core.load_projects().get(project or "", {}) or {}).get("satela_key") if project else None
+        if own: cands += [(project, own), ("satela", own)]      # a client company's own key (one key per company)
         if project: cands.append((project, KEY_NAME))
         cands.append(("satela", KEY_NAME))
     for proj, name in cands:
@@ -73,12 +75,15 @@ def call(method, path, body=None, project=None, timeout=30):
 def linked_app(project):
     return (core.load_projects().get(project or "", {}) or {}).get("satela_app") if project else None
 
-def link(project, app):
+def link(project, app, key=None):
+    """link a /dev/raid project to a Satela app; key = the secret NAME holding that company's API key (default SATELA_API_KEY)"""
     if project not in core.load_projects(): raise SatelaError("unknown /dev/raid project")
     if app and not SLUG_RE.match(app): raise SatelaError("invalid app slug")
+    if key and not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", key): raise SatelaError("invalid secret name")
     def f(db):
         if app: db[project]["satela_app"] = app
-        else: db[project].pop("satela_app", None)
+        else: db[project].pop("satela_app", None); db[project].pop("satela_key", None)
+        if key: db[project]["satela_key"] = key
     core.update_projects(f)
 
 def _slug(a, project):
