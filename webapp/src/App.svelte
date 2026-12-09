@@ -2,13 +2,14 @@
   // /dev/raid web app: projects on the left, the open channel's conversation in the middle (message box always at the
   // bottom), what is happening on the right; live terminals open over it. On a phone: projects → chat → activity.
   import { onMount } from "svelte";
-  import { S, GENERAL, isProject, superOf, label, projectOf, step, closeTerm, startPolling } from "./lib/store.svelte.js";
+  import { S, GENERAL, isProject, superOf, label, projectOf, step, closeTerm, closeReview, startPolling, enableNotifications } from "./lib/store.svelte.js";
   import Sidebar from "./lib/Sidebar.svelte";
   import Feed from "./lib/Feed.svelte";
   import Composer from "./lib/Composer.svelte";
   import Activity from "./lib/Activity.svelte";
   import Approvals from "./lib/Approvals.svelte";
   import TermPanel from "./lib/TermPanel.svelte";
+  import Diff from "./lib/Diff.svelte";
   import Palette from "./lib/Palette.svelte";
   import Icon from "./lib/Icon.svelte";
 
@@ -36,6 +37,7 @@
     if (k === "Escape") {
       if (S.palette) S.palette = false;
       else if (S.sheet) S.sheet = null;
+      else if (S.review) closeReview();
       else if (S.term) closeTerm();
       else if (S.drawer) S.drawer = false;
       else if (S.view === "activity") S.view = "chat";
@@ -60,6 +62,8 @@
         <p class="top-sub">{subtitle}</p>
       </div>
       {#if S.offline}<span class="offline" title="the server does not answer; retrying">offline</span>{/if}
+      {#if S.notify === "default"}<button class="icon-btn" title="Notify me when something waits (Approve / Deny)"
+        aria-label="Turn on notifications" onclick={enableNotifications}><Icon name="bell" /></button>{/if}
       <button class="icon-btn desktop-only" title="Search (Ctrl+K)" aria-label="Search" onclick={() => (S.palette = true)}><Icon name="search" /></button>
       <button class="icon-btn act-toggle" title="Activity" aria-label="Activity"
         onclick={() => { if (matchMedia("(max-width: 759px)").matches) S.view = "activity"; else S.drawer = !S.drawer; }}><Icon name="pulse" /></button>
@@ -80,6 +84,7 @@
   {#if S.drawer}<button class="scrim" aria-label="Close activity" onclick={() => (S.drawer = false)}></button>{/if}
 
   <TermPanel />
+  <Diff />
 </div>
 
 <Palette />

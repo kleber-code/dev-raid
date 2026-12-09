@@ -20,6 +20,8 @@
     bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
     log: "M6 4h9l3 3v13H6zM9 10h6M9 14h6M9 18h4",
     menu: "M4 7h16M4 12h16M4 17h16",
+    bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0",
+    diff: "M7 4v10M2 9h10M14 18h8M17 4l-4 16",
   };
 </script>
 
