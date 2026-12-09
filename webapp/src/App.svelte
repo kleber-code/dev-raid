@@ -1,0 +1,97 @@
+<script>
+  // /dev/raid web app: projects on the left, the open channel's conversation in the middle (message box always at the
+  // bottom), what is happening on the right; live terminals open over it. On a phone: projects → chat → activity.
+  import { onMount } from "svelte";
+  import { S, GENERAL, isProject, label, projectOf, step, closeTerm, startPolling } from "./lib/store.svelte.js";
+  import Sidebar from "./lib/Sidebar.svelte";
+  import Feed from "./lib/Feed.svelte";
+  import Composer from "./lib/Composer.svelte";
+  import Activity from "./lib/Activity.svelte";
+  import Approvals from "./lib/Approvals.svelte";
+  import TermPanel from "./lib/TermPanel.svelte";
+  import Palette from "./lib/Palette.svelte";
+  import Icon from "./lib/Icon.svelte";
+
+  onMount(startPolling);
+
+  $effect(() => {
+    document.documentElement.dataset.theme = S.theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", S.theme === "dark" ? "#1e1e2e" : "#eff1f5");
+  });
+
+  const p = $derived(projectOf(S.channel));
+  const subtitle = $derived(S.channel === GENERAL ? "Suna · the master"
+    : !isProject(S.channel) ? "deploys of every app"
+    : S.activity ? `leader ${S.activity.leader.state}${S.activity.leader.model ? " · " + S.activity.leader.model : ""}`
+      + (S.activity.workers.length ? ` · ${S.activity.workers.length} workers` : "")
+    : p ? `leader ${p.leader}` : "");
+  const pending = $derived(S.requests.length + S.privileges.length);
+
+  function onKey(e) {
+    const k = e.key;
+    if ((e.ctrlKey || e.metaKey) && (k === "k" || k === "K")) { e.preventDefault(); S.palette = !S.palette; return; }
+    if (e.altKey && (k === "ArrowUp" || k === "ArrowDown")) { e.preventDefault(); step(k === "ArrowUp" ? -1 : 1); return; }
+    if (k === "Escape") {
+      if (S.palette) S.palette = false;
+      else if (S.sheet) S.sheet = null;
+      else if (S.term) closeTerm();
+      else if (S.drawer) S.drawer = false;
+      else if (S.view === "activity") S.view = "chat";
+      else return;
+      e.preventDefault();
+    }
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="app" data-view={S.view} class:drawer={S.drawer} class:has-term={!!S.term}>
+  <aside class="side"><Sidebar /></aside>
+
+  <main class="center">
+    <header class="top">
+      <button class="icon-btn phone-only" aria-label="Projects" onclick={() => (S.view = "list")}>
+        <Icon name="back" />{#if pending}<span class="dot-badge"></span>{/if}
+      </button>
+      <div class="top-title">
+        <h1>#{label(S.channel)}{#if p && p.alias !== p.project}<span class="top-full">{p.project}</span>{/if}</h1>
+        <p class="top-sub">{subtitle}</p>
+      </div>
+      {#if S.offline}<span class="offline" title="the server does not answer; retrying">offline</span>{/if}
+      <button class="icon-btn desktop-only" title="Search (Ctrl+K)" aria-label="Search" onclick={() => (S.palette = true)}><Icon name="search" /></button>
+      <button class="icon-btn act-toggle" title="Activity" aria-label="Activity"
+        onclick={() => { if (matchMedia("(max-width: 759px)").matches) S.view = "activity"; else S.drawer = !S.drawer; }}><Icon name="pulse" /></button>
+    </header>
+    <Approvals />
+    <Feed />
+    <Composer />
+  </main>
+
+  <aside class="act">
+    <header class="act-head">
+      <button class="icon-btn phone-only" aria-label="Back to the conversation" onclick={() => (S.view = "chat")}><Icon name="back" /></button>
+      <h2>Activity</h2>
+      <button class="icon-btn drawer-only" aria-label="Close" onclick={() => (S.drawer = false)}><Icon name="x" /></button>
+    </header>
+    <Activity />
+  </aside>
+  {#if S.drawer}<button class="scrim" aria-label="Close activity" onclick={() => (S.drawer = false)}></button>{/if}
+
+  <TermPanel />
+</div>
+
+<Palette />
+
+{#if S.sheet}
+  <div class="overlay" role="presentation" onclick={e => e.target === e.currentTarget && (S.sheet = null)}>
+    <div class="sheet" role="dialog" aria-label={S.sheet.title}>
+      <header class="sheet-head"><h2>{S.sheet.title}</h2>
+        <button class="icon-btn" aria-label="Close" onclick={() => (S.sheet = null)}><Icon name="x" /></button></header>
+      <pre class="sheet-text">{S.sheet.text}</pre>
+    </div>
+  </div>
+{/if}
+
+<div class="toasts" aria-live="polite">
+  {#each S.toasts as t (t.id)}<div class="toast {t.kind}">{t.text}</div>{/each}
+</div>

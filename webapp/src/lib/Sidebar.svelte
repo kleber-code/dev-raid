@@ -1,0 +1,54 @@
+<script>
+  // The left list: #main (Suna), every project's channel (leader state, workers, open tasks, unread), #deploy.
+  import { S, GENERAL, DEPLOY, select, unread, setTheme } from "./store.svelte.js";
+  import Icon from "./Icon.svelte";
+
+  const pending = $derived(S.requests.length + S.privileges.length);
+  const leaderText = { working: "working", idle: "idle", asleep: "asleep", none: "no leader" };
+  function sub(p) {
+    const bits = [leaderText[p.leader] || p.leader];
+    if (p.workers) bits.push(`${p.workers} worker${p.workers > 1 ? "s" : ""}`);
+    if (p.open) bits.push(`${p.open} task${p.open > 1 ? "s" : ""}`);
+    return bits.join(" · ");
+  }
+</script>
+
+<div class="side-head">
+  <span class="brand"><span class="brand-mark">/dev</span>/raid</span>
+  <button class="icon-btn" title="Search (Ctrl+K)" aria-label="Search" onclick={() => (S.palette = true)}><Icon name="search" /></button>
+</div>
+
+<nav class="chan-list" aria-label="Channels">
+  <button class="chan" class:sel={S.channel === GENERAL} onclick={() => select(GENERAL)}>
+    <span class="dot master"></span>
+    <span class="chan-main"><span class="chan-name">#main</span><span class="chan-sub">Suna · the master</span></span>
+    {#if pending}<span class="pill warn" title="waiting for you">{pending}</span>{/if}
+  </button>
+
+  <div class="chan-section">Projects</div>
+  {#each S.projects as p (p.project)}
+    <button class="chan" class:sel={S.channel === p.project} onclick={() => select(p.project)} title={p.project}>
+      <span class="dot {p.leader}" title="leader {p.leader}"></span>
+      <span class="chan-main">
+        <span class="chan-name">#{p.alias}{#if p.alias !== p.project}<span class="chan-full">{p.project}</span>{/if}</span>
+        <span class="chan-sub">{sub(p)}</span>
+      </span>
+      {#if unread(p)}<span class="pill" title="new messages">new</span>{/if}
+    </button>
+  {:else}
+    {#if S.loaded}<p class="side-empty">No projects yet.</p>{:else}<p class="side-empty">Loading…</p>{/if}
+  {/each}
+
+  <div class="chan-section">Ops</div>
+  <button class="chan" class:sel={S.channel === DEPLOY} onclick={() => select(DEPLOY)}>
+    <span class="dot deploy"></span>
+    <span class="chan-main"><span class="chan-name">#deploy</span><span class="chan-sub">every deploy of every app</span></span>
+  </button>
+</nav>
+
+<div class="side-foot">
+  <span class="kbd-hint"><kbd>Ctrl</kbd><kbd>K</kbd> search · <kbd>Alt</kbd><kbd>↑↓</kbd> channels</span>
+  <button class="icon-btn" title="Light / dark" aria-label="Toggle theme" onclick={() => setTheme(S.theme === "dark" ? "light" : "dark")}>
+    <Icon name={S.theme === "dark" ? "sun" : "moon"} />
+  </button>
+</div>

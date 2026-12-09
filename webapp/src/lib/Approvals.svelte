@@ -1,0 +1,47 @@
+<script>
+  // A banner while something waits for you: agents' approval requests (/api/approve) and leaders asking for a
+  // privileged worker on your PC (/allow @alias or /deny @alias in that project's channel).
+  import { S, approve, answerPrivilege } from "./store.svelte.js";
+  import Icon from "./Icon.svelte";
+
+  let open = $state(!matchMedia("(max-width: 759px)").matches);   // folded on a phone (it would fill the screen)
+  const n = $derived(S.requests.length + S.privileges.length);
+</script>
+
+{#if n}
+  <section class="approvals" aria-label="Waiting for you">
+    <button class="ap-head" onclick={() => (open = !open)} aria-expanded={open}>
+      <Icon name="alert" size={18} />
+      <span>{n} {n > 1 ? "things wait" : "thing waits"} for you</span>
+      <span class="ap-chev" class:open><Icon name="down" size={16} /></span>
+    </button>
+    {#if open}
+      <div class="ap-list">
+        {#each S.requests as r (r.id)}
+          <div class="ap-item">
+            <div class="ap-body">
+              <div class="ap-what"><b>{r.project}</b>{" · "}{r.kind}{#if r.agent}{" · "}{r.agent}{/if}</div>
+              {#if r.detail}<pre class="ap-detail">{typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail, null, 1)}</pre>{/if}
+            </div>
+            <div class="ap-btns">
+              <button class="btn ok" onclick={() => approve(r.id, true)}>Approve</button>
+              <button class="btn bad" onclick={() => approve(r.id, false)}>Deny</button>
+            </div>
+          </div>
+        {/each}
+        {#each S.privileges as r (r.id)}
+          <div class="ap-item">
+            <div class="ap-body">
+              <div class="ap-what"><b>@{r.alias}</b> asks for a privileged worker on your PC</div>
+              <pre class="ap-detail">{r.task}{#if r.why}{"\n"}why: {r.why}{/if}{#if r.folder}{"\n"}folder: {r.folder}{/if}</pre>
+            </div>
+            <div class="ap-btns">
+              <button class="btn ok" onclick={() => answerPrivilege(r, true)}>Allow</button>
+              <button class="btn bad" onclick={() => answerPrivilege(r, false)}>Deny</button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </section>
+{/if}
