@@ -98,3 +98,15 @@ Push to GitHub and the VPS follows by itself:
   `raidpoint crew rollback` goes back one version by hand.
 - The nodes (root on the VPS, the PC) install GitHub `main` themselves every ~30 minutes and restart on the new code
   (`[crew] node_auto_update = false` turns it off).
+
+## The web terminal (DevRaid next, phase 1: speed)
+
+`/api/term` streams the bytes of a real tmux client instead of polling `capture-pane`: one private grouped session
+per browser tab (`rpweb-*`, hidden from the Sessions tab, destroyed with its client), attached with `ignore-size` on a
+pty whose size follows the agent's window. Output is batched (8 ms, 16 KB) inside DEC 2026 markers; input is written to
+the pty with a seq and ACKed, re-sent after a reconnect, applied once. Code: `raidpoint/web.py` (`TermStream`),
+`webapp/src/term.js`, `webapp/src/lib/termio.js`.
+
+Credits: the batching, synchronized output and seq/ACK input design follow
+[Codeman](https://github.com/Ark0N/Codeman) by Ark0N (MIT); the local echo overlay is its npm package
+[`xterm-zerolag-input`](https://www.npmjs.com/package/xterm-zerolag-input) (MIT).
