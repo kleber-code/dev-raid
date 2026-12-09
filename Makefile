@@ -20,6 +20,7 @@ install:
 	install -m644 config/* $(LIBDIR)/config/
 	ln -sf ../lib/devraid/bin/devraid   $(BINDIR)/devraid
 	ln -sf ../lib/devraid/bin/raidpoint $(BINDIR)/raidpoint
+	ln -sf ../lib/devraid/bin/raidpoint $(BINDIR)/raid
 	sed 's|@BIN@|$(PREFIX)/bin|' desktop/br.com.satela.DevRaid.desktop > $(SHAREDIR)/applications/br.com.satela.DevRaid.desktop
 	sed 's|@BIN@|$(PREFIX)/bin|' desktop/br.com.satela.DevRaid.Here.desktop > $(SHAREDIR)/applications/br.com.satela.DevRaid.Here.desktop
 	chmod 644 $(SHAREDIR)/applications/br.com.satela.DevRaid.desktop $(SHAREDIR)/applications/br.com.satela.DevRaid.Here.desktop
@@ -55,13 +56,14 @@ install-headless:
 	install -m644 config/* $(LIBDIR)/config/
 	ln -sf ../lib/devraid/bin/devraid   $(BINDIR)/devraid
 	ln -sf ../lib/devraid/bin/raidpoint $(BINDIR)/raidpoint
+	ln -sf ../lib/devraid/bin/raidpoint $(BINDIR)/raid
 	@if [ -n "$(COMMIT)" ]; then echo "$(COMMIT)" > $(LIBDIR)/COMMIT; else rm -f $(LIBDIR)/COMMIT; fi
 	@if [ -n "$(COMMIT_TIME)" ]; then echo "$(COMMIT_TIME)" > $(LIBDIR)/COMMIT_TIME; else rm -f $(LIBDIR)/COMMIT_TIME; fi
 	@echo "ok: $(PREFIX)/bin/devraid (server install)"
 
 uninstall:
 	rm -rf $(LIBDIR)
-	rm -f $(BINDIR)/devraid $(BINDIR)/raidpoint $(SHAREDIR)/applications/br.com.satela.DevRaid.desktop $(SHAREDIR)/applications/br.com.satela.DevRaid.Here.desktop
+	rm -f $(BINDIR)/devraid $(BINDIR)/raidpoint $(BINDIR)/raid $(SHAREDIR)/applications/br.com.satela.DevRaid.desktop $(SHAREDIR)/applications/br.com.satela.DevRaid.Here.desktop
 	rm -f $(SHAREDIR)/icons/hicolor/scalable/apps/devraid.svg $(SHAREDIR)/metainfo/br.com.satela.DevRaid.metainfo.xml
 	for s in $(ICONS); do rm -f $(SHAREDIR)/icons/hicolor/$${s}x$${s}/apps/devraid.png; done
 
