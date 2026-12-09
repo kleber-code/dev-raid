@@ -1,6 +1,6 @@
 // The live terminal page (shown in a frame of the app): xterm.js mirroring one tmux pane over a WebSocket. The server
 // pushes the pane's screen (colors, cursor) when it changes; every key typed here goes to the pane byte for byte.
-// The agent keeps its own size (the layout on the PC never changes): the font shrinks so its columns fit.
+// The agent keeps its own size (the layout on the PC never changes): the font scales so its grid fills the frame.
 // Esc goes to the agent; Esc twice quickly closes the panel (tells the app).
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -26,14 +26,22 @@ let ws, retry, size = { w: 80, h: 24 }, done = false, ctrl = false, lastEsc = 0;
 const tell = msg => parent !== window && parent.postMessage(msg, location.origin);
 const setStatus = (text, cls = "") => { statusEl.textContent = text; statusEl.className = "status " + cls; statusEl.hidden = !text; };
 
-function fit() {
-  const cellW = 0.6, cellH = 1.2;                          // a monospace cell ≈ 0.6 × 1.2 font size
-  const byW = Math.floor((box.clientWidth - 8) / (size.w * cellW));
-  const byH = Math.floor((box.clientHeight - 8) / (size.h * cellH));
-  const fs = Math.max(6, Math.min(15, byW, byH >= 9 ? byH : byW));
-  if (term.options.fontSize !== fs) term.options.fontSize = fs;
+// Font size that makes the agent's fixed grid fill the frame: measured from the rendered screen (not a guessed cell
+// ratio), redone whenever the frame changes size, so the terminal grows with the window instead of staying small.
+const MIN_FS = 6, MAX_FS = 32;
+let fitRaf = 0, fitPass = 0;
+function fit() { fitPass = 0; cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(doFit); }
+function doFit() {
   if (term.cols !== size.w || term.rows !== size.h) term.resize(size.w, size.h);
+  const scr = box.querySelector(".xterm-screen");
+  const availW = box.clientWidth - 8, availH = box.clientHeight - 8, fs = term.options.fontSize;
+  if (!scr || availW <= 0 || availH <= 0 || !scr.offsetWidth || !scr.offsetHeight) return;
+  const cellW = scr.offsetWidth / term.cols / fs, cellH = scr.offsetHeight / term.rows / fs;   // per 1px of font
+  const next = Math.max(MIN_FS, Math.min(MAX_FS, Math.floor(availW / (size.w * cellW)), Math.floor(availH / (size.h * cellH))));
+  if (next !== fs) { term.options.fontSize = next; if (++fitPass < 3) fitRaf = requestAnimationFrame(doFit); }
 }
+new ResizeObserver(fit).observe(box);
+document.fonts?.ready.then(fit);
 
 function send(d) { if (ws && ws.readyState === 1 && d) ws.send(JSON.stringify({ t: "in", d })); }
 
