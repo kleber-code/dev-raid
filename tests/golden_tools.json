@@ -178,7 +178,7 @@
   "name": "ask_agent"
  },
  {
-  "description": "Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into its pane) or 'all'",
+  "description": "Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too)",
   "inputSchema": {
    "properties": {
     "deliver": {

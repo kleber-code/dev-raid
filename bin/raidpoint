@@ -15,7 +15,7 @@
   raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
   raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
   raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
-  raidpoint crew status | on|off <project> | up <project> | watch [--once] | lock <provider> [minutes] | unlock <provider>
+  raidpoint crew status | say @alias <msg> | alias <alias> <project> | inbox|sleep @alias | on|off|up <project> | watch | lock|unlock <provider>
                                  the crew: permanent leaders per project, workers, model chains and the rail of locks
   raidpoint satela apps | status <app> | link <project> [app] [--key NAME] | watch [--once]   Satela PaaS: apps, linking an app to a
                                  project, and turning failed deploys into tasks (`work` also does it for linked projects)
@@ -441,8 +441,10 @@ def cmd_crew(a):
             for l in st["tiers"][tier]: print(f"   {'✓' if l['ok'] else '✗'} {l['link']}" + (f"  — {l['why']}" if l["why"] else ""))
         for prov, v in st["locks"].items():
             print(f"lock: {prov} until {time.strftime('%H:%M', time.localtime(v['until']))} ({v.get('reason')})")
-        for p, ms in st["projects"].items():
-            print(f"#{p}: " + (", ".join(f"{m['name']}[{m.get('role')},{m.get('link')},{m['state']}]" for m in ms) or "no members yet"))
+        for p, info in st["projects"].items():
+            ms = info["members"]
+            print(f"#{info['alias']} ({p}): " + (", ".join(f"{m['name']}[{m.get('role')},{m.get('link')},{m['state']}]" for m in ms) or "asleep")
+                  + (f" · {info['queued']} queued" if info["queued"] else ""))
     elif sub in ("on", "off") and len(a) == 2:
         crew.enable(a[1], sub == "on"); print(f"crew {sub} for {a[1]}" + (" (run: raidpoint crew up " + a[1] + ")" if sub == "on" else ""))
     elif sub == "up" and len(a) == 2:
@@ -454,6 +456,21 @@ def cmd_crew(a):
                     for line in crew.supervise(p): print(time.strftime("%H:%M:%S"), f"#{p}:", line, flush=True)
             if "--once" in a: return
             time.sleep(30)
+    elif sub == "service" and a[1:2] == ["install"]:
+        print(crew.install_service())
+    elif sub == "alias" and len(a) == 3:
+        crew.set_alias(a[1], a[2]); print(f"@{a[1].lstrip('@').lower()} = {a[2]}")
+    elif sub == "say" and len(a) >= 2:
+        text = " ".join(a[1:]); targets = crew.mentions(text)
+        if not targets: sys.exit("mention a leader: raidpoint crew say @scm <message>")
+        for p in targets:
+            crew.enable(p); print(f"@{crew.alias_of(p)}:", crew.wake(p, core.HUMAN, text)["delivery"])
+    elif sub == "inbox" and len(a) == 2:
+        p = crew.project_of(a[1]) or sys.exit("unknown alias")
+        for i in crew.inbox(p): print(f"{i['status']:<9} {time.strftime('%d/%m %H:%M', time.localtime(i['ts']))} {i['from']}: {i['text'][:100]}")
+    elif sub == "sleep" and len(a) == 2:
+        p = crew.project_of(a[1]) or sys.exit("unknown alias")
+        print(crew.sleep_if_idle(p, idle_s=0) or "not sleeping (busy, workers running or messages queued)")
     elif sub == "lock" and len(a) >= 2:
         crew.lock(a[1], int(a[2]) * 60 if len(a) > 2 else crew.DEFAULT_LOCK_S, "locked by hand"); print("locked", a[1])
     elif sub == "unlock" and len(a) == 2:

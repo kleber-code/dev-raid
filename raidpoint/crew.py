@@ -24,7 +24,10 @@ DEFAULT_CHAINS = {
 }
 LOCKS = core.DATA / "locks.json"
 ROSTER = core.DATA / "crew.json"
-LEADER = "Lead"                                   # pane title of a project's leader (its nick in the channel)
+LEADER = "Lead"                                   # pane title of a project's leader (its nick in the channel is @alias)
+CREWDIR = core.DATA / "crew"                      # <project>/inbox.json (durable inbox) and state.json (idle tracking)
+SLEEP_AFTER_S = 20 * 60                           # a leader idle this long, with no workers and an empty inbox, sleeps
+MENTION_RE = re.compile(r"(?<![\w@])@([a-z0-9][a-z0-9_-]{0,31})", re.I)
 WORKER_PREFIX = "w-"                              # workers are named w-<name>
 CLAUDE_MAX_PCT = 97                               # Claude counts as out of quota at this % of the 5h or 7d window
 DEFAULT_LOCK_S = 3600
@@ -159,8 +162,9 @@ def enable(project, on=True):
 # ---------------------------------------------------------------- prompts
 def leader_prompt(project, handover=""):
     base = (f"You are the LEADER of the project '{project}' in /dev/raid, a team of AI agents that works like IRC: this project "
-            f"is the channel #{project}, the human (Kleber) and the master (Suna, in #general) talk to you here. You are "
-            "permanent: if your terminal restarts you resume this conversation. Your job: keep the project moving. Read the "
+            f"is the channel #{project} and your nick is @{alias_of(project)}; the human (Kleber) and the master (Suna, in "
+            "#general) wake you with an @mention. You are permanent but you sleep when idle: your terminal closes and the "
+            "next @mention resumes this same conversation, with the new messages. Your job: keep the project moving. Read the "
             "task board (task_list) and the channel (team_read); do small things yourself; for bigger or parallel work call "
             "spawn_worker(task=...) — each worker gets its own git worktree and branch and reports back. Follow them with "
             "list_agents / read_output, review their branches, merge what is good, and report to the channel with team_post "
@@ -188,8 +192,9 @@ def _spawn(project, name, link, prompt, worktree, resume=False):
     core.register_agent(project, pid, name, "", "crew")
     return pid, d
 
-def ensure_leader(project, handover=""):
-    """make sure the project's leader runs; returns what was done (or '')"""
+def ensure_leader(project, handover="", messages=None):
+    """start the project's leader (if it is not running), resuming its conversation when the model is the same;
+    `messages` (inbox items) are handed to it and marked delivered. Returns what was done (or '')."""
     if core.sess(project) not in core.alive():
         core.up([project])
     panes = {x["title"]: x for x in core.list_panes(project)}
@@ -200,9 +205,13 @@ def ensure_leader(project, handover=""):
     if not link: return "no model available for the leader (every link is locked)"
     info = roster().get(project, {}).get(LEADER, {})
     resume = bool(info) and info.get("link") == link and not handover   # same model: resume its conversation
-    pid, _ = _spawn(project, LEADER, link, leader_prompt(project, handover), worktree=False, resume=resume)
+    prompt = leader_prompt(project, handover) if not resume else (
+        f"(You are the leader of '{project}', woken up again.)" + (f" HANDOVER: {handover}" if handover else ""))
+    if messages: prompt += "\n\nMessages for you:\n" + _brief(messages)
+    pid, _ = _spawn(project, LEADER, link, prompt, worktree=False, resume=resume)
+    if messages: _mark(project, {i["id"] for i in messages}, "delivered")
     _set(project, LEADER, {"role": "leader", "link": link, "since": time.time()})
-    core.team_post(project, "crew", "all", f"{LEADER} is {'back' if resume else 'up'} on {link}" + (" (handover)" if handover else ""), kind="crew")
+    core.team_post(project, "crew", "all", f"@{alias_of(project)} is {'awake' if resume else 'up'} on {link}" + (" (handover)" if handover else ""), kind="crew")
     return f"leader on {link}" + (" (resumed)" if resume else "")
 
 def spawn_worker(project, task, name="", by="human"):
@@ -239,6 +248,124 @@ def think(question, context=""):
     return {"error": "no model could answer", "tried": tried}
 
 
+# ---------------------------------------------------------------- aliases: short names (@scm = neodelta-next)
+def alias_of(project):
+    return ((core.load_projects().get(project) or {}).get("alias") or project).lower()
+
+def project_of(name):
+    """an alias or a project name -> the project (None if unknown)"""
+    n = (name or "").strip().lstrip("@#").lower()
+    db = core.load_projects()
+    for proj, p in db.items():
+        if isinstance(p, dict) and (p.get("alias") or "").lower() == n: return proj
+    return next((proj for proj in db if proj.lower() == n), None)
+
+def set_alias(alias, project):
+    alias = (alias or "").strip().lstrip("@#").lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", alias): raise ValueError("an alias is 1-32 of a-z 0-9 _ -")
+    if project not in core.load_projects(): raise ValueError("unknown project")
+    other = project_of(alias)
+    if other and other != project: raise ValueError(f"@{alias} already is {other}")
+    core.update_projects(lambda db: db[project].__setitem__("alias", alias))
+
+def mentions(text):
+    """the projects whose leaders a text mentions (@alias or @project), in order, without repeats"""
+    out = []
+    for m in MENTION_RE.finditer(text or ""):
+        p = project_of(m.group(1))
+        if p and p not in out: out.append(p)
+    return out
+
+
+# ---------------------------------------------------------------- the durable inbox of a leader (Hermes session_admissions)
+class _Inbox:
+    def __init__(self, project):
+        self.dir = CREWDIR / core.safe_name(project); self.f = self.dir / "inbox.json"
+    def __enter__(self):
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.lk = open(self.dir / "inbox.lock", "w"); import fcntl; fcntl.flock(self.lk, fcntl.LOCK_EX)
+        try: self.items = json.loads(self.f.read_text())
+        except Exception: self.items = []
+        return self.items
+    def __exit__(self, *exc):
+        if not exc[0]: core.write_json_atomic(self.f, self.items[-200:])
+        self.lk.close()
+
+def inbox(project, status=None):
+    try: items = json.loads((CREWDIR / core.safe_name(project) / "inbox.json").read_text())
+    except Exception: return []
+    return [i for i in items if not status or i.get("status") == status]
+
+def inbox_add(project, frm, text):
+    item = {"id": core.uuid.uuid4().hex[:8], "ts": time.time(), "from": frm, "text": text.strip()[:core.TEAM_MAX], "status": "queued"}
+    with _Inbox(project) as items: items.append(item)
+    return item
+
+def _mark(project, ids, status):
+    with _Inbox(project) as items:
+        for i in items:
+            if i["id"] in ids: i["status"] = status; i["at"] = time.time()
+
+def _brief(items):
+    return "\n".join(f"- from {i['from']} ({time.strftime('%d/%m %H:%M', time.localtime(i['ts']))}): {i['text']}" for i in items)
+
+
+# ---------------------------------------------------------------- waking and sleeping
+def _state(project):
+    try: return json.loads((CREWDIR / core.safe_name(project) / "state.json").read_text())
+    except Exception: return {}
+
+def _save_state(project, st):
+    d = CREWDIR / core.safe_name(project); d.mkdir(parents=True, exist_ok=True)
+    core.write_json_atomic(d / "state.json", st)
+
+def _leader_pane(project):
+    if core.sess(project) not in core.alive(): return None
+    return next((x for x in core.list_panes(project) if x["title"] == LEADER), None)
+
+def _idle_for(project, pid):
+    """seconds the leader's screen has not changed (tracked across calls in state.json)"""
+    import hashlib
+    h = hashlib.sha1(core.pane_text(project, pid, 60).encode()).hexdigest()
+    st = _state(project); now = time.time()
+    if st.get("hash") != h or st.get("pane") != pid:
+        st.update(hash=h, pane=pid, since=now); _save_state(project, st); return 0.0
+    return now - st.get("since", now)
+
+def wake(project, frm, text):
+    """@leader: queue the message in its durable inbox and deliver it (starting the leader if it sleeps)"""
+    item = inbox_add(project, frm, text)
+    core.team_post(project, frm, "@" + alias_of(project), text, kind="mention")
+    return {"queued": item["id"], "delivery": deliver(project)}
+
+def deliver(project, settle=3.0):
+    """hand the queued inbox to the leader: asleep -> start it (resuming its conversation) with the messages;
+    awake and idle -> type them in; busy -> leave them queued for the next supervisor pass"""
+    q = inbox(project, "queued")
+    if not q: return "nothing queued"
+    pn = _leader_pane(project)
+    if pn is None:
+        r = ensure_leader(project, messages=q)
+        return r or "leader could not start"
+    done, _ = core.wait_settled(project, pn["id"], quiet=settle, timeout=settle + 1, min_wait=0.5)
+    if not done: return "leader busy: queued"
+    core.type_into(project, pn["id"], " ".join(("Messages for you:\n" + _brief(q)).split()))
+    _mark(project, {i["id"] for i in q}, "delivered")
+    return f"delivered {len(q)}"
+
+def sleep_if_idle(project, idle_s=None):
+    """close a leader that has nothing to do (its session stays; the next @ resumes it)"""
+    pn = _leader_pane(project)
+    if pn is None: return ""
+    limit = SLEEP_AFTER_S if idle_s is None else idle_s
+    if inbox(project, "queued"): return ""
+    if any(m.get("role") == "worker" and m["state"] != "gone" for m in members(project)): return ""
+    if _idle_for(project, pn["id"]) < limit: return ""
+    core.run_tmux(project, "kill-pane", "-t", pn["id"])
+    core.team_post(project, "crew", "all", f"@{alias_of(project)} is sleeping (idle). Mention it to wake it up.", kind="crew")
+    return "leader asleep"
+
+
 # ---------------------------------------------------------------- supervisor
 def _limit_on_screen(project, pid):
     tail = "\n".join(core.pane_text(project, pid, 40).splitlines()[-15:])
@@ -246,15 +373,16 @@ def _limit_on_screen(project, pid):
     return m.group(0) if m else ""
 
 def supervise(project):
-    """one pass for a crew project: leader alive (resumed), quota limits -> lock + handover to the next link,
-    finished workers forgotten. Returns what it did."""
+    """one pass for a crew project: queued messages delivered (waking the leader), quota limits -> lock + handover,
+    finished workers forgotten, an idle leader put to sleep. Returns what it did."""
     did = []
     if not enabled(project): return did
     try:
-        r = ensure_leader(project)
-        if r: did.append(r)
+        if inbox(project, "queued"):
+            r = deliver(project)
+            if r and r != "leader busy: queued": did.append(r)
     except Exception as e:
-        did.append(f"leader: {e}")
+        did.append(f"deliver: {e}")
     for m in members(project):
         if m["state"] == "gone":
             if m.get("role") == "worker":
@@ -269,6 +397,11 @@ def supervise(project):
             try: did.append(ensure_leader(project, handover=f"The previous leader ran out of quota on {m.get('link')}. "
                                                              "Read the channel (team_read), the task board and the memory, and continue its work."))
             except Exception as e: did.append(f"handover failed: {e}")
+    try:
+        r = sleep_if_idle(project)
+        if r: did.append(r)
+    except Exception as e:
+        did.append(f"sleep: {e}")
     return did
 
 def status():
@@ -276,5 +409,30 @@ def status():
     for tier in DEFAULT_CHAINS:
         out["tiers"][tier] = [{"link": l, "ok": available(l)[0], "why": available(l)[1]} for l in chain(tier)]
         out["tiers"][tier + "_now"] = pick(tier)
-    out["projects"] = {p: members(p) for p in core.load_projects() if enabled(p)}
+    out["projects"] = {p: {"alias": alias_of(p), "members": members(p), "queued": len(inbox(p, "queued"))}
+                       for p in core.load_projects() if enabled(p)}
     return out
+
+
+# ---------------------------------------------------------------- run the supervisor at boot
+def install_service():
+    """`raidpoint crew watch` as a systemd --user service (needs linger, like `raidpoint service install`)"""
+    import sys
+    unit = core.Path.home() / ".config" / "systemd" / "user" / "devraid-crew.service"
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(f"""[Unit]
+Description=/dev/raid crew supervisor (wakes leaders on @, delivers their inbox, puts idle ones to sleep, rail of locks)
+After=network-online.target
+
+[Service]
+ExecStart={sys.executable} {core.APP_ROOT / "bin" / "raidpoint"} crew watch
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+""")
+    for a in (["daemon-reload"], ["enable", "--now", "devraid-crew.service"], ["restart", "devraid-crew.service"]):
+        subprocess.run(["systemctl", "--user", *a], check=False)
+    return f"ok: {unit.name} running"
+

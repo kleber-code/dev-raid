@@ -20,6 +20,7 @@ class Crew(unittest.TestCase):
             d = self.tmp / sub; d.mkdir(); setattr(core, k, d)
         core.LIVE = self.tmp / "live.json"; core.EVENTS = self.tmp / "ev.jsonl"
         crew.LOCKS = self.tmp / "locks.json"; crew.ROSTER = self.tmp / "crew.json"
+        cd = crew.CREWDIR; crew.CREWDIR = self.tmp / "crew"; self.addCleanup(setattr, crew, "CREWDIR", cd)
         self.conf = {"crew": {"leader": ["cmd:cat", "cmd:sleep 300"], "worker": ["cmd:cat"], "thinker": ["cmd:false", "cmd:echo"]}}
         core.load_config = lambda: self.conf
         self.dir = str(self.tmp / "w"); os.mkdir(self.dir)
@@ -49,19 +50,57 @@ class Crew(unittest.TestCase):
         core.PLAN_FILE.write_text(json.dumps({"ts": time.time(), "five_hour": {"used_percentage": 40, "resets_at": time.time() + 3600}}))
         self.assertTrue(crew._claude_state()[0])
 
-    def test_permanent_leader_resumes_and_hands_over_on_quota(self):
-        crew.enable("demo")
-        did = crew.supervise("demo"); self.assertTrue(any("leader on cmd:cat" in d for d in did))
-        self.assertEqual(crew.supervise("demo"), [])                              # running: nothing to do
-        lead = next(m for m in crew.members("demo") if m["name"] == crew.LEADER)
-        core.run_tmux("demo", "kill-pane", "-t", lead["pane"]); time.sleep(0.3)
-        did = crew.supervise("demo"); self.assertTrue(any("resumed" in d for d in did))   # back, same model: resumed
-        lead = next(m for m in crew.members("demo") if m["name"] == crew.LEADER)
-        core.type_into("demo", lead["pane"], "Error: usage limit reached, try later"); time.sleep(0.5)
+    def test_aliases_and_mentions(self):
+        crew.set_alias("scm", "demo")
+        self.assertEqual(crew.project_of("@scm"), "demo"); self.assertEqual(crew.project_of("demo"), "demo")
+        self.assertEqual(crew.alias_of("demo"), "scm")
+        self.assertEqual(crew.mentions("hey @scm and @nobody, also @SCM again; mail a@scm.com"), ["demo"])
+        core.update_projects(lambda db: db.__setitem__("other", {"dir": self.dir}))
+        with self.assertRaises(ValueError): crew.set_alias("scm", "other")         # taken
+        with self.assertRaises(ValueError): crew.set_alias("bad alias", "other")
+
+    def test_leaders_sleep_and_wake_on_mention(self):
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        self.assertEqual(crew.supervise("demo"), [])                              # no heartbeat: nothing starts alone
+        self.assertIsNone(crew._leader_pane("demo"))
+        r = crew.wake("demo", "human", "please fix the login")                   # asleep: started with the message
+        self.assertIn("leader on cmd:cat", r["delivery"]); time.sleep(1)
+        pn = crew._leader_pane("demo"); self.assertIsNotNone(pn)
+        self.assertIn("please fix the login", core.pane_text("demo", pn["id"]))
+        self.assertEqual([i["status"] for i in crew.inbox("demo")], ["delivered"])
+        self.assertTrue(any(m["to"] == "@scm" for m in core.team_read("demo")))   # the channel shows the mention
+        r = crew.wake("demo", "Suna", "and add a test"); time.sleep(0.6)           # awake and idle: typed in
+        self.assertEqual(r["delivery"], "delivered 1")
+        self.assertIn("and add a test", core.pane_text("demo", pn["id"]))
+        self.assertEqual(crew.sleep_if_idle("demo", idle_s=0), "leader asleep")    # idle: sleeps
+        self.assertIsNone(crew._leader_pane("demo"))
+        r = crew.wake("demo", "human", "back to work")                           # same model: resumed
+        self.assertIn("resumed", r["delivery"])
+
+    def test_a_busy_leader_keeps_the_message_queued(self):
+        self.conf["crew"]["leader"] = ["cmd:sh -c 'while true; do date +%N; sleep 0.2; done'"]
+        crew.enable("demo"); crew.ensure_leader("demo"); time.sleep(0.5)
+        r = crew.wake("demo", "human", "when you can")
+        self.assertEqual(r["delivery"], "leader busy: queued")
+        self.assertEqual([i["status"] for i in crew.inbox("demo")], ["queued"])
+        self.assertEqual(crew.sleep_if_idle("demo", idle_s=0), "")                 # never sleeps with mail waiting
+
+    def test_quota_on_screen_locks_and_hands_over(self):
+        crew.enable("demo"); crew.ensure_leader("demo"); time.sleep(0.5)
+        pn = crew._leader_pane("demo")
+        core.type_into("demo", pn["id"], "Error: usage limit reached, try later"); time.sleep(0.5)
         did = crew.supervise("demo")
         self.assertTrue(any("cmd locked" in d for d in did)); self.assertIn("cmd", crew.locks())
-        self.assertTrue(any("no model available" in d for d in did))             # every link of the chain is cmd: none left
-        self.assertTrue(any("is up on" in m["text"] or "is back" in m["text"] for m in core.team_read("demo")))
+        self.assertTrue(any("no model available" in d for d in did))             # every link is cmd: none left
+
+    def test_workers_and_mentions_wake_leaders_through_team_post(self):
+        from raidpoint import tools
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        r = tools.TOOLS["team_post"][2]({"project": "demo", "to": "Lead", "text": "w-docs done: branch agent/docs-1"})
+        self.assertIn("scm", r["woke"]); time.sleep(1)
+        self.assertIsNotNone(crew._leader_pane("demo"))
+        r = tools.TOOLS["team_post"][2]({"project": "demo", "to": "human", "text": "ping @scm about the deploy"})
+        self.assertIn("scm", r["woke"])
 
     def test_agents_never_stop_at_trust_prompts_and_private_files_stay_private(self):
         home = Path(tempfile.mkdtemp()); old = os.environ.get("HOME"); os.environ["HOME"] = str(home)

@@ -172,7 +172,18 @@ def t_ask_agent(a):
 def t_team_post(a):
     p = _proj(a)
     to = (a.get("to") or core.HUMAN).strip()
-    m = core.team_post(p, core.whoami(p), to, a.get("text", ""))
+    from . import crew
+    me = core.whoami(p); text = a.get("text", "")
+    # @leaders: to="@scm", to="Lead" (a worker reporting to its leader) or @mentions in the text wake them up
+    targets = []
+    if to.startswith("@") and crew.project_of(to): targets.append(crew.project_of(to))
+    if to.lower() == crew.LEADER.lower(): targets.append(p)
+    targets += [x for x in crew.mentions(text) if x not in targets]
+    targets = [x for x in targets if not (x == p and me == crew.LEADER)]        # a leader never wakes itself
+    if targets:
+        if not text.strip(): raise ValueError("empty message")
+        return {"woke": {crew.alias_of(x): crew.wake(x, me if me != crew.LEADER else f"@{crew.alias_of(p)}", text) for x in targets}}
+    m = core.team_post(p, me, to, text)
     res = {"posted": m["id"], "to": to}
     if to.lower() not in (core.HUMAN, "all") and a.get("deliver", True):     # also type it into that agent's pane
         pid = core.resolve_pane(p, to)
@@ -256,7 +267,7 @@ TOOLS = {
                   _s({"target": {"type": "string"}, "question": {"type": "string"}, "timeout": {"type": "integer"},
                       "lines": {"type": "integer"}}, ["target", "question"]), t_ask_agent),
     "team_post": ("Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into "
-                  "its pane) or 'all'",
+                  "its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too)",
                   _s({"text": {"type": "string"}, "to": {"type": "string"}, "deliver": {"type": "boolean"}}, ["text"]), t_team_post),
     "task_add": ("Queue a task on the project's task board (agents or `raidpoint work` pick it up); agent= preferred preset",
                  _s({"title": {"type": "string"}, "detail": {"type": "string"}, "agent": {"type": "string"}}, ["title"]), t_task_add),
