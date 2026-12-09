@@ -33,5 +33,5 @@ def launch():
                 sys.exit("could not install Textual (no internet?). Try again later.")
         if os.path.realpath(sys.prefix) != os.path.realpath(str(VENV)):    # (the venv's python is a symlink: compare prefixes)
             os.execv(str(py), [str(py), str(core.APP_ROOT / "bin" / "raidpoint"), "tui"])
-    from . import tui_irc
-    tui_irc.run()
+    from . import tui_v2
+    tui_v2.run()

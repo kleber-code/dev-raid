@@ -64,6 +64,8 @@ CONFIG_DEFAULT = {
     "node": {"hub": ""},
     # the hub API for Suna (raidpoint/hub.py): it listens on the Docker bridge address only
     "hub": {"host": "10.0.0.1", "port": 8116},
+    # the terminal app (raidpoint tui): its color theme (any Textual theme; Ctrl+P "Theme:" changes and saves it)
+    "tui": {"theme": "catppuccin-mocha"},
     # GTK format: "<Alt>d", "<Control><Shift>p"...  ("" disables)
     "keys": {
         "palette": "<Alt>d", "settings": "<Alt>comma", "changes": "<Alt>g",
