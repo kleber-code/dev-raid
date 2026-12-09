@@ -1089,7 +1089,8 @@ def _super_prompt(req, deadline):
 def node_start_super(req):
     link = pick("leader")
     if not link: raise RuntimeError("no model available for the super agent")
-    folder = os.path.expanduser("~"); deadline = time.time() + req.get("minutes", 60) * 60
+    folder = os.path.expanduser(f"~/.raid_point/super/{req['target']}-{req['id']}")    # its own folder = its own transcript
+    os.makedirs(folder, exist_ok=True); deadline = time.time() + req.get("minutes", 60) * 60
     prompt = _super_prompt(req, deadline); base = command(link)
     if link.startswith("agy:"): cmd, keys = f"{base} -i {shlex.quote(prompt)}", False
     elif link.startswith(("claude:", "openrouter:")): cmd, keys = f"{base} {shlex.quote(prompt)}", False
@@ -1107,10 +1108,10 @@ def node_start_super(req):
 
 def _audit(st):
     """the shell commands a super session ran, from its Claude Code transcript (best effort)"""
-    base = core.Path.home() / ".claude" / "projects"
+    base = core.Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", st.get("folder", ""))   # this session only
     cmds = []
     try:
-        files = sorted((f for f in base.glob("*/*.jsonl") if f.stat().st_mtime >= st.get("started", 0) - 5), key=lambda f: f.stat().st_mtime)
+        files = sorted(base.glob("*.jsonl"), key=lambda f: f.stat().st_mtime)
         for f in files[-3:]:
             for l in f.read_text(errors="ignore").splitlines():
                 try: e = json.loads(l)
