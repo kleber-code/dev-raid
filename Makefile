@@ -16,6 +16,7 @@ install:
 	install -m755 bin/devraid bin/devraid-gui bin/raidpoint $(LIBDIR)/bin/
 	install -m644 raidpoint/*.py $(LIBDIR)/raidpoint/
 	install -d $(LIBDIR)/raidpoint/webui && install -m644 raidpoint/webui/* $(LIBDIR)/raidpoint/webui/
+	install -d $(LIBDIR)/nvim && install -m644 nvim/* $(LIBDIR)/nvim/
 	install -m644 config/* $(LIBDIR)/config/
 	ln -sf ../lib/devraid/bin/devraid   $(BINDIR)/devraid
 	ln -sf ../lib/devraid/bin/raidpoint $(BINDIR)/raidpoint
@@ -50,6 +51,7 @@ install-headless:
 	install -m755 bin/devraid bin/raidpoint $(LIBDIR)/bin/
 	install -m644 raidpoint/*.py $(LIBDIR)/raidpoint/
 	install -d $(LIBDIR)/raidpoint/webui && install -m644 raidpoint/webui/* $(LIBDIR)/raidpoint/webui/
+	install -d $(LIBDIR)/nvim && install -m644 nvim/* $(LIBDIR)/nvim/
 	install -m644 config/* $(LIBDIR)/config/
 	ln -sf ../lib/devraid/bin/devraid   $(BINDIR)/devraid
 	ln -sf ../lib/devraid/bin/raidpoint $(BINDIR)/raidpoint
