@@ -14,3 +14,6 @@ body { display: flex; flex-direction: column; }
 .keys button { flex: 1 1 0; min-width: 0; padding: 0; min-height: 44px; border: 1px solid #45475a; border-radius: 10px;
   background: #313244; color: #cdd6f4; font: 600 14px system-ui, sans-serif; }
 .keys button:active, .keys button.on { background: #cba6f7; color: #11111b; border-color: #cba6f7; }
+.keys { touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.keys button { touch-action: manipulation; }
+.keys button.enter { flex-grow: 1.4; }

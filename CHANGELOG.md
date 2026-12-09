@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- **Fast web terminal:** the live terminal is now a byte stream instead of a screen copy. The server attaches a real
+  tmux client on a pty (a private grouped session per tab with `ignore-size`, so the PC's view and the agent's size never
+  change; remote projects go over `ssh -t`) and sends its raw output batched every 8 ms (at once from 16 KB), wrapped in
+  DEC 2026 synchronized output. Keys go straight into the pty (no `tmux send-keys` process per key), each with a seq
+  that the server ACKs; unACKed keys are re-sent after a reconnect and never typed twice. The page writes output once
+  per animation frame, paints typed characters at once (`xterm-zerolag-input`, MIT), pings every 30 s and reconnects
+  after 4 s of silence. Secrets are still masked (same length, so the layout stays right). The phone key bar has Esc,
+  Tab, one-shot Ctrl (also Ctrl+arrows), arrows that repeat when held, ^C and Enter, and never steals the keyboard.
 - **Web app for the crew:** `raidpoint web` now serves a Svelte app (source in `webapp/`, built into `raidpoint/webui`,
   so the server still needs no Node). It has the project list, the channel's conversation as cards, the activity
   (leader, workers, terminals, tasks) and a message box that goes through the same `crew.chat` as the TUI. Leaders,

@@ -8,7 +8,8 @@ sends the Satela session cookie (Google login) and every request is checked agai
 admin-only /console/ page ([web] auth_url). Not logged in -> Satela's login page; logged in but not an admin -> 403.
 --no-auth is for trying it on your own machine (loopback only). Writes need the X-Raid header (no cross-site forms).
 Stdlib only; the page is the Svelte app in webapp/, compiled into raidpoint/webui (committed, so no Node is needed
-here). Live terminals: GET /api/term upgrades to a WebSocket that mirrors one tmux pane (no tmux client is attached)."""
+here). Live terminals: GET /api/term upgrades to a WebSocket that streams the bytes of a real tmux client of the
+pane's window (a private grouped session attached with ignore-size: the PC's view and the agent's size never change)."""
 import base64, hashlib, hmac, json, mimetypes, os, re, struct, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -338,7 +339,6 @@ def _static_file(path):
 
 # ---------------------------------------------------------------- live terminal over a WebSocket
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-TERM_TICK = 0.1                                                        # seconds between screen checks
 TERM_RECHECK_S = 60                                                     # the login is asked again this often
 
 def ws_accept(key):
@@ -364,15 +364,151 @@ def _ws_frame(payload, op=1):
     head = bytes([0x80 | op]) + (bytes([n]) if n < 126 else (bytes([126]) + struct.pack(">H", n) if n < 65536 else bytes([127]) + struct.pack(">Q", n)))
     return head + payload
 
-def pane_screen(p, pid):
-    """(header, screen text with colors) of a pane's visible screen as tmux sees it, secrets masked; (None, None) if gone"""
-    info = core.run_tmux(p, "display-message", "-p", "-t", pid,
-                         "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag} #{pane_dead}").stdout.split()
-    if len(info) < 6: return None, None
-    scr = core.run_tmux(p, "capture-pane", "-p", "-e", "-N", "-t", pid).stdout
-    scr = core.redact(scr, [core.secret_get(p, s) or "" for s in core.secret_names(p)])
-    w, h, cx, cy, cf, dead = (int(x) if x.isdigit() else 0 for x in info)
-    return {"w": w, "h": h, "cx": cx, "cy": cy, "cursor": cf == 1, "dead": dead == 1}, scr
+# ---------------------------------------------------------------- byte-stream terminal (a real tmux client on a pty)
+# The micro-batching (8 ms, early flush at 16 KB), the DEC 2026 synchronized-output wrapping and the seq/ACK input
+# protocol follow Codeman (MIT, https://github.com/Ark0N/Codeman, src/web/routes/ws-routes.ts); reimplemented here.
+TERM_BATCH_S = 0.008                    # output is grouped this long (tmux/Ink redraws arrive in bursts)
+TERM_FLUSH_BYTES = 16384                # ... or sent at once when this big
+TERM_SIZE_S = 1.0                       # how often the window size and the pane are checked
+TERM_HOLD_S = 0.03                      # a possible start of a secret waits at most this long for the rest
+TERM_MAX_IN = 16384                     # bytes of one input message
+SYNC_ON, SYNC_OFF = b"\x1b[?2026h", b"\x1b[?2026l"
+# the pty must be the controlling terminal of the tmux client (or a resize never reaches it as SIGWINCH);
+# a tiny exec wrapper does it without preexec_fn, which is unsafe in this threaded server
+_CTTY = "import os,sys,fcntl,termios;fcntl.ioctl(0,termios.TIOCSCTTY,0);os.execvp(sys.argv[1],sys.argv[1:])"
+_INSEQ = {}                             # browser tab id -> last input seq applied (a re-sent input is never typed twice)
+_INSEQ_LOCK = threading.Lock()
+
+def input_once(cid, seq):
+    """True the first time (cid, seq) is seen; seqs of a tab only grow. Keeps the last 1000 tabs."""
+    with _INSEQ_LOCK:
+        if seq <= _INSEQ.get(cid, 0): return False
+        _INSEQ.pop(cid, None); _INSEQ[cid] = seq
+        while len(_INSEQ) > 1000: _INSEQ.pop(next(iter(_INSEQ)))
+        return True
+
+class Redactor:
+    """masks the project's secrets in a byte stream with '*' of the same length (the layout stays right). A chunk that
+    ends with the start of a secret keeps that tail until the next chunk shows whether it is one (or TERM_HOLD_S)."""
+    def __init__(self, values):
+        self.vals = sorted({v.encode() for v in values if v and len(v) >= 4}, key=len, reverse=True)
+        self.held = b""
+
+    def feed(self, data):
+        if not self.vals: return data
+        buf = self.held + data
+        for v in self.vals: buf = buf.replace(v, b"*" * len(v))
+        keep = 0
+        for v in self.vals:
+            for n in range(min(len(v) - 1, len(buf)), keep, -1):
+                if buf.endswith(v[:n]): keep = n; break
+        self.held = buf[len(buf) - keep:] if keep else b""
+        return buf[:len(buf) - keep] if keep else buf
+
+    def flush(self):
+        out, self.held = self.held, b""
+        return out
+
+class TermStream:
+    """one browser tab's live view of a pane: a private tmux session grouped with the project's (so the tab picks its
+    own window without moving the PC's view), attached with ignore-size from a pty whose size follows the window (the
+    agent is never resized by the browser). Bytes out, bytes in, no process per key."""
+    def __init__(self, project, pid):
+        self.p, self.pid = project, pid
+        self.conf = core.load_projects().get(project, {})
+        self.view = f"{core.WEB_VIEW_PREFIX}{os.getpid()}-{threading.get_ident()}-{int(time.time() * 1000) % 10**8}"
+        self.master = None; self.proc = None; self.size = (0, 0); self.armed = False
+        self.redact = Redactor([core.secret_get(project, s) or "" for s in core.secret_names(project)])
+
+    def window(self):
+        """(window id, width, height) of the pane's window, or None when the pane is gone"""
+        r = core.run_tmux(self.p, "display-message", "-p", "-t", self.pid, "#{pane_id} #{window_id} #{window_width} #{window_height}")
+        f = r.stdout.split()
+        if r.returncode != 0 or len(f) < 4 or f[0] != self.pid or not (f[2].isdigit() and f[3].isdigit()): return None
+        return f[1], int(f[2]), int(f[3])
+
+    def _client_argv(self):
+        a = ["-u", "attach-session", "-f", "ignore-size", "-t", f"={self.view}"]
+        if self.conf.get("host"):                                        # a remote project: the same, over ssh -t
+            return ["ssh", "-t", "-q", "-o", "ControlMaster=auto", "-o", f"ControlPath={core.CM}/cm-%C", "-o", "ControlPersist=120",
+                    "-o", "BatchMode=yes", self.conf["host"], core._q(core._remote_tmux(self.conf) + a)]
+        return core.TMUX + a
+
+    def open(self):
+        import fcntl, termios
+        win = self.window()
+        if not win: raise ValueError("that agent is not open anymore")
+        wid, w, h = win
+        r = core.run_tmux(self.p, "new-session", "-d", "-s", self.view, "-t", core.sess_t(self.p))
+        if r.returncode != 0: raise RuntimeError(r.stderr.strip() or "tmux refused the viewer session")
+        for opt in (("status", "off"), ("mouse", "off")): core.run_tmux(self.p, "set-option", "-t", self.view, *opt)
+        core.run_tmux(self.p, "select-window", "-t", f"={self.view}:{wid}")
+        self.master, slave = os.openpty()
+        self.size = (w, h); fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, 0, 0))
+        env = {**os.environ, "TERM": "xterm-256color"}; env.pop("TMUX", None); env.pop("TMUX_PANE", None)
+        try:
+            self.proc = subprocess.Popen([sys.executable, "-c", _CTTY, *self._client_argv()], stdin=slave, stdout=slave,
+                                         stderr=slave, start_new_session=True, close_fds=True, env=env)
+        finally:
+            os.close(slave)
+        return w, h
+
+    def resize(self, w, h):
+        import fcntl, termios
+        if (w, h) == self.size or w < 2 or h < 2: return False
+        self.size = (w, h)
+        try: fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, 0, 0))
+        except OSError: return False
+        return True
+
+    def write(self, data):
+        while data:
+            n = os.write(self.master, data); data = data[n:]
+
+    def pump(self, out, alive):
+        """read the pty until the client exits; out(bytes) gets each batch wrapped in DEC 2026 markers"""
+        import select
+        buf = bytearray(); first = 0.0
+        def flush():
+            nonlocal buf
+            if buf: out(SYNC_ON + bytes(buf) + SYNC_OFF); buf = bytearray()
+        while alive():
+            now = time.monotonic()
+            if buf: wait = max(0.0, first + TERM_BATCH_S - now)
+            elif self.redact.held: wait = TERM_HOLD_S
+            else: wait = 0.5
+            try: ready = select.select([self.master], [], [], wait)[0]
+            except (OSError, ValueError): break
+            if ready:
+                try: data = os.read(self.master, 65536)
+                except OSError: data = b""
+                if not data: break                                       # EIO: the tmux client is gone
+                if not self.armed:                                       # attached: the viewer dies with its client
+                    self.armed = True; core.run_tmux(self.p, "set-option", "-t", self.view, "destroy-unattached", "on")
+                data = self.redact.feed(data)
+                if data:
+                    if not buf: first = time.monotonic()
+                    buf += data
+            elif not buf and self.redact.held:
+                buf += self.redact.flush(); first = 0.0
+            if buf and (len(buf) >= TERM_FLUSH_BYTES or time.monotonic() - first >= TERM_BATCH_S): flush()
+        buf += self.redact.flush(); flush()
+
+    def close(self, pump=None):
+        if self.proc and self.proc.poll() is None:
+            try: os.killpg(self.proc.pid, 15)
+            except OSError: pass
+            try: self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                try: os.killpg(self.proc.pid, 9)
+                except OSError: pass
+                self.proc.wait()
+        if pump: pump.join(timeout=3)                                    # it sees EIO and stops before the fd closes
+        if self.master is not None:
+            try: os.close(self.master)
+            except OSError: pass
+            self.master = None
+        core.run_tmux(self.p, "kill-session", "-t", f"={self.view}")
 
 
 # ---------------------------------------------------------------- HTTP
@@ -492,9 +628,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: return self._send(500, {"error": str(e)[:300]})
 
     def _terminal(self, q):
-        """WebSocket: push the pane's screen (colors + cursor) when it changes; type every byte the browser sends.
-        It mirrors tmux and never attaches a client, so the layout seen on the PC never changes. The login is checked
-        fresh on connect and again every minute; a page from another site can't open it (Origin must be this host)."""
+        """WebSocket: a live tmux client of the pane's window on a pty (TermStream). Server -> browser: binary frames
+        of raw terminal bytes (batched, DEC 2026 wrapped) and JSON {t: hello|size|ia|pong|gone|login}. Browser ->
+        server: {t:"in", d, seq, cid} typed straight into the pty and ACKed ({t:"ia", seq}; a re-sent seq is never
+        typed twice), {t:"ping"}, {t:"resize"} (re-syncs to the window: the browser never resizes the agent).
+        The login is checked fresh on connect and again every minute; a page from another site can't open it (Origin
+        must be this host)."""
         if not self._auth(True, cached=False): return
         origin = self.headers.get("Origin", ""); host = self.headers.get("Host", "")
         if (origin or not self.no_auth) and urlsplit(origin).netloc != host:
@@ -505,13 +644,25 @@ class Handler(BaseHTTPRequestHandler):
         key = self.headers.get("Sec-WebSocket-Key", "")
         if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
             return self._send(400, {"error": "WebSocket upgrade expected"})
-        self.send_response(101); self.send_header("Upgrade", "websocket"); self.send_header("Connection", "Upgrade")
-        self.send_header("Sec-WebSocket-Accept", ws_accept(key)); self.end_headers(); self.wfile.flush()
-        self.close_connection = True
-        lock = threading.Lock(); alive = [True]; wake = threading.Event()
+        ts = TermStream(p, pid)
+        try: w, h = ts.open()
+        except ValueError as e: ts.close(); return self._send(400, {"error": str(e)})
+        except (OSError, RuntimeError) as e: ts.close(); return self._send(500, {"error": str(e)[:300]})
+        lock = threading.Lock(); alive = [True]; wake = threading.Event(); pump = None
         def send(obj, op=1):
             data = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode()
             with lock: self.wfile.write(_ws_frame(data, op)); self.wfile.flush()
+        def stop(): alive[0] = False; wake.set()
+        def on_msg(msg):
+            t = msg.get("t")
+            if t == "ping": send({"t": "pong"}); return
+            if t == "resize": wake.set(); return                              # re-sync to the window at once
+            if t != "in" or not isinstance(msg.get("d"), str): return
+            seq, cid = msg.get("seq"), msg.get("cid")
+            tracked = (isinstance(seq, int) and not isinstance(seq, bool) and seq > 0
+                       and isinstance(cid, str) and re.fullmatch(r"[\w-]{4,64}", cid) is not None)
+            if (not tracked or input_once(cid, seq)) and msg["d"]: ts.write(msg["d"].encode("utf-8")[:TERM_MAX_IN])
+            if tracked: send({"t": "ia", "seq": seq})
         def reader():
             try:
                 while alive[0]:
@@ -522,31 +673,36 @@ class Handler(BaseHTTPRequestHandler):
                     if op not in (1, 2): continue
                     try: msg = json.loads(data)
                     except ValueError: continue
-                    if isinstance(msg, dict) and msg.get("t") == "in" and isinstance(msg.get("d"), str) and msg["d"]:
-                        raw = msg["d"].encode("utf-8")[:4096]
-                        core.run_tmux(p, "send-keys", "-t", pid, "-H", *[f"{c:02x}" for c in raw])
-                        wake.set()
+                    if isinstance(msg, dict): on_msg(msg)
             except (OSError, ValueError): pass
-            alive[0] = False; wake.set()
-        threading.Thread(target=reader, daemon=True).start()
-        last = None; idle = 0; checked = time.time()
+            stop()
+        def pumper():
+            try: ts.pump(lambda b: send(b, 2), lambda: alive[0])
+            except OSError: pass
+            stop()
         try:
+            self.send_response(101); self.send_header("Upgrade", "websocket"); self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", ws_accept(key)); self.end_headers(); self.wfile.flush()
+            self.close_connection = True
+            send({"t": "hello", "w": w, "h": h})
+            threading.Thread(target=reader, daemon=True).start()
+            pump = threading.Thread(target=pumper, daemon=True); pump.start()
+            checked = time.time()
             while alive[0]:
+                wake.wait(TERM_SIZE_S); wake.clear()
+                if not alive[0]: continue                                     # -> the else below
                 if not self.no_auth and time.time() - checked > TERM_RECHECK_S:
                     checked = time.time()
                     if check_session(self.headers.get("Cookie", ""), self.cfg) != "ok": send({"t": "login"}); break
-                head, scr = pane_screen(p, pid)
-                if head is None: send({"t": "gone"}); break
-                cur = (scr, head["cx"], head["cy"], head["w"], head["h"], head["cursor"])
-                if cur != last:
-                    send({"t": "screen", **head, "data": scr}); last = cur; idle = 0
-                else:
-                    idle += 1
-                    if idle % 150 == 0: send({"t": "ping"})                    # keeps proxies from closing a quiet socket
-                wake.wait(TERM_TICK); wake.clear()
+                win = ts.window()
+                if win is None: send({"t": "gone"}); break
+                if ts.resize(win[1], win[2]): send({"t": "size", "w": win[1], "h": win[2]})
+            else:
+                if not pump.is_alive() and ts.window() is None: send({"t": "gone"})   # the session itself was closed
             send(b"", 8)
         except OSError: pass
-        alive[0] = False
+        finally:
+            stop(); ts.close(pump)
 
     def do_POST(self):
         path, _ = self._path()
