@@ -12,7 +12,8 @@
   raidpoint mcp                  stdio MCP server (list_agents, spawn_agent, send_message, ...)
   raidpoint mem add|search|recent|reindex|backfill ...
   raidpoint web [--port N] [--no-auth] | service install   the web panel / PWA for the phone (Satela Google login; see raidpoint/web.py)
-  raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
+  raidpoint dictate [--en]        dictation on this PC: 1st call records, 2nd types the text where the cursor is (any app, ssh too)
+ raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
   raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
   raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
   raidpoint hub serve | token | service install   crew tools for Luna over HTTP (Docker bridge only, Bearer token)
@@ -1038,6 +1039,9 @@ def main():
     elif c == "tui":
         from raidpoint import tui
         tui.launch()
+    elif c == "dictate":                     # toggle: record / transcribe and type where the cursor is (works over ssh)
+        from raidpoint import dictate
+        dictate.toggle("en-US" if "--en" in a else "pt-BR")
     elif c == "hub":
         from raidpoint import hub
         hub.main(a[1:])
