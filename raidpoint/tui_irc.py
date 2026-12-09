@@ -21,6 +21,7 @@ NICK_COLORS = ["#f5c2e7", "#cba6f7", "#89b4fa", "#94e2d5", "#a6e3a1", "#f9e2af",
 SPECIAL = {crew.GENERAL, crew.DEPLOY, crew.TASKS}
 HELP = crew.CHAT_HELP + """
   /term              every terminal of this channel (same as F2)
+  /clear             empty this channel's window (the history is kept)
 
 keys:
   F2                 terminals: leaders, workers, any agent — Enter opens it live
@@ -74,7 +75,8 @@ class Raid(App):
     #topic { height: 1; background: #1e1e2e; color: #bac2de; padding: 0 1; }
     #banner { height: 1; background: #f9e2af; color: #11111b; text-style: bold; padding: 0 1; display: none; }
     #banner.show { display: block; }
-    #log { height: 1fr; background: #11111b; border: none; padding: 0 1; scrollbar-size-vertical: 1; }
+    #log { height: 1fr; background: #11111b; border: none; padding: 0 1 1 1; scrollbar-size-vertical: 1; }
+    #gap { height: 1; background: #11111b; }
     #board { height: 1fr; background: #11111b; display: none; }
     #input { dock: bottom; height: 1; border: none; padding: 0 1; background: #1e1e2e; color: #cdd6f4; }
     #input:focus { background: #313244; }
@@ -98,8 +100,12 @@ class Raid(App):
         Binding("ctrl+a", "approvals", "approvals", show=False, priority=True),
     ]
 
+    CLEARED = core.DATA / "tui-cleared.json"                    # {channel: time}: /clear hides older lines in this TUI only
+
     def __init__(self):
         super().__init__()
+        try: self._cleared = __import__("json").loads(self.CLEARED.read_text())
+        except Exception: self._cleared = {}
         self.channel = crew.GENERAL; self.channels = []; self._seen = {}; self._last = {}
         self._people = []; self._painted = 0; self._seq = 0; self.d = {"panes": []}; self._chan_sig = None
 
@@ -112,6 +118,7 @@ class Raid(App):
                 yield Static(id="banner")
                 yield RichLog(id="log", wrap=True, markup=False, auto_scroll=True, min_width=20)
                 yield DataTable(id="board", cursor_type="row", zebra_stripes=True)
+                yield Static(id="gap")
                 yield Input(id="input", placeholder="message · @alias wakes a leader · /help")
             yield ListView(id="people")
         yield Footer()
@@ -170,7 +177,7 @@ class Raid(App):
             bits.append(f"leader {awake.get(ch) or 'not set up (write here to start it)'}")
             if p.get("satela_app"): bits.append(f"app {p['satela_app']}")
             topic = " · ".join(bits)
-        new = core.team_read(ch, since=self._last.get(ch, 0), limit=400) if ch != crew.TASKS else []
+        new = core.team_read(ch, since=max(self._last.get(ch, 0), self._cleared.get(ch, 0)), limit=400) if ch != crew.TASKS else []
         board = crew.all_tasks() if ch == crew.TASKS else []
         reqs = len(core.pending_requests()) + len(crew.privileges("pending"))
         self.call_from_thread(self._apply, seq, ch, chans, unread, awake, people, new, board, topic, reqs, panes)
@@ -261,6 +268,13 @@ class Raid(App):
 
     def action_help(self): self.push_screen(Reader("help", HELP, end=False))
 
+    def clear_channel(self):
+        """/clear: empty this channel's window (only here; the channel keeps its history for agents and other clients)"""
+        self._cleared[self.channel] = time.time(); self._last[self.channel] = time.time()
+        try: core.write_json_atomic(self.CLEARED, self._cleared)
+        except OSError: pass
+        self.query_one("#log", RichLog).clear(); self.notify(f"#{crew.channel_name(self.channel)} cleared (history kept)")
+
     # ---------------- sending
     @on(Input.Submitted, "#input")
     def send(self, e):
@@ -269,6 +283,7 @@ class Raid(App):
         if t in ("/quit", "/exit"): return self.exit()
         if t == "/help": return self.action_help()
         if t in ("/term", "/terminals", "/workers", "/agents"): return self.action_terminals()
+        if t == "/clear": return self.clear_channel()
         self._send(self.channel, t)
 
     @work(thread=True, group="send")

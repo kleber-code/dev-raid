@@ -21,9 +21,10 @@ class Crew(unittest.TestCase):
             d = self.tmp / sub; d.mkdir(); setattr(core, k, d)
         core.LIVE = self.tmp / "live.json"; core.EVENTS = self.tmp / "ev.jsonl"
         crew.LOCKS = self.tmp / "locks.json"; crew.ROSTER = self.tmp / "crew.json"
-        cd = (crew.CREWDIR, crew.PRIV, crew.NODE_DIR, crew.NODES); crew.CREWDIR = self.tmp / "crew"; crew.NODES = crew.CREWDIR / "nodes.json"
+        cd = (crew.CREWDIR, crew.PRIV, crew.NODE_DIR, crew.NODES, crew.REVIEWS); crew.CREWDIR = self.tmp / "crew"; crew.NODES = crew.CREWDIR / "nodes.json"
+        crew.REVIEWS = crew.CREWDIR / "reviews.json"
         crew.PRIV = crew.CREWDIR / "privileges.json"; crew.NODE_DIR = self.tmp / "node"
-        self.addCleanup(lambda: (setattr(crew, "CREWDIR", cd[0]), setattr(crew, "PRIV", cd[1]), setattr(crew, "NODE_DIR", cd[2]), setattr(crew, "NODES", cd[3])))
+        self.addCleanup(lambda: (setattr(crew, "CREWDIR", cd[0]), setattr(crew, "PRIV", cd[1]), setattr(crew, "NODE_DIR", cd[2]), setattr(crew, "NODES", cd[3]), setattr(crew, "REVIEWS", cd[4])))
         self.conf = {"crew": {"leader": ["cmd:cat", "cmd:sleep 300"], "worker": ["cmd:cat"], "thinker": ["cmd:false", "cmd:echo"]}}
         core.load_config = lambda: self.conf
         self.dir = str(self.tmp / "w"); os.mkdir(self.dir)
@@ -318,6 +319,24 @@ class Crew(unittest.TestCase):
         token = core.CALLER.set("suna")
         try: self.assertFalse(crew.is_human())                                      # the hub can never /allow
         finally: core.CALLER.reset(token)
+
+    def test_suna_reviews_tasks_marked_done(self):
+        from raidpoint import orchestrator
+        crew.set_alias("scm", "demo"); self.conf["crew"]["master"] = "orchestrator"
+        sent = []
+        class FakeSuna:
+            def send(self, text, on_delta=None):
+                sent.append(text); return "Not finished: @scm the mobile layout still overflows, fix it."
+        old = orchestrator.get_provider; orchestrator.get_provider = lambda *a, **k: FakeSuna()
+        self.addCleanup(setattr, orchestrator, "get_provider", old)
+        t = core.task_add("demo", "fix the mobile login", "human")
+        core.task_finish("demo", t["id"], "Lead", "done", "fixed, branch agent/login-1")           # queued, not blocking
+        self.assertEqual(sent, [])
+        did = crew.process_reviews()
+        self.assertTrue(did and "woke @scm" in did[0], did)
+        self.assertIn("REVIEW", sent[0]); self.assertIn("fix the mobile login", sent[0])
+        self.assertTrue(any("overflows" in i["text"] for i in crew.inbox("demo")))                 # the leader hears what to fix
+        self.assertEqual(crew.process_reviews(), [])                                               # once
 
 if __name__ == "__main__":
     unittest.main()

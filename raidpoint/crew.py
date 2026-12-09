@@ -736,6 +736,35 @@ def master_briefing():
     return ("(/dev/raid crew — you are the master. To give a project's leader work, write a line starting with its @alias "
             "and the instruction; it is woken with your message. Leaders: " + "; ".join(rows) + pcs + ")")
 
+# ---------------------------------------------------------------- Suna reviews finished tasks
+REVIEWS = CREWDIR / "reviews.json"
+
+def queue_review(project, task, who=""):
+    """a task was marked done: queue it for the master's review (the supervisor sends it; nothing blocks the caller)"""
+    if not cfg().get("master") or cfg().get("review", True) is False: return
+    try: items = json.loads(REVIEWS.read_text())
+    except Exception: items = []
+    items.append({"project": project, "id": task.get("id"), "title": task.get("title", ""), "result": task.get("result", ""),
+                  "by": who or task.get("owner") or "", "ts": time.time(), "status": "queued"})
+    CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(REVIEWS, items[-200:])
+
+def process_reviews(limit=2):
+    """send queued reviews to Suna (a few per supervisor pass); her @alias lines wake the leader with what to fix"""
+    try: items = json.loads(REVIEWS.read_text())
+    except Exception: return []
+    did = []
+    for r in [i for i in items if i["status"] == "queued"][:limit]:
+        a = alias_of(r["project"])
+        msg = (f"REVIEW: the task \"{r['title']}\" of @{a} ({r['project']}) was marked done by {r['by'] or 'its leader'}. "
+               f"Result given: {r['result'] or '(none)'}. Check whether it is really finished (look at the channel and the "
+               f"worker results with your raid tools). If something is missing or wrong, write a line \"@{a} <what to fix>\"; "
+               "if it is fine, say so in one line.")
+        r["status"] = "sent"; r["sent_at"] = time.time()
+        core.write_json_atomic(REVIEWS, items)
+        did.append(f"review {r['id']} @{a}: {ask_master(msg, 'crew')}")
+    return did
+
+
 # ---------------------------------------------------------------- privileged workers on the PC (behind /allow)
 PRIV = CREWDIR / "privileges.json"
 PRIV_STATES = ("pending", "allowed", "denied", "running", "done")

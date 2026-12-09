@@ -79,6 +79,18 @@ class IRC(unittest.TestCase):
             self.assertTrue(await self.until(pilot, lambda: any(p[0] == crew.LEADER and p[2] for p in app._people)))   # in people
         self.run_app(steps)
 
+    def test_clear_empties_the_window_only(self):
+        async def steps(app, pilot):
+            self.assertTrue(await self.until(pilot, lambda: "good morning from Suna" in self.log_text(app)))
+            await pilot.press(*"/clear", "enter"); await pilot.pause(0.5)
+            self.assertEqual(self.log_text(app).strip(), "")
+            app.reload(); await pilot.pause(1.0)
+            self.assertNotIn("good morning from Suna", self.log_text(app))                  # stays cleared
+            self.assertTrue(core.team_read(crew.GENERAL))                                     # history kept
+            core.team_post(crew.GENERAL, "suna", "human", "a new line")
+            self.assertTrue(await self.until(pilot, lambda: "a new line" in self.log_text(app)))
+        self.run_app(steps)
+
     def test_tasks_board_for_every_project_with_tags(self):
         async def steps(app, pilot):
             await pilot.press(*"/task @al write the docs", "enter")                 # from #main, tagged by alias

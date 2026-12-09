@@ -465,6 +465,9 @@ def cmd_crew(a):
             for p in core.load_projects():
                 if crew.enabled(p):
                     for line in crew.supervise(p): print(time.strftime("%H:%M:%S"), f"#{p}:", line, flush=True)
+            try:
+                for line in crew.process_reviews(): print(time.strftime("%H:%M:%S"), "review:", line, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "review:", e, flush=True)
             if n % 2 == 0 and any(isinstance(v, dict) and v.get("satela_app") for v in core.load_projects().values()):
                 try:                                              # #deploy: every release of every linked app (~1/min)
                     for line in satela.watch_tick(): print(time.strftime("%H:%M:%S"), "deploy:", line, flush=True)
