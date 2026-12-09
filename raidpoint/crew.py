@@ -53,6 +53,14 @@ def yolo():
 def provider(link):
     return link.split(":", 1)[0]
 
+def _auto(fn, *a, default=None):
+    """a phase-3 hook into raidpoint/autonomy.py (plan-saving autonomy); it never breaks the crew"""
+    try:
+        from . import autonomy
+        return getattr(autonomy, fn)(*a)
+    except Exception as e:
+        core.log_event({"event": "AutonomyError", "fn": fn, "error": str(e)[:200]}); return default
+
 
 # ---------------------------------------------------------------- the rail of locks
 def locks():
@@ -170,7 +178,8 @@ CHANNEL_STYLE = ("Channel style: short, in the language of the message, NEVER la
                  "`STATUS working|idle`), then `DID: <=2 lines`, `NEXT: <1 line or ->`, `NEED: <decision/info or ->`, "
                  "`REF: <branch/PR/file>`. Short replies: `ACK` (nothing needed back), `WILCO <task>`, `UNABLE <reason>`, "
                  "`SAY AGAIN <what>`. Never answer an ACK. To Kleber: first line `[alias] DONE|BLOCKED|NEED-DECISION: <one "
-                 "line>`, then at most 3 short lines (what changed, risk), then `ASK: <yes/no question or none>`.")
+                 "line>`, then at most 3 short lines (what changed, risk), then `ASK: <yes/no question or none>`. No update: when "
+                 "nothing is new and nothing needs Kleber, answer exactly `HEARTBEAT_OK` (it is logged, not posted).")
 
 def _has_conversation(project, link):
     """is there a Claude Code conversation to --continue in this project's folder? (the CLI says "No conversation found
@@ -236,10 +245,10 @@ def ensure_leader(project, handover="", messages=None):
         blank = next((x["id"] for x in core.list_panes(project)), None)     # the shell tmux opens with the session
     panes = {x["title"]: x for x in core.list_panes(project)}
     if LEADER in panes and not handover: return ""
+    link = pick("leader")
+    if not link: return "no model available for the leader (every link is locked)"   # the old one stays (auto-resume)
     if LEADER in panes:                                                 # handover: close the old one first
         core.run_tmux(project, "kill-pane", "-t", panes[LEADER]["id"])
-    link = pick("leader")
-    if not link: return "no model available for the leader (every link is locked)"
     info = roster().get(project, {}).get(LEADER, {})
     fresh_h = float(cfg().get("leader_fresh_hours") or 24)
     resume = (bool(info) and info.get("link") == link and not handover        # same model: resume its conversation...
@@ -324,6 +333,7 @@ def finish_worker(project, name, status, summary="", exit_reason=None, kill=True
     rs = results(project); rs.append(r); core.write_json_atomic(d / "results.json", rs[-300:])        # written first
     rost = roster(); rost.get(project, {}).pop(name, None); _save(rost)
     if pn and kill: core.run_tmux(project, "kill-pane", "-t", pn["id"])
+    if status == "completed": _auto("queue_finish_check", project, r, info)    # a cheap check that it is really done
     _deliver_results(project)
     return r
 
@@ -498,6 +508,8 @@ def relay_reply(project, text, source=""):
     text = (text or "").strip()
     st = _state(project); turn = st.get("turn") or {}
     if not text or turn.get("relayed"): return ""
+    _auto("on_leader_turn", project, text, turn)                    # memory review every N turns, finish check on DONE
+    quiet = bool(_auto("is_no_update", text))                       # HEARTBEAT_OK / ACK: logged here, not on #main
     since = turn.get("since", 0)
     spoke = any(m["from"] == LEADER and m.get("kind") != "reply" for m in core.team_read(project, since=since, limit=50))
     spoke = spoke or any(m["from"] == f"@{alias_of(project)}" and m.get("kind") != "reply"      # it already wrote to Luna
@@ -508,12 +520,12 @@ def relay_reply(project, text, source=""):
         text = ("…" + text[-3500:]) if source in ("", "screen") else (text[:3500] + "…")
     core.team_post(project, LEADER, "all", text, kind="reply")
     me = f"@{alias_of(project)}"
-    if turn.get("from_suna"):
+    if turn.get("from_suna") and not quiet:
         core.team_post(GENERAL, me, MASTER, text, kind="reply")
         to_master(project, text, post=False)                       # Luna READS it (before, it only landed on #main)
     for a in turn.get("askers", []):                                # another leader asked: its answer wakes the asker
         other = project_of(a) if a.startswith("@") else None
-        if other and other != project and hop_ok(me, a): wake(other, me, f"(answer to you) {text}")
+        if other and other != project and not quiet and hop_ok(me, a): wake(other, me, f"(answer to you) {text}")
     turn["relayed"] = True; st["turn"] = turn; _save_state(project, st)
     return f"relayed ({source or 'screen'})"
 
@@ -603,6 +615,7 @@ def sleep_if_idle(project, idle_s=None):
     if inbox(project, "queued"): return ""
     if any(m.get("role") == "worker" and m["state"] != "gone" for m in members(project)): return ""
     if _idle_for(project, pn["id"]) < limit: return ""
+    _auto("queue_memory_review", project, "sleep")                     # a cheap pass over its conversation: memories, HANDOVER
     core.run_tmux(project, "kill-pane", "-t", pn["id"])
     core.team_post(project, "crew", "all", f"@{alias_of(project)} is sleeping (idle). Mention it to wake it up.", kind="crew")
     return "leader asleep"
@@ -662,7 +675,8 @@ def supervise(project):
             _PROBED[key] = time.time()
             did.append(f"{m['name']}: '{hit}' on screen but {m.get('link')} still answers — not locked"); continue
         prov = provider(m.get("link", ""))
-        lock(prov, DEFAULT_LOCK_S, f"{m['name']} saw: {hit}")
+        secs = _auto("on_limit", project, m, core.pane_text(project, m["pane"], 40)) or DEFAULT_LOCK_S   # until its reset
+        lock(prov, secs, f"{m['name']} saw: {hit}")
         did.append(f"{prov} locked ({m['name']}: {hit})")
         if m.get("role") == "leader":
             try: did.append(ensure_leader(project, handover=f"The previous leader ran out of quota on {m.get('link')}. "
@@ -834,6 +848,8 @@ def ask_master(text, who=core.HUMAN):
         reply = orchestrator.get_provider().send(f"[{who} in #main] {text}{brief}")
     except Exception as e:
         return f"Luna did not answer: {str(e)[:160]}"
+    if who == "crew" and _auto("is_no_update", reply):                # an automatic round with nothing new: logged only
+        core.log_event({"event": "MasterQuiet", "text": (reply or "")[:300]}); return "Luna: nothing new (HEARTBEAT_OK)"
     core.team_post(GENERAL, MASTER, who, reply, kind="master")
     # without her own tools (briefing mode) a line STARTING with @alias is an order to that leader; with the hub tools she
     # wakes leaders herself (raid_wake), so a mention inside her answer is just a mention, never a wake-up
@@ -955,6 +971,8 @@ def to_master(project, text, frm=None, post=True):
     answer goes back to that leader"""
     frm = frm or f"@{alias_of(project)}"
     if not (text or "").strip(): raise ValueError("empty message")
+    if _auto("is_no_update", text):                                   # HEARTBEAT_OK / ACK to Luna: nothing to post or answer
+        core.log_event({"event": "MasterQuiet", "from": frm, "text": text[:300]}); return "nothing new: logged, not posted"
     if post: core.team_post(GENERAL, frm, MASTER, text)
     if not cfg().get("master"): return "posted on #main (Luna is not connected)"
     try: items = json.loads(_master_file().read_text())
@@ -987,7 +1005,7 @@ def process_master(limit=3):
             did.append(f"{it['from']} -> luna: {str(e)[:120]}"); break
         reply = _for_agents(reply)
         first = (reply.splitlines() or [""])[0].lower().strip(" .!")
-        if not reply or first in {q.strip(" .!") for q in QUIET}:   # "ok" first: anything after it belongs to another talk
+        if not reply or first in {q.strip(" .!") for q in QUIET} or _auto("is_no_update", reply):   # "ok" first: anything after it belongs to another talk
             did.append(f"{it['from']} -> luna: ok"); continue
         core.team_post(GENERAL, MASTER, it["from"], reply, kind="master")
         if hop_ok(MASTER, it["from"]): wake(it["project"], MASTER, reply); did.append(f"{it['from']} -> luna -> back to {it['from']}")
@@ -1002,7 +1020,8 @@ PATROL_MSG = ("HEARTBEAT ROUND (automatic, every {h}h). Our goal is to make mone
               "wake it to continue them; no open task -> wake it with ONE concrete improvement to look for in its project "
               "(refactor, screens without a common pattern, a slow or unsafe API, missing tests, security), to be done on a "
               "branch with a PR. Ask how things are going when a leader worked recently. At most {n} wake-ups in this round, "
-              "the projects that matter most for the business first. Then tell Kleber in 3-6 lines what you started.")
+              "the projects that matter most for the business first. Then tell Kleber in 3-6 lines what you started. If nothing "
+              "needs Kleber, answer exactly HEARTBEAT_OK (no_update: it is logged, not posted).")
 
 def usage_too_high():
     """Kleber codes on the same Claude plan usage (5h / 7 days): autonomous work stops above [crew] max_5h (80%) or
@@ -1030,6 +1049,7 @@ def patrol(now=None):
     if now - last < h * 3600: return ""
     busy = usage_too_high()
     if busy: return ""                                                # Kleber's plan usage comes first: no self-started work
+    if _auto("before_patrol", now, h): return ""                      # a cheap check found nothing worth a model call
 
     CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_patrol_file(), {"last": now})
     return ask_master(PATROL_MSG.format(h=int(h) if h == int(h) else h, n=int(c.get("patrol_wakes") or 3)), "crew")
