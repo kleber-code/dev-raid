@@ -1,0 +1,88 @@
+"""The terminal app (Textual), driven headless like a person: keys, dialogs, tables. Private tmux socket and data folder.
+Skipped when Textual is not installed (it lives in ~/.raid_point/tui-venv; run: ~/.raid_point/tui-venv/bin/python -m unittest tests.test_tui)."""
+import asyncio, os, shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from raidpoint import core   # noqa: E402
+
+try:
+    import textual  # noqa: F401
+    from raidpoint import tui_app
+except ModuleNotFoundError:
+    tui_app = None
+
+
+@unittest.skipIf(tui_app is None or not shutil.which("tmux"), "needs Textual and tmux")
+class TUI(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="devraid-tui-"))
+        names = ("TMUX", "PROJ", "CFG", "DATA", "TEAMDIR", "TASKDIR", "LIVE", "EVENTS", "REQDIR", "MEMDIR", "BRIEFING_DIR", "PLAN_FILE")
+        saved = {k: getattr(core, k) for k in names}
+        self.addCleanup(lambda: [setattr(core, k, v) for k, v in saved.items()])
+        core.TMUX = ["tmux", "-L", f"devraid-test-tui-{os.getpid()}", "-f", "/dev/null"]
+        core.PROJ = self.tmp / "projects.json"; core.CFG = self.tmp; core.DATA = self.tmp
+        for k, sub in (("TEAMDIR", "team"), ("TASKDIR", "tasks"), ("REQDIR", "req"), ("MEMDIR", "memory"), ("BRIEFING_DIR", "briefing")):
+            d = self.tmp / sub; d.mkdir(); setattr(core, k, d)
+        core.LIVE = self.tmp / "live.json"; core.EVENTS = self.tmp / "ev.jsonl"; core.PLAN_FILE = self.tmp / "plan.json"
+        (self.tmp / ".raid-presets-added").touch(); (self.tmp / ".opencode-replaces-aider").touch()
+        core.save_agents([{"name": "Sleeper", "cmd": "sleep 300"}, {"name": "Shell", "cmd": ""}])
+        self.dir = str(self.tmp / "work"); os.mkdir(self.dir)
+        core.update_projects(lambda db: (db.__setitem__("alpha", {"dir": self.dir}), db.__setitem__("beta", {"dir": self.dir})))
+        subprocess.run(core.TMUX + ["new-session", "-d", "-s", core.sess("alpha"), "-c", self.dir, "sleep 300"], check=True)
+        self.addCleanup(lambda: subprocess.run(core.TMUX + ["kill-server"], capture_output=True))
+        core.team_post("alpha", "Bob", "human", "finished the login fix")
+
+    def run_app(self, steps):
+        async def go():
+            app = tui_app.Raid()
+            async with app.run_test(size=(120, 36)) as pilot:
+                await pilot.pause(0.6)
+                await steps(app, pilot)
+        asyncio.run(go())
+
+    def test_projects_tabs_tasks_and_team(self):
+        async def steps(app, pilot):
+            self.assertEqual(app.proj, "alpha")
+            self.assertEqual(app.query_one("#agents-t").row_count, 1)                 # the running pane
+            await pilot.press("2"); self.assertEqual(app.tab_id(), "tasks")
+            self.assertFalse(app.check_action("new_agent", ())); self.assertTrue(app.check_action("add_task", ()))
+            await pilot.press("a"); await pilot.pause()
+            await pilot.press(*"fix the mobile login"); await pilot.press("enter"); await pilot.pause(0.5)
+            self.assertEqual([t["title"] for t in core.task_list("alpha")], ["fix the mobile login"])
+            self.assertEqual(app.query_one("#tasks-t").row_count, 1)
+            await pilot.press("3"); await pilot.pause(); self.assertEqual(app.tab_id(), "team")
+            log = "\n".join(str(l.text) for l in app.query_one("#teamlog").lines)
+            self.assertIn("finished the login fix", log)
+            await pilot.press("i"); await pilot.press(*"good job"); await pilot.press("enter"); await pilot.pause()
+            self.assertEqual(core.team_read("alpha")[-1]["text"], "good job")
+            await pilot.press("4"); await pilot.pause()
+            self.assertIn("not linked", str(app.query_one("#empty-deploys").render()))
+        self.run_app(steps)
+
+    def test_switch_project_start_it_and_open_an_agent(self):
+        async def steps(app, pilot):
+            app.query_one("#projects").focus(); await pilot.press("down"); await pilot.pause(0.5)
+            self.assertEqual(app.proj, "beta"); self.assertFalse(app.d["on"])
+            app.query_one("#agents-t").focus()
+            await pilot.press("n"); await pilot.pause(); await pilot.press("enter"); await pilot.pause()   # Sleeper
+            await pilot.press("enter"); await pilot.pause()                                               # no first task
+            await pilot.pause(1.0)
+            self.assertTrue(app.d["on"]); self.assertIn("Sleeper", [p["title"] for p in app.d["panes"]])
+        self.run_app(steps)
+
+    def test_approvals_banner_and_answer(self):
+        import json, uuid
+        rid = uuid.uuid4().hex[:10]
+        (core.REQDIR / f"{rid}.json").write_text(json.dumps({"id": rid, "kind": "send", "project": "alpha", "detail": "run tests",
+                                                             "status": "pending", "ts": __import__("time").time()}))
+        async def steps(app, pilot):
+            self.assertTrue(app.query_one("#banner").has_class("show"))
+            await pilot.press("A"); await pilot.pause(); await pilot.press("down"); await pilot.press("enter"); await pilot.pause()
+            self.assertEqual(json.loads((core.REQDIR / f"{rid}.json").read_text())["status"], "approved")
+        self.run_app(steps)
+
+
+if __name__ == "__main__":
+    unittest.main()

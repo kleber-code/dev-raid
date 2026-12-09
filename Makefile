@@ -21,6 +21,19 @@ install:
 	sed 's|@BIN@|$(PREFIX)/bin|' desktop/br.com.satela.DevRaid.desktop > $(SHAREDIR)/applications/br.com.satela.DevRaid.desktop
 	sed 's|@BIN@|$(PREFIX)/bin|' desktop/br.com.satela.DevRaid.Here.desktop > $(SHAREDIR)/applications/br.com.satela.DevRaid.Here.desktop
 	chmod 644 $(SHAREDIR)/applications/br.com.satela.DevRaid.desktop $(SHAREDIR)/applications/br.com.satela.DevRaid.Here.desktop
+	@# "terminal here" lists inode/directory only to show up in "Open with"; never let it become the
+	@# folder opener: with no default set, pin the first real file manager found
+	@if command -v xdg-mime >/dev/null 2>&1; then \
+	  cur="$$(xdg-mime query default inode/directory 2>/dev/null)"; \
+	  if [ -z "$$cur" ] || [ "$$cur" = br.com.satela.DevRaid.Here.desktop ]; then \
+	    for fm in org.gnome.Nautilus thunar org.kde.dolphin nemo pcmanfm-qt pcmanfm caja; do \
+	      for d in $${XDG_DATA_HOME:-$$HOME/.local/share} /usr/local/share /usr/share; do \
+	        if [ -f "$$d/applications/$$fm.desktop" ]; then \
+	          xdg-mime default $$fm.desktop inode/directory application/x-directory; break 2; fi; \
+	      done; \
+	    done; \
+	  fi; \
+	fi
 	for s in $(ICONS); do \
 	  install -Dm644 assets/icons/devraid-$$s.png $(SHAREDIR)/icons/hicolor/$${s}x$${s}/apps/devraid.png; done
 	install -Dm644 assets/devraid.svg $(SHAREDIR)/icons/hicolor/scalable/apps/devraid.svg

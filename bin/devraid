@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """devraid - single entry point of /dev/raid.
 
-  devraid                 open the app (window)
+  devraid                 open the app (window); on a server (no window): the terminal app
+  devraid tui             the terminal app, anywhere (over ssh: ssh -t <host> devraid)
   devraid here [dir]      terminal in a folder (or that project's session); also: devraid term
   devraid ssh <host>      connect to a server (alias or user@host) in a persistent session
   devraid <command> ...   CLI: ls, add, rm, open, repos, usage, mem, secret, mcp, hook, install, update, ...
@@ -19,8 +20,9 @@ def main():
         print(f"devraid {VERSION}"); return
     if (not a or a[0] in ("gui", "--gui", "here", "term", "--here", "ssh")) and not os.path.exists(os.path.join(HERE, "devraid-gui")):
         # server install (install.sh --headless): there is no window, everything is the CLI
-        if a: sys.exit("this is a server install of /dev/raid (no app). See: devraid help")
-        os.execv(sys.executable, [sys.executable, os.path.join(HERE, "raidpoint"), "help"])
+        if a: sys.exit("this is a server install of /dev/raid (no window app). Try: devraid tui")
+        cmd = "tui" if sys.stdin.isatty() and sys.stdout.isatty() else "help"     # the terminal app; help when piped
+        os.execv(sys.executable, [sys.executable, os.path.join(HERE, "raidpoint"), cmd])
     if not a or a[0] in ("gui", "--gui"):
         target = os.path.join(HERE, "devraid-gui")
         os.execv(sys.executable, [sys.executable, target])

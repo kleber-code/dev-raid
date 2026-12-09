@@ -1,0 +1,517 @@
+"""The /dev/raid terminal app (Textual). Started by tui.launch(); everything it shows comes from core (same data as the
+desktop app and the MCP tools). Text from agents, tasks and the PaaS is shown as plain text, never as markup."""
+import os, subprocess, sys, time
+
+from rich.text import Text
+from textual import on, work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, ListItem, ListView, OptionList, RichLog,
+                             Static, TabbedContent, TabPane)
+
+from . import core
+from .tui import WORKER
+
+AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agent", "raidpoint", "ollama"}
+ICON = {"todo": "·", "doing": "…", "done": "✓", "blocked": "!"}
+STATE_STYLE = {"todo": "", "doing": "yellow", "done": "green", "blocked": "red",
+               "ativa": "green", "construindo": "yellow", "falhou": "red", "substituida": "grey50"}
+
+
+def _raidpoint_cmd(*args):
+    return core._q([sys.executable, str(core.APP_ROOT / "bin" / "raidpoint"), *args])
+
+
+# ---------------------------------------------------------------- dialogs
+class Pick(ModalScreen):
+    """choose one option; returns its index or None"""
+    BINDINGS = [Binding("escape", "dismiss(None)", "Cancel")]
+    def __init__(self, title, options):
+        super().__init__(); self.title_, self.options = title, options
+    def compose(self):
+        with Vertical(classes="dialog"):
+            yield Label(self.title_, classes="dtitle")
+            yield OptionList(*[Text(o) for o in self.options])
+    @on(OptionList.OptionSelected)
+    def chosen(self, e): self.dismiss(e.option_index)
+
+
+class Confirm(ModalScreen):
+    BINDINGS = [Binding("escape", "dismiss(False)", "No"), Binding("y", "dismiss(True)", "Yes")]
+    def __init__(self, question, danger=False):
+        super().__init__(); self.q, self.danger = question, danger
+    def compose(self):
+        with Vertical(classes="dialog"):
+            yield Label(Text(self.q), classes="dtitle")
+            with Horizontal(classes="buttons"):
+                yield Button("No", id="no")
+                yield Button("Yes", id="yes", variant="error" if self.danger else "primary")
+    @on(Button.Pressed)
+    def pressed(self, e): self.dismiss(e.button.id == "yes")
+
+
+class Ask(ModalScreen):
+    """one line of text; returns it (stripped) or None"""
+    BINDINGS = [Binding("escape", "dismiss(None)", "Cancel")]
+    def __init__(self, title, placeholder="", allow_empty=False):
+        super().__init__(); self.t, self.ph, self.allow_empty = title, placeholder, allow_empty
+    def compose(self):
+        with Vertical(classes="dialog"):
+            yield Label(self.t, classes="dtitle")
+            yield Input(placeholder=self.ph)
+            yield Label("Enter to confirm · Esc to cancel", classes="hint")
+    @on(Input.Submitted)
+    def submitted(self, e):
+        v = e.value.strip()
+        if v or self.allow_empty: self.dismiss(v)
+
+
+class Reader(ModalScreen):
+    """long text (a deploy log, a task result): scroll, Esc/q closes"""
+    BINDINGS = [Binding("escape,q", "dismiss(None)", "Close")]
+    def __init__(self, title, text, end=True):
+        super().__init__(); self.t, self.text, self.end = title, text, end
+    def compose(self):
+        with Vertical(classes="reader"):
+            yield Label(Text(self.t), classes="dtitle")
+            with VerticalScroll(id="rscroll"):
+                yield Static(Text(self.text or "(empty)"))
+            yield Label("↑↓ PgUp PgDn scroll · Esc close", classes="hint")
+    def on_mount(self):
+        if self.end: self.query_one("#rscroll").scroll_end(animate=False)
+
+
+# ---------------------------------------------------------------- the app
+class Raid(App):
+    TITLE = "/dev/raid"
+    CSS = """
+    Screen { background: $surface; }
+    #side { width: 26; border-right: solid $primary-darken-2; }
+    #side Label.head { color: $text-muted; text-style: bold; padding: 0 1; }
+    #projects { background: $surface; }
+    #main { padding: 0 1; }
+    #info { height: 1; text-style: bold; }
+    #banner { height: 1; background: $warning; color: $background; text-style: bold; display: none; }
+    #banner.show { display: block; }
+    #night { height: 1; margin: 0 0 1 0; }
+    #empty-agents, #empty-tasks, #empty-deploys { color: $text-muted; padding: 1 0; }
+    #teamlog { height: 1fr; border: none; }
+    #teamin { dock: bottom; }
+    DataTable { height: 1fr; }
+    .dialog { width: 72; max-width: 95%; height: auto; max-height: 80%; padding: 1 2; background: $panel; border: tall $primary; }
+    .dialog OptionList { height: auto; max-height: 20; }
+    .reader { width: 95%; height: 90%; padding: 0 1; background: $panel; border: tall $primary; }
+    .dtitle { text-style: bold; margin-bottom: 1; }
+    .hint { color: $text-muted; }
+    .buttons { height: auto; align-horizontal: right; }
+    .buttons Button { margin-left: 2; }
+    Pick, Confirm, Ask, Reader { align: center middle; }
+    """
+    BINDINGS = [
+        Binding("n", "new_agent", "New agent"),
+        Binding("x", "close_agent", "Close agent"),
+        Binding("s", "start", "Start project"),
+        Binding("a", "add_task", "Add task"),
+        Binding("w", "night", "Night shift"),
+        Binding("d", "del_task", "Delete task"),
+        Binding("i", "write", "Message"),
+        Binding("r", "redeploy", "Redeploy"),
+        Binding("b", "rollback", "Roll back"),
+        Binding("l", "applogs", "App logs"),
+        Binding("A", "approvals", "Approvals"),
+        Binding("[", "move_project(-1)", "Prev project", show=False),
+        Binding("]", "move_project(1)", "Next project", show=False),
+        Binding("1", "tab('agents')", "Agents", show=False),
+        Binding("2", "tab('tasks')", "Tasks", show=False),
+        Binding("3", "tab('team')", "Team", show=False),
+        Binding("4", "tab('deploys')", "Deploys", show=False),
+        Binding("q", "quit", "Quit"),
+    ]
+    # which actions show in the footer on which tab
+    TAB_ACTIONS = {"agents": {"new_agent", "close_agent", "start"}, "tasks": {"add_task", "night", "del_task"},
+                   "team": {"write"}, "deploys": {"redeploy", "rollback", "applogs"}}
+
+    def __init__(self):
+        super().__init__()
+        self.proj = None; self.d = {}; self._proj_sig = None
+        self.deploys, self.deploys_err, self.deploys_t = {}, {}, {}
+        self._team_last = 0.0
+        self._rebuilding = False; self._paints = 0
+        self._focus_ok = False                                 # the first TabActivated (on mount) must not steal the focus
+
+    # ---------------- layout
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=True)
+        with Horizontal():
+            with Vertical(id="side"):
+                yield Label("PROJECTS", classes="head")
+                yield ListView(id="projects")
+            with Vertical(id="main"):
+                yield Static(id="info")
+                yield Static(id="banner")
+                with TabbedContent(id="tabs"):
+                    with TabPane("Agents", id="agents"):
+                        yield Static("", id="empty-agents")
+                        yield DataTable(id="agents-t", cursor_type="row", zebra_stripes=True)
+                    with TabPane("Tasks", id="tasks"):
+                        yield Static(id="night")
+                        yield Static("", id="empty-tasks")
+                        yield DataTable(id="tasks-t", cursor_type="row", zebra_stripes=True)
+                    with TabPane("Team", id="team"):
+                        yield RichLog(id="teamlog", wrap=True, markup=False, auto_scroll=True)
+                        yield Input(id="teamin", placeholder="Press i to write · Enter sends · @name for one agent · Esc leaves")
+                    with TabPane("Deploys", id="deploys"):
+                        yield Static("", id="empty-deploys")
+                        yield DataTable(id="deploys-t", cursor_type="row", zebra_stripes=True)
+        yield Footer()
+
+    def on_mount(self):
+        self.sub_title = os.uname().nodename
+        self.query_one("#agents-t").add_columns("", "Name", "Status", "Program")
+        self.query_one("#tasks-t").add_columns("", "Task", "Status", "Who")
+        self.query_one("#deploys-t").add_columns("Version", "State", "When", "Message")
+        self.reload(); self.set_interval(2, self.reload)
+        self.query_one("#projects").focus()
+        self.call_after_refresh(self.refresh_bindings)          # footer: only the current tab's keys
+        self.call_after_refresh(lambda: setattr(self, "_focus_ok", True))
+
+    # ---------------- data
+    def projects(self):
+        db = core.load_projects()
+        return [n for n in core.ordered_projects() if isinstance(db.get(n), dict) and not db[n].get("host") and not n.startswith("_")]
+
+    def reload(self):
+        """gather everything in a thread (git/CI details can take seconds) and paint it on the main thread"""
+        self._gather(self.proj)
+
+    load_project = reload
+
+    @work(thread=True, exclusive=True, group="gather")
+    def _gather(self, p):
+        names = self.projects(); on = core.alive()
+        sig = tuple((n, core.sess(n) in on) for n in names)
+        if p not in names: p = names[0] if names else None
+        d = {}
+        if p:
+            panes = core.list_panes(p) if core.sess(p) in on else []
+            live = core.live_agents(p)
+            presets = {a["name"].lower() for a in core.agents_cfg() if a.get("cmd")}
+            for x in panes:
+                x["agent"] = x["cmd"] not in core.SHELLS and (x["id"] in live or x["title"].lower() in presets or x["cmd"] in AI_CLIS
+                                                              or x["title"].startswith(core.WORKER_PREFIX) or x["title"] == WORKER)
+            d = {"on": core.sess(p) in on, "panes": panes, "tasks": core.task_list(p), "reqs": core.pending_requests(),
+                 "app": (core.load_projects().get(p) or {}).get("satela_app"),
+                 "git": core.git_detail_cached(core.pdir(p), ttl=30) if os.path.isdir(core.pdir(p) or "") else None}
+        self.call_from_thread(self._apply, p, sig, d, core.plan_status() or {})
+
+    def _apply(self, p, sig, d, plan):
+        if p != self.proj and self.proj is not None and any(n == self.proj for n, _ in sig):
+            return self.reload()                            # the user switched project meanwhile: gather that one
+        lv = self.query_one("#projects", ListView)
+        if sig != self._proj_sig:
+            self._proj_sig = sig; self._rebuilding = True; lv.clear()
+            for n, alive in sig:
+                lv.append(ListItem(Label(Text.assemble(("● " if alive else "○ ", "green" if alive else "grey50"), n)), name=n))
+            names = [n for n, _ in sig]
+            def done():
+                if p in names: lv.index = names.index(p)
+                self._rebuilding = False
+            self.call_after_refresh(done)
+        self.proj = p
+        pl = " · ".join(f"{lbl} {plan[k]['used_percentage']:.0f}%" for k, lbl in (("five_hour", "5h"), ("seven_day", "7d"))
+                        if isinstance(plan.get(k), dict) and plan[k].get("used_percentage") is not None)
+        self.sub_title = os.uname().nodename + (f" · Claude {pl}" if pl else "")
+        if not p:
+            self.query_one("#info", Static).update("No projects yet. Add one: devraid add <name> <folder>"); return
+        self.d = d; on = d["on"]
+        if self._paints < 3: self._paints += 1; self.refresh_bindings()     # footer: only this tab's keys
+        # info line
+        g = d["git"] or {}; parts = [Text(p, style="bold")]
+        if g.get("branch"): parts.append(Text(f"{g['branch']}" + (f" · {g['dirty']} changed" if g.get("dirty") else ""), style="cyan"))
+        if d["app"]:
+            live_r = next((r for r in self.deploys.get(d["app"]) or [] if r.get("estado") == "ativa"), None)
+            parts.append(Text(f"{d['app']}: live {live_r['versao'][:7]}" if live_r else f"{d['app']}", style="green"))
+        if not on: parts.append(Text("not running — press s to start", style="yellow"))
+        self.query_one("#info", Static).update(Text("  ·  ").join(parts))
+        # approvals
+        b = self.query_one("#banner", Static)
+        if d["reqs"]:
+            b.update(f" {len(d['reqs'])} request(s) from agents waiting for you — press A to answer "); b.add_class("show")
+        else: b.remove_class("show")
+        self.fill_agents(); self.fill_tasks(); self.fill_team()
+        if d["app"]:
+            if time.time() - self.deploys_t.get(d["app"], 0) > 30:
+                self.deploys_t[d["app"]] = time.time(); self.load_deploys(p, d["app"])
+        self.fill_deploys()
+
+    def _fill(self, table_id, rows, empty_id, empty_text):
+        """rebuild a table keeping the selected row (by key)"""
+        t = self.query_one(table_id, DataTable)
+        try: cur = t.coordinate_to_cell_key(t.cursor_coordinate).row_key.value if t.row_count else None
+        except Exception: cur = None
+        t.clear()
+        for key, cells in rows: t.add_row(*cells, key=key)
+        e = self.query_one(empty_id, Static)
+        e.update(empty_text if not rows else ""); e.display = not rows; t.display = bool(rows)
+        if cur is not None:
+            keys = [k for k, _ in rows]
+            if cur in keys: t.move_cursor(row=keys.index(cur), animate=False)
+
+    def fill_agents(self):
+        d = self.d
+        rows = []
+        for pn in d["panes"]:
+            busy = pn["idle_s"] < 4
+            rows.append((pn["id"], [Text("●" if pn["agent"] else "›", style="green" if pn["agent"] else "grey50"), Text(pn["title"]),
+                                    Text("working" if busy else "idle", style="yellow" if busy else "grey50"),
+                                    Text(pn["cmd"] if pn["agent"] else f"{pn['cmd']} (terminal)")]))
+        msg = "No agents. Press n to open one." if d["on"] else "This project is not running. Press s to start it, or n to open an agent."
+        self._fill("#agents-t", rows, "#empty-agents", msg)
+
+    def fill_tasks(self):
+        d = self.d
+        night = any(pn["title"] == WORKER for pn in d["panes"])
+        self.query_one("#night", Static).update(Text.assemble(("Night shift: ", "bold"),
+            ("ON — agents pick up the open tasks; results arrive in Team", "green") if night else ("off — press w to start it", "grey50")))
+        rows = [(t["id"], [Text(ICON.get(t["status"], "?"), style=STATE_STYLE.get(t["status"], "")), Text(t["title"]),
+                           Text(t["status"], style=STATE_STYLE.get(t["status"], "")), Text(t.get("owner") or "")]) for t in d["tasks"]]
+        self._fill("#tasks-t", rows, "#empty-tasks", 'No tasks. Press a to add one (e.g. "fix the mobile login").')
+
+    def fill_team(self):
+        log = self.query_one("#teamlog", RichLog)
+        for m in core.team_read(self.proj, since=self._team_last, limit=300):
+            t = time.strftime("%d/%m %H:%M", time.localtime(m["ts"]))
+            log.write(Text.assemble((f"{t}  ", "grey50"), (m["from"], "magenta" if m["from"] == core.HUMAN else "green"),
+                                    (f" → {m['to']}", "grey50")))
+            log.write(Text("   " + m["text"])); self._team_last = m["ts"]
+
+    @work(thread=True, exclusive=True, group="deploys")
+    def load_deploys(self, p, app):
+        from . import satela
+        try: self.deploys[app] = satela.releases(app, p); self.deploys_err.pop(app, None)
+        except Exception as e: self.deploys_err[app] = str(e)
+        self.call_from_thread(self.fill_deploys)
+
+    def fill_deploys(self):
+        app = self.d.get("app")
+        if not app:
+            return self._fill("#deploys-t", [], "#empty-deploys",
+                              f"This project is not linked to a Satela app.\nLink it on the server: raidpoint satela link {self.proj} <app>")
+        if self.deploys_err.get(app): return self._fill("#deploys-t", [], "#empty-deploys", self.deploys_err[app])
+        rs = self.deploys.get(app)
+        rows = [(r["id"], [Text(r.get("versao", "")[:7]), Text(r.get("estado", ""), style=STATE_STYLE.get(r.get("estado"), "")),
+                           Text((r.get("criada_em") or "")[:16].replace("T", " ")), Text((r.get("mensagem") or "").splitlines()[0] if r.get("mensagem") else "")])
+                for r in rs or []]
+        self._fill("#deploys-t", rows, "#empty-deploys", "loading…" if rs is None else "No releases yet.")
+
+    # ---------------- helpers
+    def tab_id(self): return self.query_one("#tabs", TabbedContent).active
+    def selected(self, table_id):
+        t = self.query_one(table_id, DataTable)
+        if not t.row_count: return None
+        try: return t.coordinate_to_cell_key(t.cursor_coordinate).row_key.value
+        except Exception: return None
+
+    def check_action(self, action, parameters):
+        for tab, acts in self.TAB_ACTIONS.items():
+            if action in acts: return self.tab_id() == tab              # Textual 8: False hides the key, None only dims it
+        if action == "approvals": return bool(self.d.get("reqs"))
+        return True
+
+    @on(TabbedContent.TabActivated)
+    def tab_changed(self, e):
+        self.refresh_bindings()
+        if not self._focus_ok: return
+        t = {"agents": "#agents-t", "tasks": "#tasks-t", "team": "#teamlog", "deploys": "#deploys-t"}.get(self.tab_id())
+        if t: self.query_one(t).focus()
+
+    @on(ListView.Highlighted, "#projects")
+    def project_changed(self, e):
+        if self._rebuilding: return
+        if e.item is not None and e.item.name != self.proj:
+            self.proj = e.item.name; self._team_last = 0.0; self.query_one("#teamlog", RichLog).clear(); self.load_project()
+
+    def action_tab(self, tab): self.query_one("#tabs", TabbedContent).active = tab
+
+    def action_move_project(self, step):
+        lv = self.query_one("#projects", ListView); n = len(lv.children)
+        if n: lv.index = ((lv.index or 0) + step) % n
+
+    # ---------------- agents
+    @on(DataTable.RowSelected, "#agents-t")
+    def open_agent(self, e): self.attach(e.row_key.value)
+
+    def attach(self, pid):
+        p = self.proj; zoomed = False
+        core.run_tmux(p, "select-window", "-t", pid); core.run_tmux(p, "select-pane", "-t", pid)
+        flag = core.run_tmux(p, "display-message", "-p", "-t", pid, "#{window_zoomed_flag}:#{window_panes}").stdout.strip()
+        if flag.startswith("0:") and not flag.endswith(":1"):
+            core.run_tmux(p, "resize-pane", "-Z", "-t", pid); zoomed = True
+        env = {k: v for k, v in os.environ.items() if k != "TMUX"}           # works from inside another tmux too
+        with self.suspend():
+            print(f"\n  /dev/raid: opening {p}. To come back: Ctrl+b then d\n", flush=True); time.sleep(0.5)
+            subprocess.call(core.TMUX + ["attach-session", "-t", core.sess_t(p)], env=env)
+        if zoomed and core.run_tmux(p, "display-message", "-p", "-t", pid, "#{window_zoomed_flag}").stdout.strip() == "1":
+            core.run_tmux(p, "resize-pane", "-Z", "-t", pid)
+        self.load_project()
+
+    def action_start(self):
+        if self.d.get("on"): return self.notify("already running")
+        res = dict(core.up([self.proj])); self.notify(f"{self.proj}: {res.get(self.proj, 'started')}"); self._proj_sig = None; self.reload()
+
+    @work
+    async def action_new_agent(self):
+        from . import tools
+        p = self.proj; presets = core.agents_cfg()
+        i = await self.push_screen_wait(Pick("Open which agent?", [a["name"] + ("" if a.get("cmd") else "  (terminal)") for a in presets]))
+        if i is None: return
+        ag = presets[i]
+        if not self.d.get("on"): core.up([p])
+        if not ag.get("cmd"):
+            _, _, err = core.spawn_pane(p, "Shell"); self.notify(err or "terminal opened"); return self.load_project()
+        wt = False
+        if os.path.isdir(os.path.join(core.pdir(p) or "", ".git")):
+            j = await self.push_screen_wait(Pick("Where should it work?", ["In its own git worktree (recommended for parallel work)", "In the project folder"]))
+            if j is None: return
+            wt = j == 0
+        task = await self.push_screen_wait(Ask(f"First task for {ag['name']} (optional)", "e.g. review the open PR", allow_empty=True))
+        if task is None: return
+        r = tools.t_spawn_agent({"project": p, "agent": ag["name"], "worktree": wt, "prompt": task})
+        self.notify(r.get("error") or f"{ag['name']} opened", severity="error" if r.get("error") else "information")
+        self._proj_sig = None; self.reload()
+
+    @work
+    async def action_close_agent(self):
+        pid = self.selected("#agents-t")
+        pn = next((x for x in self.d.get("panes", []) if x["id"] == pid), None)
+        if pn and await self.push_screen_wait(Confirm(f"Close '{pn['title']}'? What it is doing stops.", danger=True)):
+            core.run_tmux(self.proj, "kill-pane", "-t", pid); self.notify("closed"); self.load_project()
+
+    # ---------------- tasks
+    @work
+    async def action_add_task(self):
+        self.action_tab("tasks")
+        t = await self.push_screen_wait(Ask("New task for the agents", 'e.g. "fix the login page on mobile"'))
+        if t:
+            core.task_add(self.proj, t, core.HUMAN)
+            night = any(pn["title"] == WORKER for pn in self.d.get("panes", []))
+            self.notify("task added" + ("" if night else " — press w to start the night shift")); self.load_project()
+
+    @on(DataTable.RowSelected, "#tasks-t")
+    def task_detail(self, e):
+        x = next((t for t in self.d.get("tasks", []) if t["id"] == e.row_key.value), None)
+        if not x: return
+        body = [x["title"], "", f"status: {x['status']}   owner: {x.get('owner') or '-'}   by: {x.get('by')}   id: {x['id']}"]
+        if x.get("result"): body += ["", "RESULT", x["result"]]
+        if x.get("detail"): body += ["", "DETAILS", x["detail"]]
+        self.push_screen(Reader(f"task {x['id']}", "\n".join(body), end=False))
+
+    @work
+    async def action_del_task(self):
+        tid = self.selected("#tasks-t")
+        x = next((t for t in self.d.get("tasks", []) if t["id"] == tid), None)
+        if x and await self.push_screen_wait(Confirm(f"Delete the task '{x['title'][:60]}'?")):
+            core.task_rm(self.proj, tid); self.load_project()
+
+    @work
+    async def action_night(self):
+        self.action_tab("tasks")
+        p = self.proj; pn = next((x for x in self.d.get("panes", []) if x["title"] == WORKER), None)
+        if pn:
+            if await self.push_screen_wait(Confirm("Stop the night shift? Agents already working keep going.")):
+                core.run_tmux(p, "kill-pane", "-t", pn["id"]); self.notify("night shift stopped")
+        else:
+            presets = [a for a in core.agents_cfg() if a.get("cmd")]
+            i = await self.push_screen_wait(Pick("Night shift: which agent does the tasks?", [a["name"] for a in presets]))
+            if i is None: return
+            if not self.d.get("on"): core.up([p])
+            _, _, err = core.spawn_pane(p, WORKER, _raidpoint_cmd("work", p, "--agent", presets[i]["name"], "--parallel", "2"))
+            self.notify(err or f"night shift ON with {presets[i]['name']}", severity="error" if err else "information")
+        self._proj_sig = None; self.reload()
+
+    # ---------------- team
+    def action_write(self):
+        self.action_tab("team"); self.query_one("#teamin").focus()
+
+    def on_key(self, e):
+        if e.key == "escape" and self.focused is self.query_one("#teamin"):
+            self.query_one("#teamlog").focus(); e.stop()
+
+    @on(Input.Submitted, "#teamin")
+    def send(self, e):
+        t = e.value.strip(); e.input.value = ""
+        if not t: return
+        p = self.proj; to = "all"
+        if t.startswith("@") and " " in t: to, t = t[1:].split(" ", 1)
+        core.team_post(p, core.HUMAN, to, t)
+        if to != "all":
+            pid = core.resolve_pane(p, to)
+            pane = next((x for x in self.d.get("panes", []) if x["id"] == pid), None)
+            if pane and pane["agent"]:
+                core.type_into(p, pid, " ".join(f"[team message from human] {t}".split())); self.notify(f"sent to {pane['title']}")
+            else: self.notify(f"posted; no agent named {to!r} to type it into", severity="warning")
+        self.fill_team()
+
+    # ---------------- deploys
+    def _release(self):
+        rid = self.selected("#deploys-t"); app = self.d.get("app")
+        return app, next((r for r in self.deploys.get(app) or [] if r["id"] == rid), None)
+
+    @on(DataTable.RowSelected, "#deploys-t")
+    def deploy_log(self, e): self.show_log(self.d.get("app"), e.row_key.value)
+
+    @work(thread=True)
+    def show_log(self, app, rid):
+        from . import satela
+        self.call_from_thread(self.notify, "loading the deploy log…")
+        try:
+            info, text = satela.deploy_log(app, rid, self.proj, tail=200_000)
+            self.call_from_thread(self.push_screen, Reader(f"{app} · {info.get('versao', rid)[:7]} · {info.get('estado', '')}", text))
+        except Exception as e: self.call_from_thread(self.notify, str(e), severity="error")
+
+    @work(thread=True)
+    def action_applogs(self):
+        from . import satela
+        app = self.d.get("app")
+        try:
+            j = satela.call("GET", f"/apps/{app}/logs?limit=400", project=self.proj)[1]
+            ls = j.get("linhas") or j.get("logs") or j.get("lines") or []
+            text = "\n".join(l if isinstance(l, str) else (l.get("texto") or l.get("text") or l.get("linha") or str(l)) for l in ls)
+            self.call_from_thread(self.push_screen, Reader(f"{app} · runtime logs", text))
+        except Exception as e: self.call_from_thread(self.notify, str(e), severity="error")
+
+    @work
+    async def action_redeploy(self):
+        from . import satela
+        app = self.d.get("app")
+        if app and await self.push_screen_wait(Confirm(f"Redeploy {app} now? It builds and publishes the current version.")):
+            try: satela.call("POST", f"/apps/{app}/redeploy", {}, project=self.proj); self.notify("redeploy requested")
+            except Exception as e: self.notify(str(e), severity="error")
+            self.deploys_t[app] = 0
+
+    @work
+    async def action_rollback(self):
+        from . import satela
+        app, r = self._release()
+        if not r: return
+        if not r.get("pode_voltar_para_ela"): return self.notify("this release can't be rolled back to", severity="warning")
+        if await self.push_screen_wait(Confirm(f"ROLL BACK {app} to {r.get('versao', '')[:7]}? This changes production.", danger=True)):
+            try: satela.call("POST", f"/apps/{app}/rollback", {"release": r["id"]}, project=self.proj); self.notify("rollback requested")
+            except Exception as e: self.notify(str(e), severity="error")
+            self.deploys_t[app] = 0
+
+    # ---------------- approvals
+    @work
+    async def action_approvals(self):
+        for r in list(self.d.get("reqs") or []):
+            j = await self.push_screen_wait(Pick(f"[{r.get('project')}] {r.get('kind')}: {str(r.get('detail'))[:300]}", ["Deny", "Approve", "Later"]))
+            if j in (0, 1): core.answer_request(r["id"], j == 1); self.notify("approved" if j == 1 else "denied")
+            if j is None or j == 2: break
+        self.load_project()
+
+
+def run():
+    os.environ.setdefault("ESCDELAY", "25")
+    Raid().run()

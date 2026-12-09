@@ -11,6 +11,7 @@
   raidpoint hook                 (harness JSON on stdin; logs an event)
   raidpoint mcp                  stdio MCP server (list_agents, spawn_agent, send_message, ...)
   raidpoint mem add|search|recent|reindex|backfill ...
+  raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
   raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
   raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
   raidpoint satela apps | status <app> | link <project> [app] | watch [--once]   Satela PaaS: apps, linking an app to a
@@ -912,6 +913,9 @@ def main():
     elif c in ("approve", "deny") and len(a) == 2: cmd_answer(a[1], c == "approve")
     elif c == "mem": cmd_mem(a[1:])
     elif c == "team": cmd_team(a[1:])
+    elif c == "tui":
+        from raidpoint import tui
+        tui.launch()
     elif c == "satela":
         try: cmd_satela(a[1:])
         except KeyboardInterrupt: pass
