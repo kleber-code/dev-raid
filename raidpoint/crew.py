@@ -15,6 +15,7 @@ resets (the "rail of locks") and the next link is used:
 Override them in config.toml [crew] (leader / worker / thinker = ["provider:model", ...]); [crew] yolo = true starts the
 agents without permission prompts. Locks live in data/locks.json; the roster in data/crew.json. Stdlib only."""
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
+from pathlib import Path
 from . import core
 
 DEFAULT_CHAINS = {
@@ -171,6 +172,14 @@ CHANNEL_STYLE = ("Channel style: short, in the language of the message, NEVER la
                  "`SAY AGAIN <what>`. Never answer an ACK. To Kleber: first line `[alias] DONE|BLOCKED|NEED-DECISION: <one "
                  "line>`, then at most 3 short lines (what changed, risk), then `ASK: <yes/no question or none>`.")
 
+def _has_conversation(project, link):
+    """is there a Claude Code conversation to --continue in this project's folder? (the CLI says "No conversation found
+    to continue" and drops to a shell otherwise). Other CLIs: assume yes."""
+    if not link.startswith("claude:"): return True
+    d = os.path.realpath(os.path.expanduser(core.pdir(project) or ""))
+    key = re.sub(r"[^A-Za-z0-9]", "-", d)
+    return any((Path.home() / ".claude" / "projects" / key).glob("*.jsonl"))
+
 def handover_file(project): return CREWDIR / core.safe_name(project) / "HANDOVER.md"
 
 def leader_prompt(project, handover=""):
@@ -234,7 +243,8 @@ def ensure_leader(project, handover="", messages=None):
     info = roster().get(project, {}).get(LEADER, {})
     fresh_h = float(cfg().get("leader_fresh_hours") or 24)
     resume = (bool(info) and info.get("link") == link and not handover        # same model: resume its conversation...
-              and time.time() - info.get("context_since", info.get("since", 0)) < fresh_h * 3600)          # ...unless it is old: a fresh context reads HANDOVER.md
+              and time.time() - info.get("context_since", info.get("since", 0)) < fresh_h * 3600   # ...unless it is old
+              and _has_conversation(project, link))                            # ...and only if there is one IN its folder
     if not resume and not handover and handover_file(project).exists():
         handover = handover_file(project).read_text()[:6000]
     prompt = leader_prompt(project, handover) if not resume else (

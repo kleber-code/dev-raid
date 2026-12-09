@@ -471,6 +471,16 @@ class Crew(unittest.TestCase):
         from raidpoint import hub
         self.assertIn("crew_overview", hub.HUB_TOOLS)
 
+    def test_resume_only_when_a_conversation_exists_in_the_folder(self):
+        home = self.tmp / "home"; old = Path.home
+        Path.home = classmethod(lambda cls: home); self.addCleanup(setattr, Path, "home", old)
+        self.assertFalse(crew._has_conversation("demo", "claude:opus"))
+        import re as _re
+        key = _re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(self.dir))
+        d = home / ".claude" / "projects" / key; d.mkdir(parents=True); (d / "s.jsonl").write_text("{}")
+        self.assertTrue(crew._has_conversation("demo", "claude:opus"))
+        self.assertTrue(crew._has_conversation("demo", "agy:x"))
+
     def test_crew_session_has_only_the_leader(self):
         core.update_projects(lambda db: db["demo"].__setitem__("startup", ["sleep 300"]))     # what a person opens by hand
         crew.enable("demo"); crew.ensure_leader("demo"); time.sleep(0.5)
