@@ -62,7 +62,7 @@ class Crew(unittest.TestCase):
         core.update_projects(lambda db: db.__setitem__("other", {"dir": self.dir}))
         with self.assertRaises(ValueError): crew.set_alias("scm", "other")         # taken
         with self.assertRaises(ValueError): crew.set_alias("bad alias", "other")
-        with self.assertRaises(ValueError): crew.set_alias("suna", "other")       # the master's name
+        with self.assertRaises(ValueError): crew.set_alias("luna", "other")       # the master's name
         self.assertIsNone(crew.project_of("@suna")); self.assertEqual(crew.mentions("hey @suna"), [])
 
     def test_leaders_sleep_and_wake_on_mention(self):
@@ -75,7 +75,7 @@ class Crew(unittest.TestCase):
         self.assertIn("please fix the login", core.pane_text("demo", pn["id"]))
         self.assertEqual([i["status"] for i in crew.inbox("demo")], ["delivered"])
         self.assertTrue(any(m["to"] == "@scm" for m in core.team_read("demo")))   # the channel shows the mention
-        r = crew.wake("demo", "Suna", "and add a test"); time.sleep(0.6)           # awake and idle: typed in
+        r = crew.wake("demo", "Luna", "and add a test"); time.sleep(0.6)           # awake and idle: typed in
         self.assertEqual(r["delivery"], "delivered 1")
         self.assertIn("and add a test", core.pane_text("demo", pn["id"]))
         self.assertEqual(crew.sleep_if_idle("demo", idle_s=0), "leader asleep")    # idle: sleeps
@@ -182,7 +182,7 @@ class Crew(unittest.TestCase):
         r = crew.chat("demo", "/worker add a test"); self.assertIn("started w-", r)
         name = r.split()[1]
         self.assertIn("stopped", crew.chat("demo", f"/stop {name}"))
-        self.assertIn("Suna is not connected", crew.chat(crew.GENERAL, "good morning"))   # no master yet: stays on #general
+        self.assertIn("Luna is not connected", crew.chat(crew.GENERAL, "good morning"))   # no master yet: stays on #general
         self.assertEqual(core.team_read(crew.GENERAL)[-1]["text"], "good morning")
         self.assertIn("commands", crew.chat("demo", "/help"))
         with self.assertRaises(ValueError): crew.chat("demo", "/nope")
@@ -243,23 +243,23 @@ class Crew(unittest.TestCase):
         old = orchestrator.get_provider; orchestrator.get_provider = lambda *a, **k: FakeSuna()
         self.addCleanup(setattr, orchestrator, "get_provider", old)
         r = crew.chat(crew.GENERAL, "how is scm doing?")
-        self.assertEqual(r, "Suna answered and woke @scm")
+        self.assertEqual(r, "Luna answered and woke @scm")
         self.assertIn("@scm (demo): leader asleep", sent[0])                       # she gets the crew briefing
         self.assertIn("PC nodes: none has ever connected", sent[0])                # ...and whether the PC is there
         crew.node_seen("neko-pc"); self.assertIn("neko-pc online", crew.master_briefing())
-        self.assertEqual(core.team_read(crew.GENERAL)[-1]["from"], "suna")          # her answer on #general
-        self.assertTrue(any(i["from"] == "suna" for i in crew.inbox("demo")))      # her @scm line woke the leader
+        self.assertEqual(core.team_read(crew.GENERAL)[-1]["from"], "luna")          # her answer on #general
+        self.assertTrue(any(i["from"] == "luna" for i in crew.inbox("demo")))      # her @scm line woke the leader
         self.conf["crew"]["briefing"] = False                                      # she has her own tools now:
         FakeSuna.send = lambda self_, text, on_delta=None: "Awake: @scm is working."  # a mention is not an order
         n = len(crew.inbox("demo"))
-        self.assertEqual(crew.chat(crew.GENERAL, "who is awake?"), "Suna answered")
+        self.assertEqual(crew.chat(crew.GENERAL, "who is awake?"), "Luna answered")
         self.assertEqual(len(crew.inbox("demo")), n)
 
     def test_leader_replies_reach_the_channel(self):
         import io, contextlib, importlib.util
         from importlib.machinery import SourceFileLoader
         crew.set_alias("scm", "demo"); crew.enable("demo")
-        crew.wake("demo", "suna", "@scm what is the status?"); time.sleep(1)
+        crew.wake("demo", "luna", "@scm what is the status?"); time.sleep(1)
         lead = crew._leader_pane("demo")
         tr = self.tmp / "t.jsonl"
         tr.write_text("\n".join(json.dumps(e) for e in [
@@ -278,7 +278,7 @@ class Crew(unittest.TestCase):
             del os.environ["TMUX_PANE"]; sys.stdin = sys.__stdin__
         reply = [m for m in core.team_read("demo") if m.get("kind") == "reply"]
         self.assertEqual(reply[-1]["from"], crew.LEADER); self.assertIn("CI green", reply[-1]["text"])
-        self.assertTrue(any("CI green" in m["text"] for m in core.team_read(crew.GENERAL)))      # Suna asked: #main too
+        self.assertTrue(any("CI green" in m["text"] for m in core.team_read(crew.GENERAL)))      # Luna asked: #main too
         self.assertEqual(crew.relay_reply("demo", "again"), "")                                 # once per turn
 
     def test_no_duplicate_when_the_leader_already_posted_and_screen_fallback(self):
@@ -321,9 +321,9 @@ class Crew(unittest.TestCase):
         self.assertTrue(j["result"]["isError"])                                     # not hers
         code, j = rpc("tools/call", {"name": "team_post", "arguments": {"project": "demo", "to": "@scm", "text": "run the tests"}})
         self.assertFalse(j["result"]["isError"], j); time.sleep(1)
-        self.assertEqual(crew.inbox("demo")[-1]["from"], "suna")                    # she woke the leader, as suna
+        self.assertEqual(crew.inbox("demo")[-1]["from"], "luna")                    # she woke the leader, as suna
         with self.assertRaises(ValueError): hub.make_server("0.0.0.0", 0)          # never on every interface
-        token = core.CALLER.set("suna")
+        token = core.CALLER.set("luna")
         try: self.assertFalse(crew.is_human())                                      # the hub can never /allow
         finally: core.CALLER.reset(token)
 
@@ -355,19 +355,19 @@ class Crew(unittest.TestCase):
         old = orchestrator.get_provider; orchestrator.get_provider = lambda *a, **k: FakeSuna()
         self.addCleanup(setattr, orchestrator, "get_provider", old)
         old_who = core.whoami; core.whoami = lambda p: crew.LEADER; self.addCleanup(setattr, core, "whoami", old_who)
-        # a leader writes to Suna -> #main + her inbox -> her chat; a quiet "ok" wakes no one
-        r = tools.t_team_post({"project": "demo", "to": "suna", "text": "the deploy needs a DB migration, can I run it?"})
-        self.assertEqual(r["suna"], "queued for Suna")
-        self.assertTrue(any(m["from"] == "@scm" and m["to"] == "suna" for m in core.team_read(crew.GENERAL)))
-        self.assertEqual(crew.process_master(), ["@scm -> suna: ok"]); self.assertIn("DB migration", sent[-1])
+        # a leader writes to Luna -> #main + her inbox -> her chat; a quiet "ok" wakes no one
+        r = tools.t_team_post({"project": "demo", "to": "luna", "text": "the deploy needs a DB migration, can I run it?"})
+        self.assertEqual(r["luna"], "queued for Luna")
+        self.assertTrue(any(m["from"] == "@scm" and m["to"] == "luna" for m in core.team_read(crew.GENERAL)))
+        self.assertEqual(crew.process_master(), ["@scm -> luna: ok"]); self.assertIn("DB migration", sent[-1])
         self.assertEqual(crew.inbox("demo"), [])
         # a real answer goes back to the leader
         answers.append("Yes, run it on staging first.")
         tools.t_team_post({"project": "demo", "to": "@suna", "text": "migration ready"})
         crew.process_master()
-        self.assertTrue(any("staging" in i["text"] and i["from"] == "suna" for i in crew.inbox("demo")))
-        # the leader's answer to Suna is read by Suna (not only posted on #main)
-        st = crew._state("demo"); st["turn"] = {"since": time.time(), "relayed": False, "from_suna": True, "askers": ["suna"]}
+        self.assertTrue(any("staging" in i["text"] and i["from"] == "luna" for i in crew.inbox("demo")))
+        # the leader's answer to Luna is read by Luna (not only posted on #main)
+        st = crew._state("demo"); st["turn"] = {"since": time.time(), "relayed": False, "from_suna": True, "askers": ["luna"]}
         crew._save_state("demo", st); crew.relay_reply("demo", "migration done on staging")
         crew.process_master(); self.assertIn("migration done on staging", sent[-1])
         # a leader asked by another leader answers it back; the hop guard stops ping-pong
@@ -466,11 +466,11 @@ class Crew(unittest.TestCase):
         # the lists show both: which machine serves each, online, the session state
         sup = {x["target"]: x for x in crew.supers()}
         self.assertTrue(sup["home"]["node"] and sup["home"]["online"]); self.assertEqual(sup["home"]["session"], "")
-        # Kleber typing in an idle #home starts it (that is his /allow); Suna or a leader cannot do that
+        # Kleber typing in an idle #home starts it (that is his /allow); Luna or a leader cannot do that
         self.assertIn("@home starts for 60 min", crew.chat(crew.super_channel("home"), "organize my home folder"))
         self.assertEqual({x["target"]: x for x in crew.supers()}["home"]["session"], "allowed")
         self.assertEqual(crew.chat(crew.super_channel("home"), "and the Downloads too"), "to @home")    # now it talks to it
-        with self.assertRaises(ValueError): crew.chat(crew.super_channel("root"), "hi", who="suna")     # not Kleber: no start
+        with self.assertRaises(ValueError): crew.chat(crew.super_channel("root"), "hi", who="luna")     # not Kleber: no start
 
 if __name__ == "__main__":
     unittest.main()

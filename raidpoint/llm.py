@@ -243,7 +243,7 @@ def with_cache_marks(messages, model):
 
 STT_MODEL = "google/gemini-3.8-flash"
 
-STT_WORDS = ["raid", "deploy", "commit", "branch", "merge", "worker", "task"]
+STT_WORDS = ["Luna", "raid", "deploy", "commit", "branch", "merge", "worker", "task"]
 
 def transcribe(wav_b64, lang="pt-BR", model=None, client=None, words=()):
     """speech -> text with an audio-capable OpenRouter model (the web app's microphone). wav_b64: base64 WAV.

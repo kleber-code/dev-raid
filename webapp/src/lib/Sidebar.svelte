@@ -1,5 +1,5 @@
 <script>
-  // The left list: #main (Suna), every project's channel (leader state, workers, open tasks, unread), #deploy.
+  // The left list: #main (Luna), every project's channel (leader state, workers, open tasks, unread), #deploy.
   import { S, GENERAL, DEPLOY, select, unread, setTheme } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
 
@@ -21,7 +21,7 @@
 <nav class="chan-list" aria-label="Channels">
   <button class="chan" class:sel={S.channel === GENERAL} onclick={() => select(GENERAL)}>
     <span class="dot master"></span>
-    <span class="chan-main"><span class="chan-name">#main</span><span class="chan-sub">Suna · the master</span></span>
+    <span class="chan-main"><span class="chan-name">#main</span><span class="chan-sub">Luna · the master</span></span>
     {#if pending}<span class="pill warn" title="waiting for you">{pending}</span>{/if}
   </button>
 

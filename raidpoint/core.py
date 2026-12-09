@@ -64,11 +64,11 @@ CONFIG_DEFAULT = {
     "satela": {"url": "https://api.satela.com.br/manage/v1", "key": ""},
     # the crew (raidpoint/crew.py): yolo = agents start without permission prompts; the model chains (leader / worker /
     # thinker = ["provider:model", ...]) can be set here by hand, the defaults are in crew.DEFAULT_CHAINS
-    "crew": {"yolo": False, "master": "", "briefing": True, "review": True},  # review: Suna checks every task marked done  # briefing: paste the crew status into every #main message   # master = "orchestrator": #general goes to the orchestrator provider (Suna)
+    "crew": {"yolo": False, "master": "", "briefing": True, "review": True},  # review: Luna checks every task marked done  # briefing: paste the crew status into every #main message   # master = "orchestrator": #general goes to the orchestrator provider (Luna)
     # the PC node (raidpoint node): the hub it lends privileged workers to (an ssh alias) and, by hand, the folders those
     # workers may use: folders = ["~/Games", "~/Projects/varredura"] (default: your home)
     "node": {"hub": ""},
-    # the hub API for Suna (raidpoint/hub.py): it listens on the Docker bridge address only
+    # the hub API for Luna (raidpoint/hub.py): it listens on the Docker bridge address only
     "hub": {"host": "10.0.0.1", "port": 8116},
     # the terminal app (raidpoint tui): its color theme (any Textual theme; Ctrl+P "Theme:" changes and saves it)
     "tui": {"theme": "catppuccin-mocha"},
@@ -753,7 +753,7 @@ def register_agent(project, pid, name, role="", by=""):
         write_json_atomic(LIVE, d)
 
 import contextvars as _cv
-CALLER = _cv.ContextVar("devraid_caller", default=None)     # set by servers that act for someone (the hub: "suna")
+CALLER = _cv.ContextVar("devraid_caller", default=None)     # set by servers that act for someone (the hub: "luna")
 
 def whoami(project=None):
     """the name of the agent calling a tool: MCP servers and `raidpoint agent` run inside the agent's tmux pane, so
@@ -856,7 +856,7 @@ def task_finish(project, tid, who, status="done", result=""):
     if status == "done":
         try:
             from . import crew
-            crew.queue_review(project, t, who)                  # Suna (the master) checks it is really finished
+            crew.queue_review(project, t, who)                  # Luna (the master) checks it is really finished
         except Exception:
             pass
     return t

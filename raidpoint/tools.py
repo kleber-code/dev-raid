@@ -185,9 +185,9 @@ def t_team_post(a):
         st = "failed" if text.strip().upper().startswith(("FAILED", "BLOCKED")) else "completed"
         r = crew.finish_worker(p, me, st, text, kill=True)
         return {"result": r["status"] if r else "recorded", "note": "your result reached your leader; your work is done"}
-    if to.lstrip("@").lower() in (crew.MASTER, "master") and me != crew.MASTER:    # an agent writes to Suna: she gets it
+    if to.lstrip("@").lower() in (*crew.MASTERS, "master") and me not in crew.MASTERS:    # an agent writes to Luna: she gets it
         nick = f"@{crew.alias_of(p)}" if me == crew.LEADER else me
-        return {"suna": crew.to_master(p, text, frm=nick),
+        return {"luna": crew.to_master(p, text, frm=nick),
                 "woke": {crew.alias_of(x): crew.wake(x, nick, text) for x in targets} if targets else {}}
     if targets:
         if not text.strip(): raise ValueError("empty message")
@@ -327,7 +327,7 @@ def t_request_super(a):
     from . import crew
     p = a.get("project") or DEFAULT_PROJECT.get() or core.project_for_cwd(os.getcwd()) or None
     me = core.whoami(p)
-    if me.startswith(crew.WORKER_PREFIX): raise ValueError("only a leader (or Suna) can ask for a super agent")
+    if me.startswith(crew.WORKER_PREFIX): raise ValueError("only a leader (or Luna) can ask for a super agent")
     return crew.request_super(a.get("target", ""), a.get("task", ""), a.get("why", ""), a.get("minutes", 60), me, p)
 
 def t_think(a):

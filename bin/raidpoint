@@ -15,7 +15,7 @@
   raidpoint tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
   raidpoint task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
   raidpoint work <project> [--agent NAME] [--parallel N] [--once]   worker: opens an agent per queued task (24/7 servers)
-  raidpoint hub serve | token | service install   crew tools for Suna over HTTP (Docker bridge only, Bearer token)
+  raidpoint hub serve | token | service install   crew tools for Luna over HTTP (Docker bridge only, Bearer token)
   raidpoint node run [--hub <ssh alias>] [--once] | report <id> <text> | service install --hub <alias>
                                  the PC node: privileged workers for the hub's leaders, only after /allow
   raidpoint crew status | say @alias <msg> | alias <alias> <project> | inbox|sleep @alias | on|off|up <project> | watch | lock|unlock <provider>
@@ -469,10 +469,10 @@ def cmd_crew(a):
                 for line in crew.process_reviews(): print(time.strftime("%H:%M:%S"), "review:", line, flush=True)
             except Exception as e: print(time.strftime("%H:%M:%S"), "review:", e, flush=True)
             try:
-                for line in crew.process_master(): print(time.strftime("%H:%M:%S"), "to suna:", line, flush=True)
+                for line in crew.process_master(): print(time.strftime("%H:%M:%S"), "to luna:", line, flush=True)
                 r = crew.patrol()
                 if r: print(time.strftime("%H:%M:%S"), "heartbeat round:", r, flush=True)
-            except Exception as e: print(time.strftime("%H:%M:%S"), "to suna:", e, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "to luna:", e, flush=True)
             if n % 2 == 0 and any(isinstance(v, dict) and v.get("satela_app") for v in core.load_projects().values()):
                 try:                                              # #deploy: every release of every linked app (~1/min)
                     for line in satela.watch_tick(): print(time.strftime("%H:%M:%S"), "deploy:", line, flush=True)

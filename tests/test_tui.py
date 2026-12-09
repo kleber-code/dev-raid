@@ -42,7 +42,7 @@ class TUI(unittest.TestCase):
         self.addCleanup(lambda: subprocess.run(core.TMUX + ["kill-server"], capture_output=True))
         crew.set_alias("al", "alpha")
         core.team_post("alpha", "w-x", crew.LEADER, "[worker w-x completed]\nbranch: agent/x-1", kind="result")
-        core.team_post("_general", "suna", "human", "good morning from Suna")
+        core.team_post("_general", "luna", "human", "good morning from Luna")
 
     def run_app(self, steps, size=(130, 34)):
         async def go():
@@ -66,7 +66,7 @@ class TUI(unittest.TestCase):
     def test_main_then_a_project_conversation_with_cards_and_activity(self):
         async def steps(app, pilot):
             self.assertIs(app.focused, app.query_one("#input"))
-            self.assertTrue(await self.until(pilot, lambda: "good morning from Suna" in self.conv(app)))
+            self.assertTrue(await self.until(pilot, lambda: "good morning from Luna" in self.conv(app)))
             await self.menu(pilot, "3"); self.assertEqual(app.channel, "alpha")          # Ctrl+X 3: the 3rd entry
             self.assertTrue(await self.until(pilot, lambda: "w-x completed" in self.conv(app)))   # result card, cleaned
             self.assertTrue(await self.until(pilot, lambda: any(i[1] == "@al" for i in getattr(app, "_act_items", []))))   # nicklist
@@ -120,6 +120,22 @@ class TUI(unittest.TestCase):
             self.assertTrue(await self.until(pilot, lambda: app.query_one("#banner").has_class("show")))
             await self.menu(pilot, "a"); await pilot.press("down", "enter"); await pilot.pause(0.6)
             self.assertEqual(crew.privileges()[0]["status"], "allowed")
+        self.run_app(steps)
+
+    def test_f10_menu_arrows_only_move_and_esc_closes_the_split(self):
+        async def steps(app, pilot):
+            await pilot.press("f10"); await pilot.pause(0.3); self.assertIsInstance(app.screen, tui_v2.LeaderMenu)
+            await pilot.press("escape"); await pilot.pause(0.2)
+            app.query_one("#projects").focus(); await pilot.pause(0.2)
+            await pilot.press("down", "down"); await pilot.pause(0.4)
+            self.assertEqual(app.channel, crew.GENERAL)                                   # moving does not open
+            await pilot.press("enter"); await pilot.pause(0.6); self.assertNotEqual(app.channel, crew.GENERAL)
+            await self.menu(pilot, "3"); await pilot.press("f2"); await pilot.pause(0.5); await pilot.press("enter"); await pilot.pause(0.6)
+            self.assertTrue(app.query_one("#termpanel").has_class("show"))
+            await pilot.press("escape", "escape"); await pilot.pause(0.3)                   # back to the message box
+            self.assertTrue(app.query_one("#termpanel").has_class("show"))
+            await pilot.press("escape"); await pilot.pause(0.3)                             # and Esc closes it
+            self.assertFalse(app.query_one("#termpanel").has_class("show"))
         self.run_app(steps)
 
     def test_phone_width_drill_down(self):

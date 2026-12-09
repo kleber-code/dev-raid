@@ -20,7 +20,7 @@
   });
 
   const p = $derived(projectOf(S.channel));
-  const subtitle = $derived(S.channel === GENERAL ? "Suna · the master"
+  const subtitle = $derived(S.channel === GENERAL ? "Luna · the master"
     : superOf(S.channel) ? `${superOf(S.channel).what} · ${superOf(S.channel).online ? "online" : "offline"}`
       + (superOf(S.channel).session ? ` · ${superOf(S.channel).session}` : " · no session")
     : !isProject(S.channel) ? "deploys of every app"

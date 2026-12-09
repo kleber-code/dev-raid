@@ -2,7 +2,7 @@
 
 Channels are projects (#<project>) plus #general. Each project has a LEADER that is permanent: the supervisor keeps it
 running and, when its terminal dies, starts it again resuming its conversation. A leader works itself or spawns WORKERS
-(one per task, each in its own git worktree) that end with their task. Above them is the MASTER (Suna, the human's
+(one per task, each in its own git worktree) that end with their task. Above them is the MASTER (Luna, the human's
 assistant) in #general.
 
 Which model an agent uses comes from its tier's CHAIN, tried in order; a provider that ran out of quota is LOCKED until it
@@ -163,7 +163,7 @@ def enable(project, on=True):
 
 # ---------------------------------------------------------------- prompts
 # what everyone on the channel must keep to: the "English corrections" rule of Kleber's own CLAUDE.md is for his direct
-# chats, not for a crew channel (leaders were "correcting" Suna's status lines and burying the answer)
+# chats, not for a crew channel (leaders were "correcting" Luna's status lines and burying the answer)
 CHANNEL_STYLE = ("Channel style: short, in the language of the message, NEVER language corrections or English tips. "
                  "To another agent use this exact shape, no prose: first line `RESULT done|failed|blocked|partial` (or "
                  "`STATUS working|idle`), then `DID: <=2 lines`, `NEXT: <1 line or ->`, `NEED: <decision/info or ->`, "
@@ -175,14 +175,14 @@ def handover_file(project): return CREWDIR / core.safe_name(project) / "HANDOVER
 
 def leader_prompt(project, handover=""):
     base = (f"You are the LEADER of the project '{project}' in /dev/raid, a team of AI agents that works like IRC: this project "
-            f"is the channel #{project} and your nick is @{alias_of(project)}; the human (Kleber) and the master (Suna, in "
+            f"is the channel #{project} and your nick is @{alias_of(project)}; the human (Kleber) and the master (Luna, in "
             "#general) wake you with an @mention. You are permanent but you sleep when idle: your terminal closes and the "
             "next @mention resumes this same conversation, with the new messages. Your job: keep the project moving. Read the "
             "task board (task_list) and the channel (team_read); do small things yourself; for bigger or parallel work call "
             "spawn_worker(task=...) — each worker gets its own git worktree and branch and reports back. Follow them with "
             "list_agents / read_output, review their branches, merge what is good, and report to the channel with team_post "
             "(to='human' when you finish something, are blocked or need a decision). Use `think` for a second opinion on hard "
-            "problems. Record lessons with memory_add. Talk to Suna with team_post(to='suna') and to another leader "
+            "problems. Record lessons with memory_add. Talk to Luna with team_post(to='luna') and to another leader "
             "with team_post(to='@alias'): their answers come back to you. With no task, look for one useful improvement "
             "(refactor, a common pattern for the screens, a better or safer API, tests), add it to the board, do it on a branch "
             "and open a PR — never deploy to production, delete data or force-push on your own initiative. Keep "
@@ -241,7 +241,7 @@ def ensure_leader(project, handover="", messages=None):
     pid, _ = _spawn(project, LEADER, link, prompt, worktree=False, resume=resume)
     if messages:
         st = _state(project); st["turn"] = {"since": time.time(), "before": "", "relayed": False,
-                                            "from_suna": any(i.get("from") == "suna" for i in messages),
+                                            "from_suna": any(i.get("from") in MASTERS for i in messages),
                                             "askers": sorted({i.get("from", "") for i in messages})}
         _save_state(project, st); _mark(project, {i["id"] for i in messages}, "delivered")
     _set(project, LEADER, {"role": "leader", "link": link, "since": time.time(),
@@ -387,9 +387,11 @@ def think(question, context=""):
 
 
 # ---------------------------------------------------------------- aliases: short names (@scm = neodelta-next)
-MASTER = "suna"                                   # the master's nick: never a project alias
+MASTER = "luna"                                   # the master's nick: never a project alias
+OLD_MASTER = "suna"                               # her old name: still understood (history, @suna)
+MASTERS = (MASTER, OLD_MASTER)
 SUPER = {"root": "the whole VPS as root", "home": "Kleber's PC"}   # super agents: one session after /allow, time-limited
-RESERVED = {MASTER, "you", "human", "all", "main", "general", "deploy", "tasks", "crew", "lead"} | set(SUPER)
+RESERVED = {MASTER, OLD_MASTER, "you", "human", "all", "main", "general", "deploy", "tasks", "crew", "lead"} | set(SUPER)
 
 def alias_of(project):
     return ((core.load_projects().get(project) or {}).get("alias") or project).lower()
@@ -461,7 +463,7 @@ TUI_NOISE = re.compile(r"^\s*([─━═│╭╮╰╯▔▁]+.*|❯.*|>\s*$|.*
 def _turn_start(project, pn_id, items):
     st = _state(project)
     st["turn"] = {"since": time.time(), "before": core.pane_text(project, pn_id, 200), "relayed": False,
-                  "from_suna": any(i.get("from") == "suna" for i in items),
+                  "from_suna": any(i.get("from") in MASTERS for i in items),
                   "askers": sorted({i.get("from", "") for i in items})}
     _save_state(project, st)
 
@@ -475,14 +477,14 @@ def clean_screen(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 def relay_reply(project, text, source=""):
-    """post the leader's answer on its channel (and on #main when Suna asked), once per turn, unless the leader already
+    """post the leader's answer on its channel (and on #main when Luna asked), once per turn, unless the leader already
     posted on the channel during this turn"""
     text = (text or "").strip()
     st = _state(project); turn = st.get("turn") or {}
     if not text or turn.get("relayed"): return ""
     since = turn.get("since", 0)
     spoke = any(m["from"] == LEADER and m.get("kind") != "reply" for m in core.team_read(project, since=since, limit=50))
-    spoke = spoke or any(m["from"] == f"@{alias_of(project)}" and m.get("kind") != "reply"      # it already wrote to Suna
+    spoke = spoke or any(m["from"] == f"@{alias_of(project)}" and m.get("kind") != "reply"      # it already wrote to Luna
                          for m in core.team_read(GENERAL, since=since, limit=50))
     if spoke:
         turn["relayed"] = True; st["turn"] = turn; _save_state(project, st); return ""   # it already spoke on the channel
@@ -491,8 +493,8 @@ def relay_reply(project, text, source=""):
     core.team_post(project, LEADER, "all", text, kind="reply")
     me = f"@{alias_of(project)}"
     if turn.get("from_suna"):
-        core.team_post(GENERAL, me, "suna", text, kind="reply")
-        to_master(project, text, post=False)                       # Suna READS it (before, it only landed on #main)
+        core.team_post(GENERAL, me, MASTER, text, kind="reply")
+        to_master(project, text, post=False)                       # Luna READS it (before, it only landed on #main)
     for a in turn.get("askers", []):                                # another leader asked: its answer wakes the asker
         other = project_of(a) if a.startswith("@") else None
         if other and other != project and hop_ok(me, a): wake(other, me, f"(answer to you) {text}")
@@ -651,7 +653,7 @@ def status():
 
 
 # ---------------------------------------------------------------- the channel commands (TUI, CLI, phone)
-GENERAL = "_general"                              # #main (Kleber + Suna + the leaders); the file keeps its old name
+GENERAL = "_general"                              # #main (Kleber + Luna + the leaders); the file keeps its old name
 DEPLOY = "_deploy"                                # #deploy: every deploy of every app
 TASKS = "_tasks"                                  # #tasks: one board for every project (a view, not a log)
 CHANNEL_NAMES = {GENERAL: "main", DEPLOY: "deploy", TASKS: "tasks"}
@@ -667,7 +669,7 @@ def all_tasks():
         for t in core.task_list(p): out.append({**t, "project": p, "tag": alias_of(p)})
     return sorted(out, key=lambda t: ({"doing": 0, "todo": 1, "blocked": 2, "done": 3}.get(t["status"], 4), -t.get("updated", 0)))
 CHAT_HELP = """commands:
-  <text>             in #project: to its leader (wakes it) · in #general: to Suna
+  <text>             in #project: to its leader (wakes it) · in #general: to Luna
   @scm <text>        wake/talk to a leader (any channel)
   /task <text>       a task for this channel's project  /task @scm <text> a task for any project
   /done <id>         close a task                       /worker <text>   start a worker now
@@ -696,7 +698,7 @@ def chat(channel, text, who=core.HUMAN):
             return f"@{tgt} starts for 60 min (its machine picks it up in a few seconds): {r['request']}"
         if sup_m or sup_ch:                                        # to a running super agent (@root / @home, or its channel)
             return super_say(sup_m.group(1) if sup_m else sup_ch, who, (sup_m.group(2) if sup_m else text) or text)
-        if re.search(r"(?<![\w@])@" + MASTER + r"\b", text, re.I) and channel != GENERAL:   # @suna: the master, from anywhere
+        if re.search(r"(?<![\w@])@(" + "|".join(MASTERS) + r")\b", text, re.I) and channel != GENERAL:   # @suna: the master, from anywhere
             core.team_post(GENERAL, who, MASTER, f"(from #{channel_name(channel)}) {text}")
             return ask_master(f"(from #{channel_name(channel)}) {text}", who)
         if channel == TASKS: raise ValueError("in #tasks use /task @alias <text>, /done <id> (or talk in a channel)")
@@ -709,7 +711,7 @@ def chat(channel, text, who=core.HUMAN):
         if proj:
             enable(proj); r = wake(proj, who, text)
             return f"to @{alias_of(proj)}: {r['delivery']}"
-        core.team_post(GENERAL, who, "suna", text)
+        core.team_post(GENERAL, who, MASTER, text)
         r = ask_master(text, who)
         return r
     cmd, _, rest = text[1:].partition(" "); cmd = cmd.lower(); rest = rest.strip()
@@ -784,26 +786,26 @@ def chat(channel, text, who=core.HUMAN):
     raise ValueError(f"unknown command /{cmd} (try /help)")
 
 def ask_master(text, who=core.HUMAN):
-    """#general: hand a message to Suna (the master) through the orchestrator provider ([orchestrator] provider = "http"
+    """#general: hand a message to Luna (the master) through the orchestrator provider ([orchestrator] provider = "http"
     pointing at her API) when [crew] master = "orchestrator"; until then it only stays on the channel."""
     m = cfg().get("master") or ""
-    if not m: return "posted to #general (Suna is not connected yet: [crew] master)"
+    if not m: return "posted to #general (Luna is not connected yet: [crew] master)"
     try:
         from . import orchestrator
-        brief = f"\n\n{master_briefing()}" if cfg().get("briefing", True) else ""    # off once Suna has the hub tools
+        brief = f"\n\n{master_briefing()}" if cfg().get("briefing", True) else ""    # off once Luna has the hub tools
         reply = orchestrator.get_provider().send(f"[{who} in #main] {text}{brief}")
     except Exception as e:
-        return f"Suna did not answer: {str(e)[:160]}"
-    core.team_post(GENERAL, "suna", who, reply, kind="master")
+        return f"Luna did not answer: {str(e)[:160]}"
+    core.team_post(GENERAL, MASTER, who, reply, kind="master")
     # without her own tools (briefing mode) a line STARTING with @alias is an order to that leader; with the hub tools she
     # wakes leaders herself (raid_wake), so a mention inside her answer is just a mention, never a wake-up
     woke = [] if not cfg().get("briefing", True) else [
         t for line in reply.splitlines() if re.match(r"\s*@[\w-]+", line) for t in mentions(line.split()[0])]
-    for t in woke: enable(t); wake(t, "suna", reply)
-    return "Suna answered" + (" and woke " + ", ".join("@" + alias_of(t) for t in woke) if woke else "")
+    for t in woke: enable(t); wake(t, MASTER, reply)
+    return "Luna answered" + (" and woke " + ", ".join("@" + alias_of(t) for t in woke) if woke else "")
 
 def master_briefing():
-    """what Suna is told with every #general message: the crew and how to give a leader work"""
+    """what Luna is told with every #general message: the crew and how to give a leader work"""
     rows = []
     for p in core.load_projects():
         if p.startswith("_"): continue
@@ -821,6 +823,7 @@ def master_briefing():
 # ---------------------------------------------------------------- the view model shared by the TUI and the web app
 def _nick(project, frm):
     if frm == core.HUMAN: return "you"
+    if frm == OLD_MASTER: return MASTER                        # messages from before the rename
     if frm == LEADER and project and not project.startswith("_"): return f"@{alias_of(project)}"
     return frm
 
@@ -891,10 +894,10 @@ def overview():
     return rows
 
 
-# ---------------------------------------------------------------- Suna reviews finished tasks
+# ---------------------------------------------------------------- Luna reviews finished tasks
 REVIEWS = CREWDIR / "reviews.json"
 
-# ---------------------------------------------------------------- agents -> Suna (her inbox), and the loop guard
+# ---------------------------------------------------------------- agents -> Luna (her inbox), and the loop guard
 def _hops_file(): return CREWDIR / "hops.json"
 def _master_file(): return CREWDIR / "master_inbox.json"
 
@@ -910,22 +913,22 @@ def hop_ok(src, dst, per_hour=None):
     return True
 
 def to_master(project, text, frm=None, post=True):
-    """a leader writes to Suna: it shows on #main and is queued for her; the supervisor hands it to her chat and her
+    """a leader writes to Luna: it shows on #main and is queued for her; the supervisor hands it to her chat and her
     answer goes back to that leader"""
     frm = frm or f"@{alias_of(project)}"
     if not (text or "").strip(): raise ValueError("empty message")
     if post: core.team_post(GENERAL, frm, MASTER, text)
-    if not cfg().get("master"): return "posted on #main (Suna is not connected)"
+    if not cfg().get("master"): return "posted on #main (Luna is not connected)"
     try: items = json.loads(_master_file().read_text())
     except Exception: items = []
     items.append({"id": uuid.uuid4().hex[:8], "project": project, "from": frm, "text": text[:4000], "ts": time.time(), "status": "queued"})
     CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_master_file(), items[-200:])
-    return "queued for Suna"
+    return "queued for Luna"
 
 QUIET = {"ok", "ok.", "noted", "noted.", "👍", "certo", "beleza", "ack", "roger", "wilco"}
 
 def process_master(limit=3):
-    """hand what the leaders wrote to Suna to her chat; her answer is posted on #main and goes back to that leader"""
+    """hand what the leaders wrote to Luna to her chat; her answer is posted on #main and goes back to that leader"""
     try: items = json.loads(_master_file().read_text())
     except Exception: return []
     did = []
@@ -938,15 +941,15 @@ def process_master(limit=3):
                 f"{it['from']}. If it needs nothing from you, answer only: ok)").strip()
         except Exception as e:
             it["status"] = "queued" if time.time() - it["ts"] < 1800 else "failed"; core.write_json_atomic(_master_file(), items)
-            did.append(f"{it['from']} -> suna: {str(e)[:120]}"); break
+            did.append(f"{it['from']} -> luna: {str(e)[:120]}"); break
         if reply.lower().strip(" .!") in {q.strip(" .!") for q in QUIET} or not reply:
-            did.append(f"{it['from']} -> suna: ok"); continue
+            did.append(f"{it['from']} -> luna: ok"); continue
         core.team_post(GENERAL, MASTER, it["from"], reply, kind="master")
-        if hop_ok(MASTER, it["from"]): wake(it["project"], MASTER, reply); did.append(f"{it['from']} -> suna -> back to {it['from']}")
-        else: did.append(f"{it['from']} -> suna (hop limit: not woken again)")
+        if hop_ok(MASTER, it["from"]): wake(it["project"], MASTER, reply); did.append(f"{it['from']} -> luna -> back to {it['from']}")
+        else: did.append(f"{it['from']} -> luna (hop limit: not woken again)")
     return did
 
-# ---------------------------------------------------------------- autonomy: Suna's heartbeat round
+# ---------------------------------------------------------------- autonomy: Luna's heartbeat round
 def _patrol_file(): return CREWDIR / "patrol.json"
 
 PATROL_MSG = ("HEARTBEAT ROUND (automatic, every {h}h). Our goal is to make money and keep every product improving. With your "
@@ -957,7 +960,7 @@ PATROL_MSG = ("HEARTBEAT ROUND (automatic, every {h}h). Our goal is to make mone
               "the projects that matter most for the business first. Then tell Kleber in 3-6 lines what you started.")
 
 def patrol(now=None):
-    """[crew] autonomy = true: every patrol_hours (default 3) Suna makes her round and gives the leaders work, outside
+    """[crew] autonomy = true: every patrol_hours (default 3) Luna makes her round and gives the leaders work, outside
     [crew] quiet hours ("23-7" by default, local time)"""
     c = cfg()
     if not c.get("autonomy") or not c.get("master"): return ""
@@ -983,7 +986,7 @@ def queue_review(project, task, who=""):
     CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(REVIEWS, items[-200:])
 
 def process_reviews(limit=2):
-    """send queued reviews to Suna (a few per supervisor pass); her @alias lines wake the leader with what to fix"""
+    """send queued reviews to Luna (a few per supervisor pass); her @alias lines wake the leader with what to fix"""
     try: items = json.loads(REVIEWS.read_text())
     except Exception: return []
     did = []
@@ -1007,7 +1010,7 @@ PRIV_STATES = ("pending", "allowed", "denied", "running", "done")
 def is_human():
     """True when the caller is a person, not an agent: outside tmux, or in a pane that is not an agent's. An agent that
     runs `raidpoint crew say /allow` from its own shell is still an agent (its TMUX_PANE is an agent pane)."""
-    if core.CALLER.get(): return False                       # the hub acting for Suna (or any server for an agent)
+    if core.CALLER.get(): return False                       # the hub acting for Luna (or any server for an agent)
     pid = os.environ.get("TMUX_PANE")
     if not pid: return True
     for proj in core.load_projects():
@@ -1072,7 +1075,7 @@ def request_super(target, task, why="", minutes=60, by=core.HUMAN, project=None,
     return {"request": r["id"], "status": r["status"]}
 
 def super_say(target, who, text):
-    """a message to a running super agent (Kleber or Suna); its node types it in"""
+    """a message to a running super agent (Kleber or Luna); its node types it in"""
     with _Priv() as items:
         r = next((i for i in reversed(items) if i.get("kind") == "super" and i["target"] == target and i["status"] in ("allowed", "running")), None)
         if not r: raise ValueError(f"no @{target} session is running (Kleber starts one with /super {target} <minutes> <task>)")
@@ -1250,7 +1253,7 @@ def _super_prompt(req, deadline):
     what = SUPER.get(req["target"], req["target"])
     return (f"You are @{req['target']}, a SUPER agent with {what}, for ONE session approved by Kleber (/allow) until "
             f"{time.strftime('%H:%M', time.localtime(deadline))}. This is production: explain what you will do before anything "
-            "destructive, make a backup before changing configuration, never print secrets. Kleber (and Suna) may write to "
+            "destructive, make a backup before changing configuration, never print secrets. Kleber (and Luna) may write to "
             f"you while you work. TASK: {req['task']}" + (f" (why: {req['why']})" if req.get("why") else "") +
             f"\n\nWhen finished run exactly: raidpoint node report {req['id']} 'DONE: <what you did, 3-6 lines>' "
             "(or 'FAILED: <why>'). Your session ends then, or at the deadline.")
@@ -1312,7 +1315,7 @@ def node_tick(hub, rpc=None):
             core.tmux_local("kill-session", "-t", f"={st['session']}")
             rpc("/raid/crew/report", {"id": rid, "text": "the time limit ended the session." + _audit(st), "status": "expired", "node": name})
             f.unlink(); did.append(f"{rid}: @{st['target']} expired"); continue
-        if sup and alive and not rep.exists():                                                   # messages from Kleber/Suna
+        if sup and alive and not rep.exists():                                                   # messages from Kleber/Luna
             for m in rpc("/raid/crew/messages", {"id": rid}).get("mensagens", []):
                 core.tmux_local("send-keys", "-t", f"={st['session']}:", "-l", "--", " ".join(f"[{m['from']}] {m['text']}".split()))
                 time.sleep(0.25); core.tmux_local("send-keys", "-t", f"={st['session']}:", "Enter")

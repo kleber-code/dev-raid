@@ -7,7 +7,7 @@
 
   const items = $derived.by(() => {
     const out = [
-      { kind: "channel", title: "#main", sub: "Suna, the master", run: () => select(GENERAL) },
+      { kind: "channel", title: "#main", sub: "Luna, the master", run: () => select(GENERAL) },
       ...S.projects.map(p => ({ kind: "channel", title: "#" + p.alias, sub: `${p.project} · leader ${p.leader}`, run: () => select(p.project) })),
       { kind: "channel", title: "#deploy", sub: "every deploy", run: () => select(DEPLOY) },
     ];

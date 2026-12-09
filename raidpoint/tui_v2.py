@@ -8,7 +8,7 @@ Text from agents is always plain text."""
 import os, time
 
 from rich.text import Text
-from textual import on, work
+from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.command import Hit, Hits, Provider
@@ -21,7 +21,7 @@ from .tui_app import AgentScreen, Ask, Pick, Reader, PaneView, send_key, LEAVE_T
 
 SUPERCH = {crew.super_channel(t): t for t in crew.SUPER}       # #root (the VPS as root) and #home (Kleber's PC)
 SPECIAL = (crew.GENERAL, crew.DEPLOY) + tuple(SUPERCH)
-LEADER_KEYS = [  # Ctrl+X menu: key, label, action
+LEADER_KEYS = [  # F10 menu: key, label, action
     ("t", "terminal of the leader (split)", "term_leader"), ("o", "open a terminal…", "terminals"),
     ("f", "terminal full screen", "term_full"), ("x", "close the terminal", "term_close"),
     ("w", "start a worker…", "worker"), ("n", "new task…", "task"), ("k", "wake the leader", "wake"),
@@ -31,7 +31,7 @@ LEADER_KEYS = [  # Ctrl+X menu: key, label, action
 KEYS_TEXT = """KEYS
 
   Ctrl+P          find anything: projects, terminals, actions, themes
-  Ctrl+X          the action menu (shows its keys)
+  F10 or Ctrl+X   the action menu (shows its keys)
   Alt+↑ / Alt+↓   previous / next buffer (also Alt+←/→, F5/F6)   Ctrl+X 1..9  jump to buffer N
   Alt+A           jump to the next buffer with news ([Act: ...] in the status bar)
   Tab             message box → activity → projects
@@ -41,8 +41,8 @@ KEYS_TEXT = """KEYS
 
 MESSAGE BOX
 
-  text            to this project's leader (it wakes up) · in #main: to Suna
-  @alias text     wake / talk to any leader        @suna text  the master
+  text            to this project's leader (it wakes up) · in #main: to Luna
+  @alias text     wake / talk to any leader        @luna text  the master
   /task /worker /stop /steer /think /allow /deny /redeploy /log /clear /help"""
 
 
@@ -110,6 +110,7 @@ class Raid(App):
     """
     BINDINGS = [
         Binding("ctrl+x", "leader", "menu", priority=True),
+        Binding("f10", "leader", show=False, priority=True),
         Binding("alt+up", "move(-1)", "prev project", priority=True),
         Binding("alt+down", "move(1)", "next project", priority=True),
         Binding("alt+left", "move(-1)", show=False, priority=True),
@@ -150,7 +151,7 @@ class Raid(App):
                     yield Static(id="termbar")
                     yield PaneView("", "", id="term")
                 yield Static(id="status")
-                yield Input(id="input", placeholder="type to talk · @alias · /help · Ctrl+X menu · Ctrl+P find · F1 keys")
+                yield Input(id="input", placeholder="type to talk · @alias · /help · F10 menu · Ctrl+P find · F1 keys")
             yield ListView(id="activity")
         yield Footer()
 
@@ -174,7 +175,7 @@ class Raid(App):
             last = core.team_read(special, limit=1)
             rows_last = last[-1] if last else None
             self._hot.setdefault("_special", {})[special] = (rows_last["ts"], rows_last["from"]) if rows_last else (0, "")
-        new = crew.feed(ch, since=self._last.get(ch, 0))
+        new = crew.feed(ch, since=self._last.get(ch, 0), limit=300 if self._last.get(ch) else 60)   # first paint: the recent part
         act = crew.activity(ch) if ch not in SPECIAL else {}
         reqs = len(core.pending_requests()) + len(crew.privileges("pending"))
         plan = core.plan_status() or {}
@@ -184,7 +185,7 @@ class Raid(App):
         if seq < self._painted or ch != self.channel: return
         self._painted = seq; self.rows = rows; self.act = act
         # title bar: the topic of the buffer (WeeChat)
-        if ch == crew.GENERAL: topic = "you, Suna and every leader · type to talk to Suna · @alias wakes a leader"
+        if ch == crew.GENERAL: topic = "you, Luna and every leader · type to talk to Luna · @alias wakes a leader"
         elif ch == crew.DEPLOY: topic = "every deploy of every app · /redeploy @x · /log @x"
         elif ch in SUPERCH:
             x = getattr(self, "_supers", {}).get(ch, {})
@@ -210,7 +211,7 @@ class Raid(App):
             seg.append(Text.assemble(("[Act: ", "dim"), *[(f"{n}{',' if i < len(hot) - 1 else ''}", f"bold {self.c('accent' if hi else 'text')}") for i, (n, hi) in enumerate(hot)], ("] ", "dim")))
         if pl: seg.append(Text(f"[{pl}]", style="dim"))
         self.query_one("#status", Static).update(Text.assemble(*seg))
-        self.query_one("#input", Input).placeholder = f"[#{self._bufname(ch)}]  type to talk · @alias · /help · Ctrl+X menu · Ctrl+P find · F1 keys"
+        self.query_one("#input", Input).placeholder = f"[#{self._bufname(ch)}]  type to talk · @alias · /help · F10 menu · Ctrl+P find · F1 keys"
         # banner
         b = self.query_one("#banner", Static)
         if reqs: b.update(f" {reqs} waiting for you — Ctrl+X a "); b.add_class("show")
@@ -280,7 +281,7 @@ class Raid(App):
             for w in act["workers"]: items.append(("w", f"+{w['name']}", w["state"], w["pane"]))
             for x in act["terminals"]: items.append(("t", f" {x['name']}", x["cmd"], x["pane"]))
         else:
-            items = [("me", " you", "", None), ("m", "@suna", "master", None)] + [
+            items = [("me", " you", "", None), ("m", "@luna", "master", None)] + [
                 ("l", f"@{r['alias']}", r["leader"], None) for r in self.rows if r["leader"] in ("idle", "working")]
         sig = tuple(items)
         if sig == self._act_sig: return
@@ -296,7 +297,7 @@ class Raid(App):
 
     def nick_color(self, nick):
         if nick == "you": return self.c("accent")
-        if nick == "suna": return self.c("secondary")
+        if nick in crew.MASTERS: return self.c("secondary")
         import hashlib
         return self.NICK_COLORS[int(hashlib.md5(nick.encode()).hexdigest(), 16) % len(self.NICK_COLORS)]
 
@@ -325,7 +326,7 @@ class Raid(App):
             g.add_row(t, Text("--", style=f"bold {col}"), "│", body); return g
         same = prev is not None and prev.get("from") == who and prev.get("type") in ("msg", "reply") and c["ts"] - prev["ts"] < 120
         body = Text(c["text"])
-        if c.get("to") not in ("all", "you", "suna", "human", crew.LEADER, None, f"@{self._bufname(self.channel)}"): body = Text.assemble((f"→{c['to']} ", "dim"), body)
+        if c.get("to") not in ("all", "you", *crew.MASTERS, "human", crew.LEADER, None, f"@{self._bufname(self.channel)}"): body = Text.assemble((f"→{c['to']} ", "dim"), body)
         if typ == "privilege": body.stylize(f"bold {self.c('warning')}")
         body.highlight_regex(r"@[\w-]+", f"bold {self.c('accent')}")
         g.add_row("" if same else t, Text("" if same else who[:12], style=f"bold {self.nick_color(who)}"), "│", body)
@@ -338,15 +339,12 @@ class Raid(App):
         self.query_one("#conv", RichLog).clear(); self._act_sig = None; self.term_close()
         name = "#main" if ch == crew.GENERAL else "#deploy" if ch == crew.DEPLOY else f"@{crew.alias_of(ch)}"
         self.query_one("#input", Input).placeholder = (f"to {name}" + (" (wakes it)" if ch not in SPECIAL else "")
-                                                       + " · /help · Ctrl+X menu · Ctrl+P find")
+                                                       + " · /help · F10 menu · Ctrl+P find")
         self.reload()
 
-    @on(ListView.Highlighted, "#projects")
-    def _hl(self, e):
-        if e.item is not None and e.item.name: self.switch(e.item.name)
-
-    @on(ListView.Selected, "#projects")
+    @on(ListView.Selected, "#projects")                       # arrows only move in the list; Enter (or a click) opens
     def _sel(self, e):
+        if e.item is not None and e.item.name: self.switch(e.item.name)
         self.screen.add_class("reading"); self.query_one("#input").focus()
 
     def action_move(self, step):
@@ -371,7 +369,9 @@ class Raid(App):
             if self._esc: self._esc.stop(); self._send_esc()
             send_key(self._term_proj, self.term_pid, e); self.set_timer(0.05, self.refresh_term); return
         if e.key == "escape":
-            e.stop(); self.screen.remove_class("reading"); self.query_one("#projects").focus()
+            e.stop()
+            if self.term_pid: return self.term_close()                       # Esc outside the split terminal closes it
+            self.screen.remove_class("reading"); self.query_one("#projects").focus()
 
     def _send_esc(self):
         self._esc = None
@@ -381,8 +381,11 @@ class Raid(App):
     def term_open(self, project, pid, title):
         self.term_pid, self._term_proj = pid, project
         v = self.query_one("#term", PaneView); v.pid = pid
-        self.query_one("#termbar", Static).update(Text.assemble((f" {title} ", "bold"), "  typing goes to it · Esc Esc or Ctrl+X back · Ctrl+X f full screen · Ctrl+X x close"))
+        self.query_one("#termbar", Static).update(Text.assemble((f" {title} ", "bold"), "  typing goes to it · Esc Esc: back to the message box · Esc again (or click here): close · F10 f: full screen"))
         self.query_one("#termpanel").add_class("show"); v.focus(); self.refresh_term()
+
+    @on(events.Click, "#termbar")
+    def _termbar_click(self, e): self.term_close(); self.query_one("#input").focus()
 
     def term_close(self):
         self.term_pid = None
@@ -405,7 +408,7 @@ class Raid(App):
             self.term_open(self.channel, pid, (item[1].split("\n")[0][2:].split("  ")[0] if item else pid))
         elif not pid: self.notify("the leader is asleep: write to it to wake it")
 
-    # ---------------- actions (Ctrl+X menu, palette)
+    # ---------------- actions (F10 menu, palette)
     @work
     async def action_leader(self):
         a = await self.push_screen_wait(LeaderMenu())
@@ -458,7 +461,7 @@ class Raid(App):
             self.term_open(p, pid, title)
 
     def palette_items(self):
-        items = [("#main — talk to Suna", "channel", lambda: self.switch(crew.GENERAL)),
+        items = [("#main — talk to Luna", "channel", lambda: self.switch(crew.GENERAL)),
                  ("#deploy — every deploy", "channel", lambda: self.switch(crew.DEPLOY))]
         for r in self.rows:
             items.append((f"#{r['alias']} — {r['project']} ({r['leader']})", "project", (lambda p=r["project"]: self.switch(p))))

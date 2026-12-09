@@ -1,5 +1,5 @@
 <script>
-  // The conversation as cards: your messages, leader replies, worker results, tasks, deploys, Suna's answers, and the
+  // The conversation as cards: your messages, leader replies, worker results, tasks, deploys, Luna's answers, and the
   // crew's system lines (dimmed). Every text is inserted as text (links are made only from http(s) URLs).
   import { tick } from "svelte";
   import { S, isProject, label } from "./store.svelte.js";
@@ -52,7 +52,7 @@
     });
   });
 
-  const empty = $derived(S.channel === "_general" ? "Talk to Suna, the master. She can wake any leader with @alias."
+  const empty = $derived(S.channel === "_general" ? "Talk to Luna, the master. She can wake any leader with @alias."
     : S.channel === "_deploy" ? "Deploys of every app show up here." : `Write to @${label(S.channel)} below: a plain message wakes the leader.`);
 </script>
 
@@ -74,7 +74,7 @@
         <article class="card t-{c.type}" class:mine={c.from === "you"} class:cont={r.cont}>
           {#if !r.cont}
             <header class="card-head">
-              <span class="who" class:leader={c.from.startsWith("@")} class:suna={c.from === "suna"}>{c.from}</span>
+              <span class="who" class:leader={c.from.startsWith("@")} class:suna={c.from === "luna"}>{c.from}</span>
               {#if c.to && c.to !== "all" && c.to !== "you"}<span class="to">→ {c.to}</span>{/if}
               {#if typeLabel[c.type]}<span class="tag">{typeLabel[c.type]}{#if c.task} {c.task}{/if}</span>{/if}
               {#if c.status}<span class="badge {statusClass(c.status)}">{c.status}</span>{/if}

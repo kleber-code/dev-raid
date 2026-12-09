@@ -74,6 +74,8 @@ class PaneView(Static, can_focus=True):
 
     def show(self, raw):
         h = max(1, self.size.height); w = max(10, self.size.width)
+        if (raw, h, w) == getattr(self, "_shown", None): return          # nothing changed: no redraw (cheap over SSH)
+        self._shown = (raw, h, w)
         lines = raw.rstrip("\n").split("\n")
         while lines and not lines[-1].strip(): lines.pop()                # the empty bottom of a short screen
         t = Text.from_ansi("\n".join(lines[-h:])); t.no_wrap = True; t.overflow = "crop"
@@ -391,7 +393,7 @@ class Raid(App):
         if self._paints < 3: self._paints += 1; self.refresh_bindings()     # footer: only this tab's keys
         # info line
         if p == GENERAL:
-            self.query_one("#info", Static).update(Text.assemble(("#general", "bold"), "  ·  you, Suna and every leader (@alias)"))
+            self.query_one("#info", Static).update(Text.assemble(("#general", "bold"), "  ·  you, Luna and every leader (@alias)"))
             self.fill_team(); return
         g = d["git"] or {}; parts = [Text(f"#{_crew.alias_of(p)}", style="bold"), Text(p)]
         if g.get("branch"): parts.append(Text(f"{g['branch']}" + (f" · {g['dirty']} changed" if g.get("dirty") else ""), style="cyan"))
@@ -525,11 +527,11 @@ class Raid(App):
         for m in core.team_read(self.proj, since=self._team_last, limit=300):
             t = time.strftime("%H:%M", time.localtime(m["ts"]))
             who = "you" if m["from"] == core.HUMAN else m["from"]
-            color = {"you": "magenta", "crew": "grey50", "suna": "cyan"}.get(who, "yellow" if who.startswith("w-") else "green")
+            color = {"you": "magenta", "crew": "grey50", "luna": "cyan", "suna": "cyan"}.get(who, "yellow" if who.startswith("w-") else "green")
             to = "" if m["to"] in ("all", core.HUMAN) else f" → {m['to']}"
             log.write(Text.assemble((f"{t} ", "grey50"), (f"<{who}>", f"bold {color}"), (to, "grey50"), " ", m["text"]))
             self._team_last = m["ts"]
-        lines = [Text("PEOPLE", style="bold grey50"), Text.assemble(("● ", "magenta"), "you"), Text.assemble(("● ", "cyan"), "suna (master)"), Text("")]
+        lines = [Text("PEOPLE", style="bold grey50"), Text.assemble(("● ", "magenta"), "you"), Text.assemble(("● ", "cyan"), "luna (master)"), Text("")]
         for proj, alias, members, queued in self.d.get("crew", []):
             lead = next((m for m in members if m.get("role") == "leader"), None)
             st = "asleep" if not lead or lead["state"] == "gone" else lead["state"]

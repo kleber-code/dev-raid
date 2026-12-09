@@ -8,12 +8,12 @@ Design agreed with Kleber on 2026-12-08, using patterns from Nous Research's Her
 | Role | Lives on | Life | Wakes up when |
 |---|---|---|---|
 | **Kleber** | anywhere (TUI over SSH, phone) | — | — |
-| **Suna** (master) | VPS (Hermes) | always on, the only **heartbeat** | her own heartbeat, or a message to her |
-| **Leader** (one per project, nick = the project's short alias: `@scm`, `@shadow`...) | **VPS only** | persistent conversation, **no heartbeat**: sleeps when idle | an `@alias` from Kleber or Suna, or a worker reporting back |
+| **Luna** (master) | VPS (Hermes) | always on, the only **heartbeat** | her own heartbeat, or a message to her |
+| **Leader** (one per project, nick = the project's short alias: `@scm`, `@shadow`...) | **VPS only** | persistent conversation, **no heartbeat**: sleeps when idle | an `@alias` from Kleber or Luna, or a worker reporting back |
 | **Worker** | VPS (normal) or **PC** (privileged) | one task, **dies when it ends** | started by its leader |
 
 - **Aliases**: every project has a short name used as the leader's nick and the channel: `scm` = neodelta-next.
-- **Channels**: `#general` (Kleber + Suna) and one per project (`#scm`). A message in a project channel without an
+- **Channels**: `#general` (Kleber + Luna) and one per project (`#scm`). A message in a project channel without an
   `@` goes to its leader (Hermes "routing: lead", `hosted_room_lead.py`).
 - **Bot loops**: agent-to-agent messages carry a hop count; after N hops without a human, they stop (Hermes
   `bot_loop_guard.py`).
@@ -53,7 +53,7 @@ Design agreed with Kleber on 2026-12-08, using patterns from Nous Research's Her
   in) and offers workers that can use the PC: Kleber's files in allowed folders, games/mods (Varredura), privileged
   SSH.
 - A leader that needs one calls `request_privilege(task, why)`. Kleber sees it in the channel and on the phone and
-  answers **`/allow @scm`** (or `/deny @scm`). Only Kleber can allow; Suna and leaders cannot.
+  answers **`/allow @scm`** (or `/deny @scm`). Only Kleber can allow; Luna and leaders cannot.
 - The grant is keyed to **that one worker** and is revoked when the worker dies (Hermes keys grants by session and
   clears them in the child's cleanup: `approval/gate.py _session_grant_key`, `clear_session`).
 - The PC node never accepts shell commands from the VPS, only "start a privileged worker for this allowed task";
@@ -65,7 +65,7 @@ Per-tier chains, a provider out of quota is locked until it resets (`raidpoint/c
 
 - leader: Claude Opus → agy Argon → agy Hydrogen → OpenRouter DeepSeek
 - worker: Claude Sonnet → agy Argon → agy Hydrogen → OpenRouter GLM
-- thinker (`think`, for Suna and leaders): Claude Opus → agy Opus → OpenRouter DeepSeek
+- thinker (`think`, for Luna and leaders): Claude Opus → agy Opus → OpenRouter DeepSeek
 
 ## Commands (TUI and phone)
 
@@ -76,7 +76,7 @@ Per-tier chains, a provider out of quota is locked until it resets (`raidpoint/c
 
 All five steps are built and running on the VPS: aliases, durable inbox, @ wake and sleeping leaders
 (`devraid-crew.service`); the worker watchdog and typed results; the IRC chat in the TUI (#general, channels, nick
-list, /commands); privileged PC workers (`raidpoint node`, needs `[node] folders` on the PC); Suna as master of
+list, /commands); privileged PC workers (`raidpoint node`, needs `[node] folders` on the PC); Luna as master of
 #general (orchestrator provider `http` -> her `/api/chat`, her `@alias` lines wake leaders).
 
 ## Build order
@@ -85,4 +85,4 @@ list, /commands); privileged PC workers (`raidpoint node`, needs `[node] folders
 2. Worker monitoring: shared watchdog, typed results, written-then-delivered, replay at start.
 3. The IRC-style TUI: channels, nick list (leaders asleep/awake, workers), the commands above.
 4. `request_privilege` + `/allow` + the PC node (outbound connection, privileged workers, grant dies with the worker).
-5. Suna as master: her heartbeat and `@` wake, using these tools.
+5. Luna as master: her heartbeat and `@` wake, using these tools.
