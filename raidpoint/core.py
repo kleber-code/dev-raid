@@ -56,6 +56,9 @@ CONFIG_DEFAULT = {
     # Satela PaaS bridge (raidpoint/satela.py): the /manage/v1 base and the API key as a Project secret "<project>/<NAME>"
     # (empty = the calling project's SATELA_API_KEY, else the 'satela' project's)
     "satela": {"url": "https://api.satela.com.br/manage/v1", "key": ""},
+    # the crew (raidpoint/crew.py): yolo = agents start without permission prompts; the model chains (leader / worker /
+    # thinker = ["provider:model", ...]) can be set here by hand, the defaults are in crew.DEFAULT_CHAINS
+    "crew": {"yolo": False},
     # GTK format: "<Alt>d", "<Control><Shift>p"...  ("" disables)
     "keys": {
         "palette": "<Alt>d", "settings": "<Alt>comma", "changes": "<Alt>g",
