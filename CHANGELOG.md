@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- **Web app for the crew:** `raidpoint web` now serves a Svelte app (source in `webapp/`, built into `raidpoint/webui`,
+  so the server still needs no Node). It has the project list, the channel's conversation as cards, the activity
+  (leader, workers, terminals, tasks) and a message box that goes through the same `crew.chat` as the TUI. Leaders,
+  workers and terminals open as live terminals (xterm.js over a WebSocket that mirrors the tmux pane, full keyboard,
+  Esc Esc closes). You can dictate (Web Speech, pt-BR/en), attach or paste images (`POST /api/upload` saves them under
+  `<project>/.raid/uploads`, and the leader gets the path), answer approvals and `/allow` requests from a banner, use
+  Ctrl+K and Alt+↑/↓, and switch between dark and light. On a phone it goes projects → chat → activity.
+  Rebuild: `cd webapp && npm ci && npm run build`.
 - **The /dev/raid agent:** `raidpoint agent` is a coding agent for the terminal and panes, on any OpenRouter model
   (DeepSeek by default). It has file, edit, search, shell, web and task-list tools, plus every raidpoint MCP tool. It comes
   with ask/auto/yolo permissions, saved and resumable sessions, automatic compaction, cost tracking, project briefing and
