@@ -129,6 +129,34 @@ devraid task api                     # what got done (results are also posted to
 The worker requeues a task whose agent died (twice, then marks it blocked) and closes finished task panes after 15 minutes.
 For unattended nights use an agent preset that does not stop at permission prompts.
 
+## raidpoint nvim
+
+/dev/raid inside Neovim (0.10+), light enough for ssh/mosh: channels and projects on the left; a project opens straight into
+its agent (the crew's tmux session). `Alt+c` switches to **live** (the leader's transcript: words, tool lines, diffs) and to
+the project's chat. Start it on the VPS, logged in as the user that runs the crew:
+
+```
+ssh -t <vps> 'bash -lc "raidpoint nvim"'     # the login shell puts ~/.local/bin in PATH
+mosh <vps> -- bash -lc 'raidpoint nvim'      # same, over mosh (better on a bad connection)
+```
+
+| Key | Action |
+|---|---|
+| `Space Space` / `Alt+p` | menu: projects, shell / agy / claude in a project |
+| `Enter` (left list) | open the channel or project |
+| `Alt+j` / `Alt+k` (or `Tab` / `Shift+Tab`) | next / previous channel |
+| `Alt+1…9` | go to channel N of the list |
+| `Alt+c` | a project: agent terminal → live → chat → agent terminal |
+| `Alt+e` | interrupt the project's leader (Esc in its pane) |
+| `Enter` (on a live tool line) | full detail in a float (`q` / `Esc` closes) |
+| `Esc Esc` | leave the agent terminal (then `Ctrl+w h`: the list) |
+| `Ctrl+a` (in the agent) | tmux prefix (`n` / `p`: windows) |
+| `?` | key help |
+| `:qa` | quit |
+
+`Space Space`, `Tab`, `?` and `Enter` work in normal mode. Live and chat open in the message box (insert mode): press `Esc`
+first, and `Ctrl+w k` to move up to the transcript.
+
 ## What agents are told about git
 
 Agents tend to leave work uncommitted. Every briefing carries a git protocol: commit in small logical commits, never end a task
