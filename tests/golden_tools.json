@@ -1047,5 +1047,45 @@
    "type": "object"
   },
   "name": "whatsapp_send"
+ },
+ {
+  "name": "live_events",
+  "description": "The leader working live: its words, tool lines and diffs since offset (0 = the latest part; keep the returned offset/transcript for the next call; reset=true: drop what you had) and its state. Secrets masked",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    },
+    "offset": {
+     "type": "integer"
+    },
+    "transcript": {
+     "type": "string"
+    },
+    "limit": {
+     "type": "integer"
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "prs",
+  "description": "Open pull requests of the project's GitHub repo: number, title, author, branch, link, draft, review, CI (passed|failed|running|none)",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    },
+    "limit": {
+     "type": "integer"
+    }
+   },
+   "required": []
+  }
  }
 ]
