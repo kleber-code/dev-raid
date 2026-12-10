@@ -11,7 +11,6 @@ local ns = vim.api.nvim_create_namespace("raid")
 local C = { base = "#1e1e2e", mantle = "#181825", crust = "#11111b", s0 = "#313244", s1 = "#45475a", ov = "#6c7086",
             sub = "#a6adc8", text = "#cdd6f4", blue = "#89b4fa", mauve = "#cba6f7", green = "#a6e3a1", yellow = "#f9e2af",
             red = "#f38ba8", peach = "#fab387", teal = "#94e2d5", pink = "#f5c2e7", sky = "#89dceb", lav = "#b4befe" }
-local NICKS = { C.pink, C.mauve, C.blue, C.teal, C.green, C.yellow, C.peach, C.sky, C.lav, C.red }
 
 vim.o.termguicolors = true
 vim.cmd("highlight clear")
@@ -50,19 +49,29 @@ vim.g.mapleader = " "
 local S = { channels = {}, by_id = {}, cur = "_general", seen = {}, last = {}, chat = {}, term = {}, live = {},
             mode = {}, pending = 0, side_map = {}, side_win = nil, main_win = nil, in_win = nil, in_buf = nil }
 
-local function nick_color(n)
-  if n == "you" then return C.mauve end
-  if n == "luna" or n == "suna" then return C.pink end
-  local h = 0
-  for i = 1, #n do h = (h * 31 + n:byte(i)) % 2147483647 end
-  return NICKS[(h % #NICKS) + 1]
+-- one colour per agent in every client: the slot rule of raidpoint/palette.py (docs/agent-colors.md), same pinned
+-- answers (tests/test_palette.py). Temporary Catppuccin values, as in the web app, until Luna's agent-colors.json.
+local FIXED = { human = "human", kleber = "human", you = "human", luna = "luna", suna = "luna", crew = "system", system = "system" }
+local LEADERS = { raid = 0, satela = 2, scm = 4, ["suna-dev"] = 6, launcher = 8 }
+local SLOT_COLORS = { ["agent-0"] = C.blue, ["agent-1"] = C.mauve, ["agent-2"] = C.green, ["agent-3"] = C.peach,
+  ["agent-4"] = C.teal, ["agent-5"] = C.yellow, ["agent-6"] = "#74c7ec", ["agent-7"] = C.lav, ["agent-8"] = C.sky,
+  ["agent-9"] = "#eba0ac", ["agent-10"] = "#f2cdcd", ["agent-11"] = C.red, human = "#f5e0dc", luna = C.pink, system = C.sub }
+local function slot(n)
+  local k = vim.trim(n or ""):gsub("^@+", ""):lower()
+  if FIXED[k] then return FIXED[k] end
+  if LEADERS[k] then return "agent-" .. LEADERS[k] end
+  local h = 0x811c9dc5                                   -- FNV-1a 32; the multiply is split so doubles stay exact
+  for i = 1, #k do
+    h = bit.bxor(h, k:byte(i)) % 2 ^ 32
+    h = ((h % 65536) * 0x01000193 + ((math.floor(h / 65536) * 0x01000193) % 65536) * 65536) % 2 ^ 32
+  end
+  return "agent-" .. (h % 12)
 end
-local nick_groups = {}
 local function nick_hl(n)
-  local g = nick_groups[n]
-  if not g then g = "RaidNick" .. (#vim.tbl_keys(nick_groups) + 1); hl(g, { fg = nick_color(n), bold = true }); nick_groups[n] = g end
-  return g
+  return "RaidNick_" .. slot(n):gsub("-", "_")
 end
+for k, color in pairs(SLOT_COLORS) do hl("RaidNick_" .. k:gsub("-", "_"), { fg = color, bold = true }) end
+_G.RaidPalette = { slot = slot, hl = nick_hl }           -- for tests/test_palette.py
 
 local function run(args, cb)
   local cmd = { RAID }; vim.list_extend(cmd, args)
