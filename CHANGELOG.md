@@ -5,6 +5,9 @@
   (last 7 days) from every crew project, with project colour, owner, age and PR/site links; filter by project, "moved
   today" strip, card details with the result, workers and channel lines. Only Kleber moves a card (drag it or use its
   status menu). Also `/api/kanban`, `/api/kanban/task`, `/api/kanban/move` and `devraid view kanban`. Update the server.
+- **Profile icons:** every chat shows an icon beside the agent colour in the web app. Leaders and Luna set their own
+  with `set_profile`; Kleber with `/avatar` or `devraid avatar`. `get_profiles` and `/api/profiles` for other clients
+  (docs/agent-colors.md).
 - **Root deploy runner (off by default):** `devraid root-deploy status|now|enable|disable <name>` on the root node, first
   job `satela`. A new `main` commit with green GitHub checks runs the app's own deploy script; a commit that adds a
   database migration waits for Kleber. Kleber and the project's leader get the result. Update the server and the node.

@@ -31,6 +31,7 @@
                                  project, and turning failed deploys into tasks (`work` also does it for linked projects)
   devraid team [project] [-f] [@agent] [message]   the team channel: read it, follow it (-f), or post as the human
                                  (@name also types the message into that agent's pane)
+  devraid avatar <emoji|https url|off>   your icon in every chat (agents set theirs with the set_profile tool)
   devraid prs                   open pull requests of every crew project: risk, CI, review, may Luna approve
   devraid pr <project> <number> approve|fix|reject [comment]   decide on one (fix needs a comment)
   devraid connect [status <name> | login <name>] [--json]   connectors (google, github, proton-mail, proton-pass,
@@ -1177,6 +1178,10 @@ def main():
     elif c == "satela":
         try: cmd_satela(a[1:])
         except KeyboardInterrupt: pass
+    elif c == "avatar":                      # Kleber's icon in every chat
+        from raidpoint import profiles
+        try: print(profiles.apply(" ".join(a[1:])))
+        except ValueError as e: sys.exit(str(e))
     elif c == "task": cmd_task(a[1:])
     elif c == "work":
         try: cmd_work(a[1:])

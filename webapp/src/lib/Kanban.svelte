@@ -4,6 +4,7 @@
   import { S, refreshKanban, moveTask, openTask, closeTask, setKanbanFilter } from "./store.svelte.js";
   import { STATUSES, age, filterColumns, keyOf, safeUrl } from "./kanban.js";
   import Icon from "./Icon.svelte";
+  import Avatar from "./Avatar.svelte";
 
   const columns = $derived(filterColumns(S.kanban?.columns, S.kanbanFilter));
   let dragging = $state(""), over = $state("");
@@ -78,7 +79,7 @@
               <button class="kb-open" onclick={() => openTask(c)}>{c.title}</button>
               <div class="kb-card-foot">
                 {#if c.owner}
-                  <span class="kb-owner c-{c.owner_color}"><span class="kb-avatar" aria-hidden="true">{c.icon}</span>{c.owner}</span>
+                  <span class="kb-owner c-{c.owner_color}"><Avatar icon={c.icon} url={c.image_url} />{c.owner}</span>
                 {:else}<span class="kb-owner kb-free">no owner</span>{/if}
                 {#each c.links as l (l.url)}
                   {#if safeUrl(l.url)}<a class="kb-link" href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>{/if}

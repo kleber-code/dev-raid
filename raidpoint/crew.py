@@ -185,6 +185,8 @@ HEAVY_RULE = ("HEAVY JOBS: the server is shared with production sites. Run every
               "jobs at once, never start a gradle daemon outside it (use --no-daemon).")
 
 CHANNEL_STYLE = ("Channel style: short, in the language of the message, NEVER language corrections or English tips. "
+                 "ONE message for several people: when the same news or question is for more than one agent, send ONE "
+                 "message that mentions all of them (@a @b, or to='@a @b') instead of separate messages. "
                  "To another agent use this exact shape, no prose: first line `RESULT done|failed|blocked|partial` (or "
                  "`STATUS working|idle`), then `DID: <=2 lines`, `NEXT: <1 line or ->`, `NEED: <decision/info or ->`, "
                  "`REF: <branch/PR/file>`. Short replies: `ACK` (nothing needed back), `WILCO <task>`, `UNABLE <reason>`, "
@@ -772,6 +774,7 @@ CHAT_HELP = """commands:
   /steer w-x <text>  correct a worker                   /stop w-x        stop a worker
   /think <question>  a deeper answer (Opus first)       /night on|off    the night shift
   /wake @scm  /sleep @scm      /alias <name> <project>
+  /avatar <emoji|https url>  your icon in every chat (/avatar off)
   /allow @scm  /deny @scm      answer a leader's request for a privileged worker on your PC
   /super root|home [min] <task>  start a super agent now (@root: the VPS as root, @home: your PC)
   /allow @root  /deny @root    answer a request for a super agent · @root <text> talks to a running one
@@ -822,6 +825,9 @@ def chat(channel, text, who=core.HUMAN):
     cmd, _, rest = text[1:].partition(" "); cmd = cmd.lower(); rest = rest.strip()
     need = lambda: proj or (_ for _ in ()).throw(ValueError("use this in a project channel"))
     if cmd == "help": return CHAT_HELP
+    if cmd == "avatar":
+        from . import profiles
+        return profiles.apply(rest, who)
     if cmd == "task":                                          # /task text (here) or /task @scm text (anywhere)
         tags = mentions(rest.split()[0]) if rest.startswith("@") else []
         target = tags[0] if tags else proj
@@ -1024,7 +1030,8 @@ def feed(channel, since=0.0, limit=300):
     """the conversation of a project (or #main/#deploy) as typed cards, oldest first:
     {type: msg|reply|result|task|deploy|system|privilege|think|progress, from, ts, text, status, id, display}
     (display: parse_message above)"""
-    out = []
+    from . import palette, profiles
+    out, saved = [], profiles._load()
     for m in core.team_read(channel, since=since, limit=limit):
         kind, text = m.get("kind", "msg"), m.get("text", "")
         if kind == "reply" and not clean_screen(text): continue     # screen leftovers (task panel, spinners): nothing said
@@ -1045,8 +1052,10 @@ def feed(channel, since=0.0, limit=300):
         elif kind in ("reply", "progress"): card["type"] = kind
         else: card["type"] = "msg"
         card["display"] = parse_message(text, kind, card["from"])
-        from . import palette
         card["color"] = palette.slot(card["from"])          # same colour per agent in every client
+        p = profiles.get(card["from"], saved)               # and the same icon
+        card["icon"] = p["icon"]
+        if p["image_url"]: card["image_url"] = p["image_url"]
         out.append(card)
     return out
 

@@ -6,7 +6,7 @@ detail() -> one card + its text, its result, the workers that had it and the cha
 move()   -> change a card's status; Kleber only"""
 import re, time
 
-from . import core, crew, palette
+from . import core, crew, palette, profiles
 
 COLUMNS = (("todo", "To do"), ("doing", "Doing"), ("blocked", "Blocked"), ("done", "Done"))
 DONE_DAYS = 7
@@ -39,21 +39,14 @@ def links(text):
     return out
 
 
-def _icon(name):
-    """the owner's profile icon; without one, its first letter"""
-    try:
-        from . import profiles
-        return profiles.get(name)["icon"]
-    except ImportError:
-        return next((c.upper() for c in palette.key(name) if c.isalnum()), "?")
-
-
-def card(project, t):
+def card(project, t, saved=None):
+    """saved: the profiles file already read (profiles._load), for a whole board"""
     owner = crew._nick(project, t.get("owner") or "") if t.get("owner") else ""
     alias = crew.alias_of(project)
+    who = profiles.get(owner, saved) if owner else {}
     return {"id": t.get("id", ""), "project": project, "alias": alias, "color": palette.slot(alias),
             "title": t.get("title", ""), "status": t.get("status", "todo"), "owner": owner,
-            "icon": _icon(owner) if owner else "", "owner_color": palette.slot(owner) if owner else "system",
+            "icon": who.get("icon", ""), "image_url": who.get("image_url", ""), "owner_color": palette.slot(owner) if owner else "system",
             "created": t.get("created") or 0, "updated": t.get("updated") or 0, "links": links(t.get("result", ""))}
 
 
@@ -68,6 +61,7 @@ def board(project=None, since=None, now=None):
     now = now or time.time()
     since = float(since or today_start(now))
     cols = {k: [] for k, _ in COLUMNS}
+    saved = profiles._load()
     flow, tags = [], []
     for p in projects():
         alias = crew.alias_of(p); tasks = core.task_list(p)
@@ -79,7 +73,7 @@ def board(project=None, since=None, now=None):
         for t in tasks:
             st = t.get("status")
             if st not in cols or (st == "done" and now - (t.get("updated") or 0) > DONE_DAYS * 86400): continue
-            cols[st].append(card(p, t))
+            cols[st].append(card(p, t, saved))
     for k, cards in cols.items():                       # the queue in its order; the rest: latest change first
         cards.sort(key=lambda c: c["created"] if k == "todo" else -c["updated"])
     return {"ts": now, "projects": tags, "flow": sorted(flow, key=lambda f: -f["moved"]),
