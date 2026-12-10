@@ -1,6 +1,6 @@
 // /dev/raid service worker: caches the app shell only, so the app opens at once (and offline shows the last shell).
 // The API, the terminal socket and uploads always go to the network.
-const CACHE = "devraid-shell-v4";
+const CACHE = "devraid-shell-v5";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -9,7 +9,7 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   const req = e.request, u = new URL(req.url);
   if (req.method !== "GET" || u.origin !== location.origin || u.pathname.includes("/api/")) return;
-  const hashed = /-[A-Za-z0-9_-]{8}\.(js|css)$/.test(u.pathname);
+  const hashed = /-[A-Za-z0-9_-]{8}\.(js|css|woff2)$/.test(u.pathname);
   if (hashed) {                                    // content-hashed files never change: cache first
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(r => {
       if (r.ok && r.type === "basic") { const c = r.clone(); caches.open(CACHE).then(x => x.put(req, c)); }
@@ -32,7 +32,7 @@ self.addEventListener("push", e => {
     try { items = (await (await fetch(api("notifications"), { credentials: "include" })).json()).items || []; } catch { /* offline */ }
     const open = new Set((await self.registration.getNotifications()).map(n => n.tag));
     const fresh = items.filter(n => !open.has(n.id));
-    if (!fresh.length) return self.registration.showNotification("/dev/raid", { body: "Something waits for you", tag: "devraid" });
+    if (!fresh.length) return self.registration.showNotification("dev raid", { body: "Something waits for you", tag: "devraid" });
     for (const n of fresh.slice(-3)) {
       await self.registration.showNotification(n.title, { body: n.body, tag: n.id, data: { id: n.id },
         actions: (n.actions || []).map(a => ({ action: a, title: a === "approve" ? "Approve" : "Deny" })) });
