@@ -214,6 +214,8 @@ def t_team_post(a):
     # @leaders: to="@scm", to="Lead" (a worker reporting to its leader) or @mentions in the text wake them up
     targets = []
     if to.startswith("@") and crew.project_of(to): targets.append(crew.project_of(to))
+    elif to.count("@") > 1 or "," in to:                                  # to="@scm @raid": one message, several leaders
+        targets += [x for x in crew.mentions(to) if x not in targets]
     if to.lower() == crew.LEADER.lower(): targets.append(p)
     targets += [x for x in crew.mentions(text) if x not in targets]
     targets = [x for x in targets if not (x == p and me == crew.LEADER)]        # a leader never wakes itself

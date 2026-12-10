@@ -185,6 +185,8 @@ HEAVY_RULE = ("HEAVY JOBS: the server is shared with production sites. Run every
               "jobs at once, never start a gradle daemon outside it (use --no-daemon).")
 
 CHANNEL_STYLE = ("Channel style: short, in the language of the message, NEVER language corrections or English tips. "
+                 "ONE message for several people: when the same news or question is for more than one agent, send ONE "
+                 "message that mentions all of them (@a @b, or to='@a @b') instead of separate messages. "
                  "To another agent use this exact shape, no prose: first line `RESULT done|failed|blocked|partial` (or "
                  "`STATUS working|idle`), then `DID: <=2 lines`, `NEXT: <1 line or ->`, `NEED: <decision/info or ->`, "
                  "`REF: <branch/PR/file>`. Short replies: `ACK` (nothing needed back), `WILCO <task>`, `UNABLE <reason>`, "
