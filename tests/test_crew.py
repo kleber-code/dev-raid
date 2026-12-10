@@ -468,6 +468,21 @@ class Crew(unittest.TestCase):
         self.assertTrue(n("Can I run the migration on staging?"))
         self.assertFalse(n("the deploy is live"))
 
+    def test_main_is_the_team_room(self):
+        crew.set_alias("scm", "demo"); crew.enable("demo")
+        core.update_projects(lambda db: db.__setitem__("other", {"dir": self.dir})); crew.set_alias("oth", "other"); crew.enable("other")
+        core.team_post("demo", crew.LEADER, "human", "[scm] DONE: the store fix is live")            # a leader report
+        core.team_post("demo", "w-x", crew.LEADER, "[worker w-x completed] raw output")             # worker detail
+        core.team_post("demo", "crew", "all", "@scm is up", kind="crew")                            # system line
+        main = core.team_read(crew.GENERAL, limit=50)
+        self.assertTrue(any(m["from"] == "@scm" and m.get("via") == "demo" and "store fix" in m["text"] for m in main))
+        self.assertFalse(any("raw output" in m["text"] or m["text"] == "@scm is up" for m in main))
+        # @all wakes every leader; a plain line goes only to Luna (no leader woken)
+        r = crew.chat(crew.GENERAL, "@all quick status please")
+        self.assertIn("@scm", r); self.assertIn("@oth", r)
+        self.assertTrue(crew.inbox("demo") and crew.inbox("other"))
+        n = len(crew.inbox("demo")); crew.chat(crew.GENERAL, "good night everyone"); self.assertEqual(len(crew.inbox("demo")), n)
+
     def test_overview_for_luna_in_one_call(self):
         crew.set_alias("scm", "demo"); crew.enable("demo")
         core.task_add("demo", "fix the login", "human")

@@ -797,7 +797,23 @@ def team_post(project, frm, to, text, kind="msg"):
         fcntl.flock(f, fcntl.LOCK_EX)
         f.write(json.dumps(m, ensure_ascii=False) + "\n")
     log_event({"event": "TeamMessage", "project": project, "from": m["from"], "to": m["to"], "message": text[:300]})
+    _mirror_to_main(project, m)
     return m
+
+MIRROR_KINDS = {"msg", "reply", "mention", "master"}
+
+def _mirror_to_main(project, m):
+    """#main is the team room: what a LEADER or Luna says in a project channel (a report to Kleber, a call to another leader,
+    a task from Luna) is also shown on #main, tagged with the project. System lines and raw worker output stay in the
+    project channel (the leader sums them up)."""
+    if project.startswith("_") or m.get("kind") not in MIRROR_KINDS: return
+    frm = m.get("from") or ""
+    if frm == "Lead": frm = "@" + ((load_projects().get(project) or {}).get("alias") or project).lower()
+    elif not (frm.startswith("@") or frm in ("luna", "suna")): return                 # human, crew, workers: not mirrored
+    m2 = {**m, "id": m["id"] + "m", "from": frm, "via": project}
+    with open(TEAMDIR / f"{safe_name('_general')}.jsonl", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(json.dumps(m2, ensure_ascii=False) + "\n")
 
 def team_read(project, since=0.0, limit=30, who=None):
     """last messages of the channel (oldest first). who: only those to/from this name (plus the ones to 'all')"""

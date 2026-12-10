@@ -560,7 +560,7 @@ def relay_reply(project, text, source=""):
     core.team_post(project, LEADER, "all", text, kind="reply")
     me = f"@{alias_of(project)}"
     if turn.get("from_suna") and not quiet:
-        core.team_post(GENERAL, me, MASTER, text, kind="reply")
+        pass                                                        # the project post above is mirrored to #main
         to_master(project, text, post=False, force=True)            # the answer to HER question: she reads it
     for a in turn.get("askers", []):                                # another leader asked: its answer wakes the asker
         other = project_of(a) if a.startswith("@") else None
@@ -795,6 +795,12 @@ def chat(channel, text, who=core.HUMAN):
         if channel == TASKS: raise ValueError("in #tasks use /task @alias <text>, /done <id> (or talk in a channel)")
         if channel == DEPLOY and not mentions(text):
             core.team_post(DEPLOY, who, "all", text, kind="note"); return "noted on #deploy"
+        if channel == GENERAL and re.search(r"(?<![\w@])@(all|team|crew)\b", text, re.I):       # everyone, only when asked
+            woke = [p for p in core.load_projects() if not p.startswith("_") and enabled(p)]
+            core.team_post(GENERAL, who, "all", text)
+            for t in woke: wake(t, who, text)
+            r = ask_master(text, who) if cfg().get("master") else ""
+            return "to everyone: " + ", ".join("@" + alias_of(t) for t in woke) + (" and Luna" if r else "")
         targets = mentions(text)
         if targets:
             for t in targets: enable(t); wake(t, who, text)
