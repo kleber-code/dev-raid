@@ -95,6 +95,16 @@ class Parse(unittest.TestCase):
         self.assertEqual(d["highlight"], "question")
         self.assertNotIn("highlight", show("started @root for 5 min: check disk", "privilege"))
 
+    def test_result_header_to_kleber_is_a_report(self):              # "[scm] RESULT: ..." (seen on #neodelta-next)
+        d = crew.parse_message("[scm] RESULT: PR #35 live\nneodelta-api v30.\nASK: none")
+        self.assertEqual((d["kind"], d["status"], d["alias"], d["title"]), ("report", "done", "scm", "PR #35 live"))
+        self.assertNotIn("highlight", d)
+
+    def test_task_panel_on_screen_is_not_a_reply(self):              # Claude Code's background-task panel
+        junk = "▝▝   ▝▝   1 awaiting input · 1 completed\n\n  Needs input\n\n  Completed"
+        self.assertEqual(crew.clean_screen(junk), "")
+        self.assertEqual(crew.clean_screen("Merged it.\nCompleted the deploy at 00:53."), "Merged it.\nCompleted the deploy at 00:53.")
+
     def test_malformed_is_plain_text(self):
         for text in ("", "STATUS? one line, nothing else", "RESULT maybe\nDID: x", "result done", "ACKNOWLEDGED",
                      "ack", "ACK\nand then a normal second line", "[worker ] x", "[raid] FINISHED: no", "(answer to you) all good",
@@ -116,6 +126,12 @@ class Feed(unittest.TestCase):
         a, b = crew.feed("alpha")
         self.assertEqual((a["type"], a["text"], a["display"]["kind"]), ("msg", RESULT, "report"))
         self.assertEqual((b["type"], b["display"]), ("progress", {"kind": "text"}))
+
+    def test_screen_junk_replies_are_hidden(self):
+        core.team_post("alpha", "Lead", "all", "▝▝   ▝▝   1 awaiting input · 2 completed\n\n  Needs input", kind="reply")
+        core.team_post("alpha", "Lead", "all", "Real answer.", kind="reply")
+        self.assertEqual([c["text"] for c in crew.feed("alpha")][-1:], ["Real answer."])
+        self.assertFalse(any("awaiting input" in c["text"] for c in crew.feed("alpha")))
 
 
 if __name__ == "__main__":
