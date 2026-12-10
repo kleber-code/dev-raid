@@ -1020,7 +1020,9 @@ def feed(channel, since=0.0, limit=300):
     for m in core.team_read(channel, since=since, limit=limit):
         kind, text = m.get("kind", "msg"), m.get("text", "")
         if kind == "reply" and not clean_screen(text): continue     # screen leftovers (task panel, spinners): nothing said
-        card = {"id": m.get("id"), "ts": m["ts"], "from": _nick(channel, m["from"]), "to": _nick(channel, m.get("to", "all")), "text": text}
+        src = m.get("via") or channel                              # a line mirrored to #main reads as in its own project
+        card = {"id": m.get("id"), "ts": m["ts"], "from": _nick(src, m["from"]), "to": _nick(src, m.get("to", "all")), "text": text}
+        if m.get("via"): card.update(via=m["via"], via_alias=alias_of(m["via"]))
         if kind == "crew" or m["from"] == "crew": card["type"] = "system"
         elif kind == "result":
             card["type"] = "result"

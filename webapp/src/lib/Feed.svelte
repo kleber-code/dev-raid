@@ -3,7 +3,8 @@
   // crew's system lines (dimmed). How a message reads (report, worker result, reaction, folded, question) is c.display,
   // parsed by crew.parse_message. Every text is inserted as text (links are made only from http(s) URLs).
   import { tick } from "svelte";
-  import { S, isProject, label, openDiff, openCompare } from "./store.svelte.js";
+  import { S, isProject, label, projectOf, select, openDiff, openCompare } from "./store.svelte.js";
+  import { parts } from "./mentions.js";
 
   let box = $state(), atBottom = $state(true), expanded = $state({}), newBelow = $state(false);
   const CLAMP = 600;
@@ -15,10 +16,6 @@
     return ago === 0 ? "Today" : ago === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
   };
   const hm = ts => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  const URL_RE = /(https?:\/\/[^\s<>"')\]]+)/g;
-  function parts(text) {
-    return String(text).split(URL_RE).map((t, i) => (i % 2 ? { url: t, t } : { t })).filter(p => p.t);
-  }
   const statusClass = s => ({ completed: "ok", done: "ok", live: "ok", allowed: "ok", failed: "bad", denied: "bad",
     interrupted: "warn", stalled: "warn", partial: "warn", unknown: "warn", building: "info", doing: "info", todo: "muted", blocked: "warn", "need-decision": "warn", working: "info", idle: "muted" }[s] || "muted");
   const display = c => c.display || { kind: "text" };
@@ -39,7 +36,7 @@
       if (display(c).kind === "reaction" && host) { host.reactions.push(c); continue; }
       const d = day(c.ts);
       if (d !== lastDay) { out.push({ sep: d, key: "d" + d }); lastDay = d; prev = null; }
-      const cont = prev && prev.from === c.from && prev.type === c.type && STACK.has(c.type) && display(c).kind === "text" && c.ts - prev.ts < 300;
+      const cont = prev && prev.from === c.from && prev.via === c.via && prev.type === c.type && STACK.has(c.type) && display(c).kind === "text" && c.ts - prev.ts < 300;
       const row = { c, cont, key: c.id || c.ts, reactions: [] };
       out.push(row); prev = c;
       if (c.type !== "system" && c.type !== "progress" && display(c).kind !== "reaction") host = row;
@@ -69,11 +66,19 @@
     });
   });
 
-  const empty = $derived(S.channel === "_general" ? "Talk to Luna, the master. She can wake any leader with @alias."
+  const empty = $derived(S.channel === "_general" ? "The team room. A plain message goes to Luna; @name wakes that agent; @all wakes everyone."
     : S.channel === "_deploy" ? "Deploys of every app show up here." : `Write to @${label(S.channel)} below: a plain message wakes the leader.`);
 </script>
 
-{#snippet linked(text)}{#each parts(text) as p}{#if p.url}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.t}</a>{:else}{p.t}{/if}{/each}{/snippet}
+{#snippet linked(text)}{#each parts(text) as p}{#if p.url}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.t}</a>{:else if p.all}<mark class="at-all">{p.t}</mark>{:else}{p.t}{/if}{/each}{/snippet}
+
+<!-- a line mirrored to #main: the project it was said in; a click opens that channel -->
+{#snippet via(c)}
+  {#if c.via}
+    {#if projectOf(c.via)}<button type="button" class="via-tag" title={`Open #${c.via_alias}`} onclick={() => select(c.via)}>{c.via_alias}</button>
+    {:else}<span class="via-tag">{c.via_alias}</span>{/if}
+  {/if}
+{/snippet}
 
 {#snippet more(c, open)}
   <button class="link-btn" aria-expanded={open} onclick={() => (expanded[c.id] = !open)}>{open ? "show less" : "show more"}</button>
@@ -125,7 +130,7 @@
   <div class="reactions" class:mine>
     {#each list as x (x.id)}
       <span class="chip c-{x.color || 'system'}" title={`${x.from} · ${hm(x.ts)}`}><b>{x.display.word === "HEARTBEAT_OK" ? "no news" : x.display.word}</b>
-        <span class="chip-who">{x.from}</span>{#if x.display.text}<span class="chip-text">{x.display.text}</span>{/if}</span>
+        <span class="chip-who">{x.from}</span>{@render via(x)}{#if x.display.text}<span class="chip-text">{x.display.text}</span>{/if}</span>
     {/each}
   </div>
 {/snippet}
@@ -159,6 +164,7 @@
           {#if !r.cont && (!mine || toOne || typeLabel[c.type] || statusOf(c))}
             <header class="card-head">
               {#if !mine}<span class="who">{c.from}</span>{/if}
+              {@render via(c)}
               {#if toOne}<span class="to">→ {c.to}</span>{/if}
               {#if typeLabel[c.type]}<span class="tag">{typeLabel[c.type]}{#if c.task} {c.task}{/if}</span>{/if}
               {#if statusOf(c)}<span class="badge status {statusClass(statusOf(c))}">{statusOf(c)}</span>{/if}
@@ -177,7 +183,7 @@
       {/if}
     {/each}
     {#each pending as p (p.id)}
-      <article class="card c-human mine pending"><div class="card-text">{p.text}</div><span class="sending">sending…</span></article>
+      <article class="card c-human mine pending"><div class="card-text">{@render linked(p.text)}</div><span class="sending">sending…</span></article>
     {/each}
   {/if}
 </div>
