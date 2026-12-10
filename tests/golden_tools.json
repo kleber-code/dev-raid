@@ -1184,5 +1184,44 @@
     "approve"
    ]
   }
+ },
+ {
+  "name": "notify_events",
+  "description": "Events that need Kleber, for his phone (Luna only): deployed, approval, ready_to_test, blocked, decision, incident. since_id= the last id you have. Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked}], last_id}",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    },
+    "since_id": {
+     "type": "integer"
+    },
+    "limit": {
+     "type": "integer"
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "notify_ack",
+  "description": "Luna has stored/pushed this event (Luna only): the desktop fallback stays quiet for it",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    },
+    "id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "id"
+   ]
+  }
  }
 ]
