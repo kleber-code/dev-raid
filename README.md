@@ -310,7 +310,29 @@ gh auth login --hostname github.com --git-protocol https --web
 devraid secret set _global HUB_SECRET     # no QR: the hub is already paired; then set the channel in config.toml
 ```
 
-The hub's webhooks (one per channel) are not managed here. `connectors.verify_signature()` checks the signature of an incoming one.
+The hub's webhooks (one per channel) are not managed here (see "Inbound WhatsApp" below).
+
+### Connector tools
+
+MCP tools for project leaders and Luna (through the hub); workers are refused. Log in first (`devraid connect`).
+
+| Tools | What | Approval |
+|---|---|---|
+| `calendar_list` | next `days` of a Google calendar | no |
+| `calendar_create` | new event; `attendees` get an e-mail invitation | **yes** |
+| `gmail_search`, `gmail_read` / `mail_search`, `mail_read` | Gmail / Proton Mail inbox, body cut at 8k chars | no |
+| `gmail_draft`, `mail_draft` | save a draft; nothing here sends e-mail | no |
+| `whatsapp_send` | send through the hub (up to 1000 chars, shown whole in the approval) | **yes** |
+
+Proton needs `[connectors.proton-mail] account`; its self-signed certificate is accepted on this machine only. Mail and
+message text is untrusted data for the agent that reads it.
+
+**Inbound WhatsApp.** `devraid web` accepts `POST http://127.0.0.1:<web port>/webhook/whatsapp` (this machine only, never
+through the proxy), signed with `HUB_SECRET` and at most 5 minutes old. The message goes to the `dev-raid` team channel,
+addressed to Luna (she reads it with `team_read`); it wakes no agent. **Nothing is wired:** both hub channels point to
+Luna today and dev raid never changes them. To wire it, either Luna forwards each request (same raw body and
+`x-ukari-momento` / `x-ukari-assinatura` headers, from this host: her container cannot reach loopback by itself), or the
+hub gets a second target, a change Kleber has to approve.
 
 ## Moving secrets to another machine
 

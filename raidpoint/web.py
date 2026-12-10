@@ -722,8 +722,24 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             stop(); ts.close(pump)
 
+    def _whatsapp_webhook(self):
+        """inbound WhatsApp: no login (the hub signs the body), this machine only: Caddy also comes from loopback, so
+        anything it forwarded (X-Forwarded-*, a public Host) is refused"""
+        if (self.client_address[0] not in ("127.0.0.1", "::1") or self._host() not in ("127.0.0.1", "localhost")
+                or any(k.lower() in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip") for k in self.headers)):
+            return self._send(404, {"error": "not found"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 256_000: return self._send(413 if n > 0 else 400, {"error": "bad length"})
+            from . import connector_tools
+            return self._send(*connector_tools.whatsapp_inbound(
+                self.headers.get("x-ukari-momento"), self.headers.get("x-ukari-assinatura"), self.rfile.read(n)))
+        except ValueError as e: return self._send(400, {"error": str(e)})
+        except Exception as e: return self._send(500, {"error": type(e).__name__})
+
     def do_POST(self):
         path, q = self._path()
+        if self.path == "/webhook/whatsapp": return self._whatsapp_webhook()
         if not self._auth(True, cached=False): return
         if self.headers.get("X-Raid") != "1" or "application/json" not in (self.headers.get("Content-Type") or ""):
             return self._send(403, {"error": "missing X-Raid header"})          # a cross-site form can't send these
