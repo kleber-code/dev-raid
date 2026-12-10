@@ -218,6 +218,10 @@ def handle(raid, req):
             if not crew.is_human():
                 return 403, {"ok": False, "message": "Only Kleber can do this here.", "erro": "só o Kleber decide sobre PRs"}
             return 200, prs.act(str(b.get("project", "")), b.get("number"), b.get("action"), core.HUMAN, b.get("comment", ""))
+        if url.path == "/raid/node/post":                # o nó root avisa o canal do projeto e o Kleber (deploy da Luna)
+            from raidpoint import luna_deploy
+            luna_deploy.announce(raid.core, str(b.get("projeto", "")), str(b.get("text", ""))[:1000])
+            return 200, {"ok": True}
         if url.path == "/raid/tasks":                    # quadro de tarefas: GET lista, com body.text enfileira uma
             proj = str(b.get("projeto") or q.get("projeto", ""))
             if proj not in raid.core.load_projects():
