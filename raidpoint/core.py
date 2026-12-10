@@ -910,6 +910,17 @@ def task_finish(project, tid, who, status="done", result=""):
             pass
     return t
 
+def task_move(project, tid, status):
+    """a person drags the card on the Kanban: only the status changes (no report, no review) -> (old status, task)"""
+    if status not in TASK_STATES: raise ValueError(f"status must be one of {TASK_STATES}")
+    with _Board(project) as ts:
+        t = next((x for x in ts if x.get("id") == tid), None)
+        if not t: raise ValueError("no such task (see task_list)")
+        old = t.get("status")
+        if old != status:
+            t.update(status=status, updated=time.time(), owner="" if status == "todo" else t.get("owner", ""))
+        return old, dict(t)
+
 def task_rm(project, tid):
     with _Board(project) as ts:
         n = len(ts); ts[:] = [t for t in ts if t["id"] != tid]

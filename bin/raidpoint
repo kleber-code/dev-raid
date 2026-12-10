@@ -14,7 +14,7 @@
   devraid web [--port N] [--no-auth] | service install   the web panel / PWA for the phone (Satela Google login; see raidpoint/web.py)
   devraid heavy -- <cmd>        run a heavy build/test (gradle, next build, docker build, full suites) one at a time, nice, memory-capped
  devraid nvim                  the Neovim client: channels on the left, chat, Space opens a project straight into its agent
- devraid view overview|feed|say|live   JSON for front-ends
+ devraid view overview|feed|say|live|kanban   JSON for front-ends
  devraid dictate [--en]        dictation on this PC: 1st call records, 2nd types the text where the cursor is (any app, ssh too)
  devraid tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
   devraid task [project] [add <text> | rm <id> | done <id> [result]]   the task board (no args: list it)
@@ -1116,6 +1116,9 @@ def main():
                    "fallback": __import__("raidpoint.notify", fromlist=["x"]).unacked(),   # Luna pushes to the phone; these she missed
                    "pending": pend, "h5": win("five_hour"), "d7": win("seven_day"), "luna": luna,
                    "models": {t: crew.status()["tiers"].get(f"{t}_now") for t in ("leader", "worker")}}
+        elif sub == "kanban":                # the crew's task board (read only): view kanban [project]
+            from raidpoint import kanban
+            out = kanban.board((crew.project_of(a[2]) or a[2]) if len(a) > 2 else None)
         elif sub == "feed" and len(a) >= 3:
             out = crew.feed(a[2], float(a[3]) if len(a) > 3 else 0.0, limit=200)
         elif sub == "live" and len(a) >= 3:   # the leader working: its transcript as events, incremental by byte offset
@@ -1127,7 +1130,7 @@ def main():
             try: out = {"ok": True, "result": crew.chat(a[2], " ".join(a[3:]), core.HUMAN)}
             except Exception as e: out = {"ok": False, "result": str(e)}
         else:
-            print("raidpoint view overview | feed <channel> [since] | say <channel> <text> | live <project> [offset] [transcript] | interrupt <project>"); return
+            print("raidpoint view overview | feed <channel> [since] | say <channel> <text> | live <project> [offset] [transcript] | interrupt <project> | kanban [project]"); return
         print(json.dumps(out, ensure_ascii=False))
     elif c == "nvim":                        # the Neovim client: sidebar of channels, chat, projects open straight into their agent
         cfg = core.APP_ROOT / "nvim" / "init.lua"
