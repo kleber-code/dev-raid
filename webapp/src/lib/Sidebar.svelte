@@ -1,6 +1,6 @@
 <script>
   // The left list: #main (Luna), every project's channel (leader state, workers, open tasks, unread), #deploy.
-  import { S, GENERAL, DEPLOY, select, unread, setTheme, statusOf, STATUS_TEXT, openPrs } from "./store.svelte.js";
+  import { S, GENERAL, DEPLOY, select, unread, setTheme, statusOf, STATUS_TEXT, openPrs, openKanban } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
 
   const pending = $derived(S.requests.length + S.privileges.length);
@@ -18,6 +18,11 @@
 </div>
 
 <nav class="chan-list" aria-label="Channels">
+  <button class="chan" class:sel={S.page === "kanban"} aria-current={S.page === "kanban" ? "page" : undefined} onclick={openKanban}>
+    <span class="chan-ico"><Icon name="board" size={18} /></span>
+    <span class="chan-main"><span class="chan-name">#kanban</span><span class="chan-sub">the agents' tasks</span></span>
+  </button>
+
   <button class="chan" class:sel={S.page === "prs"} aria-current={S.page === "prs" ? "page" : undefined} onclick={openPrs}>
     <span class="chan-ico"><Icon name="pr" size={18} /></span>
     <span class="chan-main"><span class="chan-name">Pull requests</span>

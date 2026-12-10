@@ -2,7 +2,7 @@
   // /dev/raid web app: projects on the left, the open channel's conversation in the middle (message box always at the
   // bottom), what is happening on the right; live terminals open over it. On a phone: projects → chat → activity.
   import { onMount } from "svelte";
-  import { S, GENERAL, isProject, superOf, label, projectOf, step, closeTerm, startPolling, statusOf, STATUS_TEXT, setTab, interrupt, closeReview, enableNotifications } from "./lib/store.svelte.js";
+  import { S, GENERAL, isProject, superOf, label, projectOf, step, closeTerm, startPolling, statusOf, STATUS_TEXT, setTab, interrupt, closeReview, closeTask, enableNotifications } from "./lib/store.svelte.js";
   import Sidebar from "./lib/Sidebar.svelte";
   import Feed from "./lib/Feed.svelte";
   import Live from "./lib/Live.svelte";
@@ -14,6 +14,7 @@
   import Palette from "./lib/Palette.svelte";
   import Icon from "./lib/Icon.svelte";
   import PrInbox from "./lib/PrInbox.svelte";
+  import Kanban from "./lib/Kanban.svelte";
   import ConfirmButton from "./lib/ConfirmButton.svelte";
 
   onMount(startPolling);
@@ -43,11 +44,12 @@
     if (k === "Escape") {
       if (S.palette) S.palette = false;
       else if (S.sheet) S.sheet = null;
+      else if (S.task) closeTask();
       else if (S.review) closeReview();
       else if (S.term) closeTerm();
       else if (S.drawer) S.drawer = false;
       else if (S.view === "activity") S.view = "chat";
-      else if (S.page === "prs") S.page = "chat";
+      else if (S.page !== "chat") S.page = "chat";
       else return;
       e.preventDefault();
     }
@@ -56,13 +58,16 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="app" data-view={S.view} class:drawer={S.drawer} class:prs={S.page === "prs"} class:has-term={!!S.term}>
+<div class="app" data-view={S.view} class:drawer={S.drawer} class:prs={S.page !== "chat"} class:has-term={!!S.term}>
   <aside class="side"><Sidebar /></aside>
 
   <main class="center">
     {#if S.page === "prs"}
     <Approvals />
     <PrInbox />
+    {:else if S.page === "kanban"}
+    <Approvals />
+    <Kanban />
     {:else}
     <header class="top">
       <button class="icon-btn phone-only" aria-label="Projects" onclick={() => (S.view = "list")}>

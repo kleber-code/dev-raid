@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **#kanban:** a board of the agents' tasks in the web app (not Luna's personal Kanban): To do, Doing, Blocked and Done
+  (last 7 days) from every crew project, with project colour, owner, age and PR/site links; filter by project, "moved
+  today" strip, card details with the result, workers and channel lines. Only Kleber moves a card (drag it or use its
+  status menu). Also `/api/kanban`, `/api/kanban/task`, `/api/kanban/move` and `devraid view kanban`. Update the server.
 - **Root deploy runner (off by default):** `devraid root-deploy status|now|enable|disable <name>` on the root node, first
   job `satela`. A new `main` commit with green GitHub checks runs the app's own deploy script; a commit that adds a
   database migration waits for Kleber. Kleber and the project's leader get the result. Update the server and the node.
