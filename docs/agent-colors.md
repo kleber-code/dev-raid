@@ -12,3 +12,24 @@ WHICH slot an agent gets: `raidpoint/palette.py` (pinned by `tests/test_palette.
 4. Everyone else (workers, new agents): `agent-<FNV-1a 32-bit of key mod 12>` (e.g. w-web-tests = agent-5).
 
 Every feed card carries `color` (the slot), so clients that read the feed need no hashing.
+
+## Profiles
+
+Each agent and Kleber can have an icon, the same in every client. The colour stays the slot above.
+
+- Leaders and Luna set their OWN with the MCP tool `set_profile(icon, image_url?)` (`icon`: one emoji or symbol, max 8
+  characters; `image_url`: https only, max 500; both empty = remove). Workers cannot. A call replaces both values.
+- Kleber: `/avatar <emoji or https url>` (`/avatar off`) in the web or Neovim, or `devraid avatar <x>`.
+- Read: MCP `get_profiles()` (also in the hub, for Luna) or web `GET /api/profiles`:
+
+```json
+{"profiles": {"human": {"name": "human", "icon": "🦊", "image_url": "", "color": "human", "updated": 1796900000.0},
+              "satela": {"name": "satela", "icon": "S", "image_url": "", "color": "agent-2", "updated": 0}}}
+```
+
+Keys: the name, lower-case, without `@` (kleber/you = `human`, suna = `luna`; leaders by alias). The list has the saved
+profiles plus human, luna and the leaders with fixed colours. A name that is not listed: show its first letter in its
+colour. `icon` is never empty; `image_url` is `""` when there is no picture (if it fails to load, show `icon`).
+Dev raid never fetches the picture: each client does, without a referrer.
+
+Feed cards carry `icon` (and `image_url` when set) next to `color`.
