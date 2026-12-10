@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""phone-test <tag> — device smoke test of a Luna Launcher release on Kleber's phone (adb), result back to @launcher.
+
+Only releases of kleber-code/luna-launcher are installed. Steps: download the APK of <tag>, adb install, start the
+launcher, 2 min of monkey on it, read `logcat -b crash`, then give the HOME role back to KISS so a broken build can
+never lock the phone. The result goes to the @launcher leader on the VPS (devraid crew say)."""
+import re, subprocess, sys, tempfile, time
+from pathlib import Path
+
+REPO, PKG, SAFE_HOME = "kleber-code/luna-launcher", "com.kleber.lunalauncher", "fr.neamar.kiss"
+HUB = "vps-suna-dev"
+
+
+def sh(*a, t=300):
+    r = subprocess.run(list(a), capture_output=True, text=True, timeout=t)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def report(text):
+    sh("ssh", "-o", "BatchMode=yes", HUB, "$HOME/.local/bin/devraid crew say " + repr("@launcher PHONE TEST " + text), t=60)
+
+
+def main(tag):
+    if not re.fullmatch(r"v?\d+\.\d+\.\d+[\w.-]*", tag): sys.exit("bad tag")
+    if sh("adb", "get-state")[0] != 0: report(f"{tag}: SKIPPED — the phone is not connected to Kleber's PC."); return
+    d = Path(tempfile.mkdtemp(prefix="phone-test-"))
+    code, out = sh("gh", "release", "download", tag, "-R", REPO, "-p", "*.apk", "-D", str(d))
+    apks = list(d.glob("*.apk"))
+    if code or not apks: report(f"{tag}: FAILED to download the APK ({out.strip()[-150:]})"); return
+    sh("adb", "logcat", "-b", "crash", "-c")
+    code, out = sh("adb", "install", "-r", str(apks[0]))
+    if "Success" not in out: report(f"{tag}: INSTALL FAILED — {out.strip()[-200:]}"); return
+    sh("adb", "shell", "monkey", "-p", PKG, "-c", "android.intent.category.HOME", "1")            # start it
+    time.sleep(5)
+    sh("adb", "shell", "monkey", "-p", PKG, "--throttle", "300", "--pct-syskeys", "0", "-v", "400", t=200)
+    time.sleep(3)
+    _, crash = sh("adb", "logcat", "-b", "crash", "-d")
+    mine = [l for l in crash.splitlines() if PKG in l or "lunalauncher" in l or "pielauncher" in l.lower()]
+    lines = [l for l in crash.splitlines() if re.search(r"FATAL|Exception|Caused by|at com\.kleber|at de\.markusfisch", l)][:12]
+    _, alive = sh("adb", "shell", "pidof", PKG)
+    sh("adb", "shell", "cmd", "role", "add-role-holder", "--user", "0", "android.app.role.HOME", SAFE_HOME)   # never lock the phone
+    sh("adb", "shell", "input", "keyevent", "KEYCODE_HOME")
+    if mine or lines:
+        report(f"{tag}: CRASHED on the POCO C75 (Android 16). Fix and post READY TO TEST again. Crash log:\n" + "\n".join(l[-180:] for l in lines))
+    else:
+        report(f"{tag}: PASSED — installed, started, 2 min of random taps, no crash (app {'running' if alive.strip() else 'not running at the end'}). You can tag the release. The phone is back on KISS until Kleber picks Luna Launcher.")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) > 1 else "")

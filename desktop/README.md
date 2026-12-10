@@ -8,3 +8,7 @@ from Luna. A status bar or panel only reads that cache (Kleber's waybar `custom/
     systemctl --user daemon-reload && systemctl --user enable --now raid-sync.service
 
 `RAID_HUB` picks the ssh alias of the server (default `vps-suna-dev`).
+
+`phone-test <tag>`: device smoke test of a Luna Launcher pre-release on the phone plugged into the PC (adb install,
+start, 2 min of monkey, `logcat -b crash`), result posted to `@launcher`; HOME goes back to KISS afterwards so a broken
+build never locks the phone. raid-sync runs it when the launcher leader writes `READY TO TEST <tag>` on its channel.
