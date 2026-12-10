@@ -1,7 +1,9 @@
 """server (headless) pieces: file secrets backend, approvals from the terminal, `up` with startup panes, working rules"""
 import sys, os, json, stat, tempfile, threading, time, subprocess, unittest
 from pathlib import Path
+from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core
 
 class T(unittest.TestCase):
@@ -18,6 +20,14 @@ class T(unittest.TestCase):
     def tearDown(self):
         for k, v in self.saved.items(): setattr(core, k, v)
         if self.env is not None: os.environ["RAIDPOINT_SECRETS"] = self.env
+
+    def test_keyring_backend_without_secret_tool_has_no_secrets_and_never_crashes(self):
+        self.cfg["secrets"]["backend"] = "keyring"
+        with mock.patch.object(core.subprocess, "run", side_effect=FileNotFoundError("secret-tool")):
+            self.assertEqual(core.secret_names("p"), [])
+            self.assertIsNone(core.secret_get("p", "TOKEN"))
+            self.assertFalse(core.secret_set("p", "TOKEN", "v"))
+            self.assertFalse(core.secret_rm("p", "TOKEN"))
 
     # ---- secrets in files
     def test_file_backend_roundtrip_and_permissions(self):

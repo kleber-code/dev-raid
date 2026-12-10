@@ -1289,7 +1289,9 @@ def write_agents_md(project, remove=False):
 
 # ---------------------------------------------------------------- secrets (system keyring)
 def _st(*a, inp=None):
-    return subprocess.run(["secret-tool", *a], text=True, capture_output=True, input=inp)
+    try: return subprocess.run(["secret-tool", *a], text=True, capture_output=True, input=inp)
+    except FileNotFoundError:                    # no keyring client on this machine: no secrets, never a crash
+        return subprocess.CompletedProcess(a, 127, "", "secret-tool not installed (set RAIDPOINT_SECRETS=file)")
 
 SECRETS_REV = DATA / "secrets-rev.json"        # {project: counter}: bumped whenever a secret is added or removed
 SECRETS_SEEN = DATA / "secrets-seen.json"      # {session_id: {project: {"rev", "names"}}}: what each AI session was told
