@@ -10,6 +10,7 @@ from pathlib import Path
 from . import core, crew
 
 DEFAULTS = {"enabled": False, "repo": "", "branch": "main", "check_every": 300, "keep_images": 3,
+            "allow_no_checks": True,            # a repo WITHOUT CI may deploy: the full test suite runs in the new image first
             "run_as": "",                       # user that owns the clone and the gh login (default: the hub's user)
             "container": "suna-hermes", "image": "suna-hermes", "project": "dev-raid",
             "health_url": "http://127.0.0.1:4820/health",
@@ -329,6 +330,7 @@ def _check(c, hub, retry):
     if live and sha.startswith(live): return f"up to date ({_short(sha)})"
     if sha == st.get("failed"): return f"{_short(sha)} failed before: waiting for a new commit"
     verdict, why = checks(c, hub, sha)
+    if verdict == "none" and c.get("allow_no_checks", True): verdict = "ok"      # no CI at all: the image tests decide
     if verdict != "ok":
         if verdict != "pending":
             _once(hub, f"{sha}:{verdict}", f"Luna was not updated to {_short(sha)}: {why}. Luna stays on {_short(live)}.")

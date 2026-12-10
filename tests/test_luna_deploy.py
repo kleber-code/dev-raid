@@ -104,11 +104,16 @@ class LunaDeploy(unittest.TestCase):
         self.assertIn("up to date", self.check()); self.untouched(); self.assertNotIn("build", self.fake.verbs())
 
     def test_checks_failing_or_missing_say_once(self):
+        self.conf["luna_deploy"]["allow_no_checks"] = False                  # strict mode: no CI = no deploy
         for runs in ([{"name": "ci", "status": "completed", "conclusion": "failure"}], []):
             self.fake.check_runs = runs; self.sent.clear()
             self.check(); self.check()
             self.untouched(); self.assertNotIn("build", self.fake.verbs()); self.assertEqual(len(self.sent), 1)
         self.assertIn("no GitHub checks", self.sent[0])
+
+    def test_a_repo_without_ci_deploys_by_default_but_red_ci_never_does(self):
+        self.fake.check_runs = []                                               # no CI: the image tests decide
+        self.assertEqual(self.check(), f"deployed {NEW[:7]}")
 
     def test_checks_pending_waits_quietly(self):
         self.fake.check_runs = [{"name": "ci", "status": "in_progress", "conclusion": None}]
