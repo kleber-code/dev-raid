@@ -5,7 +5,8 @@ launcher, WhatsApp fallback for urgent unopened ones) and calls notify_ack. Desk
 for events nobody acked.
 
 Sources: a report to Kleber whose first line is `[alias] DEPLOYED|READY TO TEST|BLOCKED|NEED-DECISION|FAILED: ...`
-(core.team_post), every approval request (core.ask_approval), failed deploys and incidents (emit())."""
+(core.team_post), every approval request (core.ask_approval), root-node deploy reports, and from the crew loop
+(tick): server overload (incident) and PRs that wait for Kleber (pr)."""
 import fcntl, json, re, time
 from . import core
 
@@ -118,3 +119,72 @@ def catalog():
         "notify_ack": ("Luna has stored/pushed this event (Luna only): the desktop fallback stays quiet for it",
                        _s({"id": {"type": "integer"}}, ["id"]), t_notify_ack),
     }
+
+
+# ---------------------------------------------------------------- sources the crew loop checks (devraid crew watch)
+LOAD_EVERY, PR_EVERY, INCIDENT_COOLDOWN = 60, 600, 1800
+_tick = {"load": 0.0, "pr": 0.0, "hot": 0}
+
+
+def _state_file(): return core.DATA / "notify-state.json"
+
+
+def _state():
+    try: return json.loads(_state_file().read_text())
+    except (FileNotFoundError, ValueError): return {}
+
+
+def _save(st): core.write_json_atomic(_state_file(), st)
+
+
+def _overloaded():
+    """(True, why) when the server is in trouble: load above 2x the CPUs or under 400 MB of free memory"""
+    import os
+    try:
+        load = os.getloadavg()[0]; cpus = os.cpu_count() or 1
+        free = next((int(l.split()[1]) // 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable:")), None)
+    except OSError: return False, ""
+    why = []
+    if load > 2 * cpus: why.append(f"load {load:.1f} on {cpus} CPUs")
+    if free is not None and free < 400: why.append(f"only {free} MB of memory free")
+    return bool(why), ", ".join(why)
+
+
+def check_load(now=None):
+    """an urgent incident when the server stays overloaded for 2 checks in a row (once per 30 min)"""
+    now = now or time.time()
+    hot, why = _overloaded()
+    _tick["hot"] = _tick["hot"] + 1 if hot else 0
+    st = _state()
+    if _tick["hot"] >= 2 and now - st.get("last_incident", 0) > INCIDENT_COOLDOWN:
+        st["last_incident"] = now; _save(st)
+        return emit("incident", "urgent", "", "The server is overloaded",
+                    f"{why}. Heavy jobs should wait (devraid heavy runs one at a time).")
+    return None
+
+
+def check_prs():
+    """a PR that waits for Kleber (Luna may not approve it): one event per PR"""
+    from . import prs
+    st = _state(); seen = set(st.get("prs_seen", [])); out = []
+    for x in prs.inbox():
+        key = f"{x.get('project')}#{x.get('number')}"
+        if x.get("draft") or x.get("luna_can_approve") or key in seen: continue
+        seen.add(key)
+        out.append(emit("pr", "normal", x.get("project", ""), f"PR waits for you: {x.get('title', '')}",
+                        x.get("summary") or x.get("risk_why") or "", x.get("url", "")))
+    st["prs_seen"] = sorted(seen)[-500:]; _save(st)
+    return [e for e in out if e]
+
+
+def tick():
+    """called by the crew loop: lines for its log"""
+    now, lines = time.time(), []
+    if now - _tick["load"] >= LOAD_EVERY:
+        _tick["load"] = now
+        if check_load(now): lines.append("incident: server overloaded")
+    if now - _tick["pr"] >= PR_EVERY:
+        _tick["pr"] = now
+        n = len(check_prs())
+        if n: lines.append(f"{n} PR(s) waiting for Kleber")
+    return lines

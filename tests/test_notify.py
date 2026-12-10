@@ -47,3 +47,29 @@ class Notify(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Sources(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        for name, val in (("_file", lambda: self.d / "notify.jsonl"), ("_state_file", lambda: self.d / "st.json")):
+            p = mock.patch.object(notify, name, val); p.start(); self.addCleanup(p.stop)
+        notify._tick.update(load=0.0, pr=0.0, hot=0)
+
+    def test_overload_needs_two_checks_and_cools_down(self):
+        with mock.patch.object(notify, "_overloaded", lambda: (True, "load 9.0 on 2 CPUs")):
+            self.assertIsNone(notify.check_load(100000))
+            self.assertEqual(notify.check_load(100060)["kind"], "incident")
+            self.assertIsNone(notify.check_load(100120))                   # cooldown
+            self.assertIsNotNone(notify.check_load(100060 + notify.INCIDENT_COOLDOWN + 1))
+        with mock.patch.object(notify, "_overloaded", lambda: (False, "")):
+            notify.check_load(9999); self.assertEqual(notify._tick["hot"], 0)
+
+    def test_prs_once_and_only_for_kleber(self):
+        from raidpoint import prs
+        items = [{"project": "satela", "number": 5, "title": "big change", "url": "u5", "luna_can_approve": False},
+                 {"project": "satela", "number": 6, "title": "tiny", "luna_can_approve": True},
+                 {"project": "scm", "number": 7, "title": "wip", "draft": True}]
+        with mock.patch.object(prs, "inbox", lambda *a, **k: items):
+            self.assertEqual([e["title"] for e in notify.check_prs()], ["PR waits for you: big change"])
+            self.assertEqual(notify.check_prs(), [])
