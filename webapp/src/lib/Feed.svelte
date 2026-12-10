@@ -10,7 +10,10 @@
   const FIELDS = [["did", "Did"], ["next", "Next"], ["need", "Need"], ["ref", "Ref"]];
   const STACK = new Set(["msg", "reply", "think"]);   // results, tasks and deploys keep their header (the status)
 
-  const day = ts => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  const day = ts => {
+    const d = new Date(ts * 1000), ago = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+    return ago === 0 ? "Today" : ago === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  };
   const hm = ts => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   const URL_RE = /(https?:\/\/[^\s<>"')\]]+)/g;
   function parts(text) {
@@ -118,10 +121,10 @@
   {/if}
 {/snippet}
 
-{#snippet chips(list)}
-  <div class="reactions">
+{#snippet chips(list, mine)}
+  <div class="reactions" class:mine>
     {#each list as x (x.id)}
-      <span class="chip" title={`${x.from} · ${hm(x.ts)}`}><b>{x.display.word === "HEARTBEAT_OK" ? "no news" : x.display.word}</b>
+      <span class="chip c-{x.color || 'system'}" title={`${x.from} · ${hm(x.ts)}`}><b>{x.display.word === "HEARTBEAT_OK" ? "no news" : x.display.word}</b>
         <span class="chip-who">{x.from}</span>{#if x.display.text}<span class="chip-text">{x.display.text}</span>{/if}</span>
     {/each}
   </div>
@@ -149,14 +152,17 @@
       {:else}
         {@const c = r.c}
         {@const rv = reviewOf(c)}
-        <article class="card t-{c.type} k-{display(c).kind}" class:question={display(c).highlight === "question"} class:mine={c.from === "you"} class:cont={r.cont}>
-          {#if !r.cont}
+        {@const mine = c.from === "you"}
+        {@const toOne = c.to && c.to !== "all" && c.to !== "you"}
+        <article class="card c-{c.color || 'system'} t-{c.type} k-{display(c).kind}" class:question={display(c).highlight === "question"} class:mine class:cont={r.cont} title={mine ? hm(c.ts) : undefined}>
+          {#if mine}<span class="sr-only">you, {hm(c.ts)}</span>{/if}
+          {#if !r.cont && (!mine || toOne || typeLabel[c.type] || statusOf(c))}
             <header class="card-head">
-              <span class="who" class:leader={c.from.startsWith("@")} class:suna={c.from === "luna"}>{c.from}</span>
-              {#if c.to && c.to !== "all" && c.to !== "you"}<span class="to">→ {c.to}</span>{/if}
+              {#if !mine}<span class="who">{c.from}</span>{/if}
+              {#if toOne}<span class="to">→ {c.to}</span>{/if}
               {#if typeLabel[c.type]}<span class="tag">{typeLabel[c.type]}{#if c.task} {c.task}{/if}</span>{/if}
               {#if statusOf(c)}<span class="badge status {statusClass(statusOf(c))}">{statusOf(c)}</span>{/if}
-              <time>{hm(c.ts)}</time>
+              {#if !mine}<time>{hm(c.ts)}</time>{/if}
             </header>
           {/if}
           {@render body(c)}
@@ -167,11 +173,11 @@
             </div>
           {/if}
         </article>
-        {#if r.reactions.length}{@render chips(r.reactions)}{/if}
+        {#if r.reactions.length}{@render chips(r.reactions, mine)}{/if}
       {/if}
     {/each}
     {#each pending as p (p.id)}
-      <article class="card mine pending"><div class="card-text">{p.text}</div><span class="sending">sending…</span></article>
+      <article class="card c-human mine pending"><div class="card-text">{p.text}</div><span class="sending">sending…</span></article>
     {/each}
   {/if}
 </div>

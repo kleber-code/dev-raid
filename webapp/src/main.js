@@ -1,5 +1,6 @@
 import { mount } from "svelte";
 import "./design/tokens.css";
+import "./design/agent-colors.css";
 import "./design/fonts.css";
 import "./app.css";
 import App from "./App.svelte";

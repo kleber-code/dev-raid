@@ -1,0 +1,49 @@
+/* TEMPORARY agent colours (Catppuccin: Latte light, Mocha dark): replace with Luna's tokens.css.
+ * Luna owns the values (suna-v2 hermes_core/webapp/src/design/tokens.css: --agent-N, --agent-N-bg). When that file is
+ * copied over design/tokens.css, delete the variables here and keep only the .c-* classes at the bottom.
+ * Slots: docs/agent-colors.md. "human" is Kleber: the brand bubble. */
+:root {
+  --agent-0: #1a5ad8; --agent-1: #8036e1; --agent-2: #2e731f; --agent-3: #a84207;
+  --agent-4: #116f74; --agent-5: #8a5812; --agent-6: #166c7b; --agent-7: #505eb1;
+  --agent-8: #036a93; --agent-9: #b33641; --agent-10: #924f4f; --agent-11: #c10e34;
+  --agent-luna: #91497e; --agent-system: #616373;
+  --agent-human: var(--color-accent); --agent-human-bg: var(--color-bubble);
+  --agent-0-bg: color-mix(in srgb, var(--agent-0) 14%, var(--color-bg)); --agent-1-bg: color-mix(in srgb, var(--agent-1) 14%, var(--color-bg));
+  --agent-2-bg: color-mix(in srgb, var(--agent-2) 14%, var(--color-bg)); --agent-3-bg: color-mix(in srgb, var(--agent-3) 14%, var(--color-bg));
+  --agent-4-bg: color-mix(in srgb, var(--agent-4) 14%, var(--color-bg)); --agent-5-bg: color-mix(in srgb, var(--agent-5) 14%, var(--color-bg));
+  --agent-6-bg: color-mix(in srgb, var(--agent-6) 14%, var(--color-bg)); --agent-7-bg: color-mix(in srgb, var(--agent-7) 14%, var(--color-bg));
+  --agent-8-bg: color-mix(in srgb, var(--agent-8) 14%, var(--color-bg)); --agent-9-bg: color-mix(in srgb, var(--agent-9) 14%, var(--color-bg));
+  --agent-10-bg: color-mix(in srgb, var(--agent-10) 14%, var(--color-bg)); --agent-11-bg: color-mix(in srgb, var(--agent-11) 14%, var(--color-bg));
+  --agent-luna-bg: color-mix(in srgb, var(--agent-luna) 14%, var(--color-bg)); --agent-system-bg: color-mix(in srgb, var(--agent-system) 14%, var(--color-bg));
+}
+:root[data-theme="dark"] {
+  --agent-0: #89b4fa; --agent-1: #cba6f7; --agent-2: #a6e3a1; --agent-3: #fab387;
+  --agent-4: #94e2d5; --agent-5: #f9e2af; --agent-6: #74c7ec; --agent-7: #b4befe;
+  --agent-8: #89dceb; --agent-9: #eba0ac; --agent-10: #f2cdcd; --agent-11: #f38ba8;
+  --agent-luna: #f5c2e7; --agent-system: #a6adc8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --agent-0: #89b4fa; --agent-1: #cba6f7; --agent-2: #a6e3a1; --agent-3: #fab387;
+    --agent-4: #94e2d5; --agent-5: #f9e2af; --agent-6: #74c7ec; --agent-7: #b4befe;
+    --agent-8: #89dceb; --agent-9: #eba0ac; --agent-10: #f2cdcd; --agent-11: #f38ba8;
+    --agent-luna: #f5c2e7; --agent-system: #a6adc8;
+  }
+}
+
+/* a card carries its slot as a class (no inline styles: the CSP forbids them) */
+.c-agent-0 { --who: var(--agent-0); --who-bg: var(--agent-0-bg); }
+.c-agent-1 { --who: var(--agent-1); --who-bg: var(--agent-1-bg); }
+.c-agent-2 { --who: var(--agent-2); --who-bg: var(--agent-2-bg); }
+.c-agent-3 { --who: var(--agent-3); --who-bg: var(--agent-3-bg); }
+.c-agent-4 { --who: var(--agent-4); --who-bg: var(--agent-4-bg); }
+.c-agent-5 { --who: var(--agent-5); --who-bg: var(--agent-5-bg); }
+.c-agent-6 { --who: var(--agent-6); --who-bg: var(--agent-6-bg); }
+.c-agent-7 { --who: var(--agent-7); --who-bg: var(--agent-7-bg); }
+.c-agent-8 { --who: var(--agent-8); --who-bg: var(--agent-8-bg); }
+.c-agent-9 { --who: var(--agent-9); --who-bg: var(--agent-9-bg); }
+.c-agent-10 { --who: var(--agent-10); --who-bg: var(--agent-10-bg); }
+.c-agent-11 { --who: var(--agent-11); --who-bg: var(--agent-11-bg); }
+.c-luna { --who: var(--agent-luna); --who-bg: var(--agent-luna-bg); }
+.c-system { --who: var(--agent-system); --who-bg: var(--agent-system-bg); }
+.c-human { --who: var(--agent-human); --who-bg: var(--agent-human-bg); }
