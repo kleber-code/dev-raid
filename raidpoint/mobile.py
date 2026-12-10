@@ -210,6 +210,10 @@ def handle(raid, req):
             from raidpoint import crew
             return 200, crew.report_privilege(str(b.get("id", "")), str(b.get("text", "")), str(b.get("status") or "completed"),
                                               str(b.get("node", "")))
+        if url.path == "/raid/node/post":                # o nó root avisa o canal do projeto e o Kleber (deploy da Luna)
+            from raidpoint import luna_deploy
+            luna_deploy.announce(raid.core, str(b.get("projeto", "")), str(b.get("text", ""))[:1000])
+            return 200, {"ok": True}
         if url.path == "/raid/tasks":                    # quadro de tarefas: GET lista, com body.text enfileira uma
             proj = str(b.get("projeto") or q.get("projeto", ""))
             if proj not in raid.core.load_projects():

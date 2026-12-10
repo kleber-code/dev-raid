@@ -21,6 +21,8 @@
   devraid hub serve | token | service install   crew tools for Luna over HTTP (Docker bridge only, Bearer token)
   devraid node run [--hub <ssh alias>] [--once] | report <id> <text> | service install --hub <alias>
                                  the PC node: privileged workers for the hub's leaders, only after /allow
+  devraid luna-deploy status | now [--retry] | enable [--repo <path>] [--user <name>] | disable
+                                 root node only: deploy Luna (suna-v2 main with green checks), roll back if unhealthy
   devraid crew status | say @alias <msg> | alias <alias> <project> | inbox|sleep @alias | on|off|up <project> | watch | lock|unlock <provider>
                                  the crew: permanent leaders per project, workers, model chains and the rail of locks
   devraid satela apps | status <app> | link <project> [app] [--key NAME] | watch [--once]   Satela PaaS: apps, linking an app to a
@@ -538,6 +540,10 @@ def cmd_node(a):
                 u = crew.node_self_update()
                 if u: print(time.strftime("%H:%M:%S"), u, flush=True)
             except Exception as e: print(time.strftime("%H:%M:%S"), "update:", e, flush=True)
+            try:
+                from raidpoint import luna_deploy                      # off unless [luna_deploy] enabled, root node only
+                luna_deploy.node_hook(hub, wait="--once" in a)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "luna-deploy:", e, flush=True)
             if "--once" in a: return
             time.sleep(15)
     print(__doc__)
@@ -1101,6 +1107,9 @@ def main():
     elif c == "node":
         try: cmd_node(a[1:])
         except KeyboardInterrupt: pass
+    elif c == "luna-deploy":
+        from raidpoint import luna_deploy
+        sys.exit(luna_deploy.cli(a[1:]))
     elif c == "crew":
         try: cmd_crew(a[1:])
         except KeyboardInterrupt: pass
