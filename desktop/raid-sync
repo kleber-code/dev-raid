@@ -13,7 +13,7 @@ SEEN = Path.home() / ".cache" / "rice" / "raid-seen.json"
 EVERY = 20
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto",
        "-o", f"ControlPath={Path.home()}/.cache/rice/ssh-%C", "-o", "ControlPersist=300", HUB]
-LUNA_URL = "https://luna-fu29738wd97ken.satela.com.br"
+LUNA_URL = "https://luna.satela.com.br"
 
 
 def notify(title, body, urgent=False):
