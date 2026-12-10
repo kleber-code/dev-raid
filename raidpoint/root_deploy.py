@@ -14,14 +14,15 @@ DEFAULTS = {"enabled": False, "repo": "", "branch": "main", "command": "", "stat
             "migration_flag": "",                # only for the message: how Kleber deploys a migration by hand
             "run_as": "",                        # user whose gh login reads GitHub (default: the hub's user)
             "timeout": 1200,
+            "migration_globs": ["*/migrations/*.py"],     # a new or changed file here = database migration: wait for Kleber
             "live_pattern": r"\.env: ([0-9a-f]{7,40})",      # finds the live commit in the output of status_command
             # what the script prints: another deploy holds its lock / it started to go back / the old version answers
             "busy_marker": "já há um deploy em andamento", "rollback_marker": "voltando para", "rolled_back_marker": "voltou:"}
 PRESETS = {"satela": {"repo": "kleber-code/satela", "project": "satela",
                       "command": "/usr/local/sbin/satela-deploy publicar --ref {sha}",
-                      "status_command": "/usr/local/sbin/satela-deploy status", "migration_flag": "--com-migracao"}}
+                      "status_command": "/usr/local/sbin/satela-deploy status", "migration_flag": "--com-migracao",
+                      "migration_globs": ["ushka_app/migrations/*", "ushka_app/scripts/*.sql"]}}
 FORBIDDEN = ("--com-migracao", "--ignorar-deriva", "--sem-ci")
-MIGRATIONS = "*/migrations/*.py"
 COMPARE_MAX = 300                                # the GitHub compare API lists at most this many files
 ERRORS_BEFORE_TELLING = 3
 
@@ -114,13 +115,13 @@ def checks(c, hub, sha):
     return "ok", ""
 
 def diff(c, hub, live, sha):
-    """what `live..sha` brings: GitHub's status, new migration files, whether the list is cut, commit subjects"""
+    """what `live..sha` brings: GitHub's status, migration files, whether the list is cut, commit subjects"""
     d = _gh(c, hub, f"compare/{live}...{sha}",
                  '{status: .status, files: [(.files // [])[] | {filename, status}], '
                  'subjects: [.commits[] | .commit.message | split("\\n")[0]]}')
     files = d.get("files") or []
-    migs = [f["filename"] for f in files if f.get("status") not in ("removed", "modified", "changed", "unchanged")
-            and fnmatch.fnmatchcase(f.get("filename", ""), MIGRATIONS)]
+    migs = [f["filename"] for f in files if f.get("status") not in ("removed", "unchanged")
+            and any(fnmatch.fnmatchcase(f.get("filename", ""), g) for g in c["migration_globs"])]
     return d.get("status", ""), migs, len(files) >= COMPARE_MAX, d.get("subjects") or []
 
 def live_sha(c, st):

@@ -84,7 +84,7 @@ class RootDeploy(unittest.TestCase):
         self.assertIn("checks failed", self.check()); self.assertEqual(self.fake.deploys(), [])
 
     def test_migration_waits_and_tells_once(self):
-        self.fake.files = [{"filename": "apps/plataforma/migrations/0042_x.py", "status": "added"}]
+        self.fake.files = [{"filename": "ushka_app/scripts/schema_django.sql", "status": "modified"}]
         self.check(); self.check()
         self.assertEqual(self.fake.deploys(), [])
         self.assertEqual(self.texts(), ["Satela bbbbbbb has a database migration: waiting for Kleber "
@@ -92,6 +92,17 @@ class RootDeploy(unittest.TestCase):
         self.assertFalse(self.sent[0]["wake"])
         self.fake.live = NEW                                              # Kleber deployed it by hand
         self.assertIn("up to date", self.check())
+
+    def test_migration_globs_per_job(self):
+        c = rd.jobs()["satela"]
+        for name, status, hit in (("ushka_app/migrations/0002_x.py", "added", True), ("ushka_app/scripts/a.sql", "added", True),
+                                  ("ushka_app/scripts/a.sql", "removed", False), ("docs/sql/a.sql", "added", False),
+                                  ("apps/x/migrations/0001.py", "added", False)):
+            self.fake.files = [{"filename": name, "status": status}]
+            self.assertEqual(bool(rd.diff(c, "", OLD, NEW)[1]), hit, (name, status))
+        self.conf["root_deploy"]["satela"]["migration_globs"] = ["db/*"]
+        self.fake.files = [{"filename": "db/1.sql", "status": "added"}]
+        self.assertTrue(rd.diff(rd.jobs()["satela"], "", OLD, NEW)[1])
 
     def test_happy_path(self):
         self.assertEqual(self.check(), "deployed bbbbbbb")
