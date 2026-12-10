@@ -54,7 +54,7 @@
     {#each S.kanban?.flow || [] as f (f.project)}
       <button class="kb-flow-item c-{f.color}" aria-pressed={S.kanbanFilter === f.project}
         onclick={() => setKanbanFilter(S.kanbanFilter === f.project ? "" : f.project)}>
-        <b>#{f.alias}</b> {f.moved}{#if f.done}<span class="kb-flow-done"> · {f.done} done</span>{/if}
+        <b>#{f.alias}</b> {f.moved}{#if f.done}<span class="kb-flow-done">{" · "}{f.done} done</span>{/if}
       </button>
     {:else}
       <span class="kb-flow-none">{S.kanban ? "nothing yet" : "…"}</span>
@@ -109,7 +109,7 @@
         <h3 class="kb-detail-title">{t.title}</h3>
         <p class="kb-detail-meta">
           {STATUSES.find(s => s[0] === t.status)?.[1] || t.status}
-          {#if t.owner} · {t.owner}{/if}{#if t.by} · asked by {t.by}{/if} · created {when(t.created)}
+          {t.owner ? ` · ${t.owner}` : ""}{t.by ? ` · asked by ${t.by}` : ""} · created {when(t.created)}
         </p>
         {#each t.links || [] as l (l.url)}
           {#if safeUrl(l.url)}<p><a href={l.url} target="_blank" rel="noopener noreferrer">{l.label}: {l.url}</a></p>{/if}
@@ -120,7 +120,7 @@
           {#if t.workers?.length}
             <h4>Workers</h4>
             {#each t.workers as w (w.worker)}
-              <p class="kb-detail-meta"><b>{w.worker}</b> · {w.status}{#if w.branch} · {w.branch}{/if}</p>
+              <p class="kb-detail-meta"><b>{w.worker}</b> · {w.status}{w.branch ? ` · ${w.branch}` : ""}</p>
               {#if w.summary}<pre class="kb-text">{w.summary}</pre>{/if}
             {/each}
           {/if}
