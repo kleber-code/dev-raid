@@ -12,6 +12,7 @@
   devraid mcp                  stdio MCP server (list_agents, spawn_agent, send_message, ...)
   devraid mem add|search|recent|reindex|backfill ...
   devraid web [--port N] [--no-auth] | service install   the web panel / PWA for the phone (Satela Google login; see raidpoint/web.py)
+  devraid phone pair [--name X] | list | revoke <id>   the Android launcher's access (docs/phone-api.md)
   devraid heavy -- <cmd>        run a heavy build/test (gradle, next build, docker build, full suites) one at a time, nice, memory-capped
  devraid nvim                  the Neovim client: channels on the left, chat, Space opens a project straight into its agent
  devraid view overview|feed|say|live|kanban   JSON for front-ends
@@ -1178,6 +1179,9 @@ def main():
     elif c == "satela":
         try: cmd_satela(a[1:])
         except KeyboardInterrupt: pass
+    elif c == "phone":                       # pair / list / revoke the phones that use /api/phone/*
+        from raidpoint import phone
+        sys.exit(phone.main(a[1:]))
     elif c == "avatar":                      # Kleber's icon in every chat
         from raidpoint import profiles
         try: print(profiles.apply(" ".join(a[1:])))

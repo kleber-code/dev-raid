@@ -7,6 +7,7 @@ Serves on 127.0.0.1 only. In production Caddy maps https://dashboard.satela.com.
 sends the Satela session cookie (Google login) and every request is checked against Satela: the cookie must open the
 admin-only /console/ page ([web] auth_url). Not logged in -> Satela's login page; logged in but not an admin -> 403.
 --no-auth is for trying it on your own machine (loopback only). Writes need the X-Raid header (no cross-site forms).
+A paired phone (the Android launcher) uses /api/phone/* with its own token instead (phone.py, docs/phone-api.md).
 Stdlib only; the page is the Svelte app in webapp/, compiled into raidpoint/webui (committed, so no Node is needed
 here). Live terminals: GET /api/term upgrades to a WebSocket that streams the bytes of a real tmux client of the
 pane's window (a private grouped session attached with ignore-size: the PC's view and the agent's size never change)."""
@@ -205,6 +206,13 @@ def _night_cmd(p, agent):
 
 def act(path, b):
     from . import review                                                        # diff comments, variants, notifications
+    if path.startswith("/api/phone/"):                                          # the owner's side of paired phones
+        from . import phone
+        if path == "/api/phone/pair": return phone.create_code(b.get("name"), b.get("ttl_min", phone.TTL_MIN))
+        if path == "/api/phone/devices/revoke":
+            if not phone.revoke(b.get("id")): raise LookupError("not found")
+            return {"ok": True}
+        raise LookupError("not found")
     if path in review.WEB_POST: return review.web_post(path, b, _proj)
     if path == "/api/pr-action":                                                # the logged-in person: Kleber
         from . import prs
@@ -531,6 +539,9 @@ class TermStream:
 
 
 # ---------------------------------------------------------------- HTTP
+PHONE_GET = ("/api/phone/projects", "/api/phone/team")           # a paired phone's own token (Bearer), never the cookie
+PHONE_POST = ("/api/phone/pair/claim", "/api/phone/team")        # (claim has no auth at all: the code is the proof)
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "devraid-web"
     cfg = None; no_auth = False
@@ -580,6 +591,55 @@ class Handler(BaseHTTPRequestHandler):
                                                        else "this Satela account is not allowed here"})
         return False
 
+    def _phone_auth(self):
+        """Authorization: Bearer <device token>. Only the PHONE_* routes call this."""
+        from . import phone
+        scheme, _, token = (self.headers.get("Authorization") or "").partition(" ")
+        if scheme.lower() == "bearer" and phone.check_token(token.strip()): return True
+        self._send(401, {"error": "unpaired"})
+        return False
+
+    def _client_address(self):
+        """who is asking, for the rate limit: behind Caddy (loopback) the first X-Forwarded-For hop"""
+        ip = self.client_address[0]
+        if ip == "127.0.0.1": ip = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or ip
+        return ip
+
+    def _phone_get(self, path, q):
+        from . import phone
+        try:
+            if not self._phone_auth(): return
+            if path == "/api/phone/projects": return self._send(200, {"channels": phone.channels()})
+            ch = phone.channel(q.get("project", ""), _proj)
+            return self._send(200, {"messages": phone.messages(ch, q.get("since") or 0, q.get("limit") or 100)})
+        except ValueError as e: return self._send(400, {"error": str(e)})
+        except Exception as e: return self._send(500, {"error": type(e).__name__})
+
+    def _phone_post(self, path):
+        from . import crew, phone
+        claim = path == "/api/phone/pair/claim"
+        try:
+            if claim:
+                if not phone.allow_claim(self._client_address()): return self._send(429, {"error": "too many attempts"})
+            elif not self._phone_auth(): return
+            if "application/json" not in (self.headers.get("Content-Type") or ""):     # a cross-site form can't send it
+                return self._send(415, {"error": "send application/json"})
+            n = max(0, int(self.headers.get("Content-Length") or 0))
+            if n > (4096 if claim else MAX_BODY): return self._send(413, {"error": "too big"})
+            b = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(b, dict): raise ValueError("bad body")
+            if claim:
+                r = phone.claim(b.get("code"), b.get("device"))
+                return self._send(200, r) if r else self._send(400, {"error": "invalid or expired code"})
+            ch = phone.channel(str(b.get("project", "")), _proj)
+            text = str(b.get("text") or "").strip()[:MAX_TEXT]
+            if not text: raise ValueError("empty message")
+            return self._send(200, {"ok": True, "result": crew.chat(ch, text, core.HUMAN)})   # exactly like /api/chat
+        except LookupError: return self._send(404, {"error": "not found"})
+        except PermissionError as e: return self._send(403, {"error": str(e)})
+        except ValueError as e: return self._send(400, {"error": str(e)})
+        except Exception as e: return self._send(500, {"error": type(e).__name__})
+
     def do_HEAD(self): self.do_GET()
 
     def _sso(self, path, q):
@@ -622,9 +682,13 @@ class Handler(BaseHTTPRequestHandler):
             if HASHED.search(f.name): extra["Cache-Control"] = "private, max-age=31536000, immutable"
             return self._send(200, f.read_bytes(), ctype, extra, CSP_TERM if f.name == TERM_PAGE else None)
         if path == "/api/term": return self._terminal(q)
+        if path in PHONE_GET: return self._phone_get(path, q)
         if not self._auth(True): return
         try:
             if path == "/api/state": return self._send(200, state())
+            if path == "/api/phone/devices":
+                from . import phone
+                return self._send(200, {"devices": phone.devices()})
             if path in ("/api/kanban", "/api/kanban/task"):                          # the crew's task board
                 from . import kanban
                 if path == "/api/kanban": return self._send(200, kanban.board(q.get("project") or None, q.get("since") or None))
@@ -756,6 +820,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path, q = self._path()
         if self.path == "/webhook/whatsapp": return self._whatsapp_webhook()
+        if path in PHONE_POST: return self._phone_post(path)
         if not self._auth(True, cached=False): return
         if self.headers.get("X-Raid") != "1" or "application/json" not in (self.headers.get("Content-Type") or ""):
             return self._send(403, {"error": "missing X-Raid header"})          # a cross-site form can't send these
