@@ -33,10 +33,10 @@
 :root {
   color-scheme: light;
 
-  --color-bg: #f6f6f4;
+  --color-bg: #e6e6e1;   /* page tinted: white bubbles and cards must stand out (Kleber 10/12) */
   --color-surface: #ffffff;
   --color-surface-2: #ececea;
-  --color-sidebar: #efefed;
+  --color-sidebar: #dcdcd7;
   --color-text: #141414;
   --color-text-muted: #50504e;
   --color-primary: #ff7a1a;
@@ -47,7 +47,7 @@
   --color-bubble: #1c1c1b;
   --color-on-bubble: #f6f6f4;
   --color-mark: #ffdcbd;
-  --color-danger: #b3261e;
+  --color-danger: #9a1f18;
   --color-on-danger: #ffffff;
   --color-success: #1f5c3f;
   --color-warning: #a34400;
@@ -138,10 +138,10 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --color-bg: #121212;
-  --color-surface: #1a1a1a;
-  --color-surface-2: #222221;
-  --color-sidebar: #161616;
+  --color-bg: #0c0c0c;
+  --color-surface: #262625;
+  --color-surface-2: #30302e;
+  --color-sidebar: #141414;
   --color-text: #f2f2ef;
   --color-text-muted: #aeaeaa;
   --color-primary: #ff7a1a;
@@ -185,10 +185,10 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --color-bg: #121212;
-    --color-surface: #1a1a1a;
-    --color-surface-2: #222221;
-    --color-sidebar: #161616;
+    --color-bg: #0c0c0c;
+    --color-surface: #262625;
+    --color-surface-2: #30302e;
+    --color-sidebar: #141414;
     --color-text: #f2f2ef;
     --color-text-muted: #aeaeaa;
     --color-primary: #ff7a1a;

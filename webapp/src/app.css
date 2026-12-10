@@ -152,12 +152,13 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 var(--space-1); border
 
 /* a bubble: the sender's colour (.c-<slot> sets --who and --who-bg); yours sit on the right */
 .card { width: fit-content; max-width: min(88%, var(--font-measure)); margin: var(--space-5) 0 0; padding: var(--space-3) var(--space-5);
-  border: 2px solid transparent; border-radius: var(--radius-3xl); background: var(--who-bg, var(--color-surface-2));
+  border: 1px solid var(--color-border); border-left: 3px solid var(--who, var(--color-border)); border-radius: var(--radius-3xl);
+  background: var(--color-surface);   /* Kleber: white bubbles on a tinted page; the agent colour is the edge, name and icon */
   animation: rise var(--motion-slow) var(--motion-ease-out); }
 .card.cont { margin-top: var(--space-1); }
 /* yours: the human slot (light grey + near-black text in light, lighter grey + near-white text in dark), a thin orange edge */
-.card.mine { margin-left: auto; background: var(--agent-human-bg); color: var(--agent-human); border: 1px solid var(--color-accent); }
-.card.mine .tag, .card.mine .card-head time, .card.mine .lv-time, .card.mine .sending { color: var(--agent-human); opacity: .78; }
+.card.mine { margin-left: auto; background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-accent); }
+.card.mine .tag, .card.mine .card-head time, .card.mine .lv-time, .card.mine .sending { color: var(--color-text-muted); }
 .card.pending { border: 2px dashed var(--color-border-control); }
 .sending { display: block; margin-top: 2px; font-size: var(--font-size-xs); color: var(--color-text-muted); }
 .card-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); margin-bottom: var(--space-1);
@@ -593,4 +594,4 @@ button.via-tag:hover { border-color: var(--color-accent); color: var(--color-acc
 }
 .chan-section, .card-head time, .badge, .row dt, .day-sep, .sys-line time { font-size: var(--font-label-size); }
 .brand { font-family: var(--font-label); text-transform: uppercase; letter-spacing: var(--font-label-tracking); }
-.card { border: 1px solid var(--color-border); box-shadow: none; }
+.card { box-shadow: none; }
