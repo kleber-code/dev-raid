@@ -3,6 +3,7 @@
   // privileged worker on your PC (/allow @alias or /deny @alias in that project's channel).
   import { S, approve, answerPrivilege } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
+  import ConfirmButton from "./ConfirmButton.svelte";
 
   let open = $state(!matchMedia("(max-width: 759px)").matches);   // folded on a phone (it would fill the screen)
   const n = $derived(S.requests.length + S.privileges.length);
@@ -24,7 +25,7 @@
               {#if r.detail}<pre class="ap-detail">{typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail, null, 1)}</pre>{/if}
             </div>
             <div class="ap-btns">
-              <button class="btn ok" onclick={() => approve(r.id, true)}>Approve</button>
+              <ConfirmButton class="btn ok" ask="Tap again to approve" onconfirm={() => approve(r.id, true)}>Approve</ConfirmButton>
               <button class="btn bad" onclick={() => approve(r.id, false)}>Deny</button>
             </div>
           </div>
@@ -36,7 +37,7 @@
               <pre class="ap-detail">{r.task}{#if r.why}{"\n"}why: {r.why}{/if}{#if r.folder}{"\n"}folder: {r.folder}{/if}</pre>
             </div>
             <div class="ap-btns">
-              <button class="btn ok" onclick={() => answerPrivilege(r, true)}>Allow</button>
+              <ConfirmButton class="btn ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>Allow</ConfirmButton>
               <button class="btn bad" onclick={() => answerPrivilege(r, false)}>Deny</button>
             </div>
           </div>

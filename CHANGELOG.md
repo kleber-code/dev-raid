@@ -5,6 +5,9 @@
   Claude transcript, or the screen for other models) to `#_root` / `#_home`: what it says and the tools it runs, never
   tool output, secrets masked, shown dimmed. After 5 quiet minutes it says it is still working. Update the server and
   the node for this to work.
+- **Web app new look:** the same design tokens as Luna (`webapp/src/design/tokens.css`, a copy from `suna-v2`), Geist
+  bundled, 16px text, AA contrast in light and dark, 44px buttons. Approve, Allow, Sleep, Interrupt and "mark done" ask
+  for a second tap. The name on screen is now "dev raid".
 - **Fast web terminal:** the live terminal is now a byte stream instead of a screen copy. The server attaches a real
   tmux client on a pty (a private grouped session per tab with `ignore-size`, so the PC's view and the agent's size never
   change; remote projects go over `ssh -t`) and sends its raw output batched every 8 ms (at once from 16 KB), wrapped in

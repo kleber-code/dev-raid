@@ -1,11 +1,11 @@
 {
-  "name": "/dev/raid",
-  "short_name": "/dev/raid",
+  "name": "dev raid",
+  "short_name": "dev raid",
   "description": "Your AI crew: projects, leaders, workers, tasks and deploys",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#1e1e2e",
-  "theme_color": "#1e1e2e",
+  "background_color": "#191919",
+  "theme_color": "#191919",
   "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}]
 }

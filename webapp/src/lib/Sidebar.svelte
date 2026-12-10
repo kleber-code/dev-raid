@@ -13,7 +13,7 @@
 </script>
 
 <div class="side-head">
-  <span class="brand"><span class="brand-mark">/dev</span>/raid</span>
+  <span class="brand"><span class="brand-mark">dev</span> raid</span>
   <button class="icon-btn" title="Search (Ctrl+K)" aria-label="Search" onclick={() => (S.palette = true)}><Icon name="search" /></button>
 </div>
 

@@ -3,6 +3,7 @@
   // terminals, open tasks, the app); in #main the whole crew, in #deploy the apps. Click an agent to open its terminal.
   import { S, GENERAL, DEPLOY, isProject, select, openTerm, chat, answerPrivilege } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
+  import ConfirmButton from "./ConfirmButton.svelte";
 
   const a = $derived(S.activity);
   const ago = ts => {
@@ -36,7 +37,7 @@
         </button>
         <div class="btn-row">
           {#if a.leader.pane}
-            <button class="btn small" onclick={() => chat(`/sleep @${a.alias}`)}>Sleep</button>
+            {#key a.alias}<ConfirmButton class="btn small bad" ask="Tap again to sleep" onconfirm={() => chat(`/sleep @${a.alias}`)}>Sleep</ConfirmButton>{/key}
           {:else}
             <button class="btn small" onclick={() => chat(`/wake @${a.alias}`)}>Wake</button>
           {/if}
@@ -80,7 +81,7 @@
           <div class="task">
             <span class="badge {stClass(t.status)}">{t.status}</span>
             <span class="task-title">{t.title}<span class="task-id">{t.id}{#if t.owner}{" · "}{t.owner}{/if}</span></span>
-            <button class="icon-btn small" title="Mark done" aria-label="Mark task {t.id} done" onclick={() => chat(`/done ${t.id}`)}><Icon name="check" size={16} /></button>
+            <ConfirmButton class="icon-btn small" ask="Done?" title="Mark done" label="Mark task {t.id} done" onconfirm={() => chat(`/done ${t.id}`)}><Icon name="check" size={18} /></ConfirmButton>
           </div>
         {:else}
           <p class="act-none">Nothing open.</p>
@@ -92,7 +93,7 @@
           <h3>App</h3>
           <div class="app-row"><Icon name="rocket" size={18} /><span class="app-name">{a.app}</span></div>
           <div class="btn-row">
-            <button class="btn small" onclick={() => redeploy(a.alias, a.app)}>Redeploy</button>
+            <button class="btn small bad" onclick={() => redeploy(a.alias, a.app)}>Redeploy</button>
             <button class="btn small" onclick={() => chat(`/log @${a.alias}`, S.channel, `Deploy log of ${a.app}`)}>Last deploy log</button>
           </div>
         </section>
@@ -105,7 +106,7 @@
         {#each S.privileges as r (r.id)}
           <div class="priv">
             <p><b>@{r.alias}</b> wants a privileged worker: {r.task}</p>
-            <div class="btn-row"><button class="btn small ok" onclick={() => answerPrivilege(r, true)}>Allow</button>
+            <div class="btn-row"><ConfirmButton class="btn small ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>Allow</ConfirmButton>
               <button class="btn small bad" onclick={() => answerPrivilege(r, false)}>Deny</button></div>
           </div>
         {/each}
@@ -130,7 +131,7 @@
         <div class="deploy-app">
           <div class="app-row"><Icon name="rocket" size={18} /><span class="app-name">{p.app}</span><span class="agent-meta">@{p.alias}</span></div>
           <div class="btn-row">
-            <button class="btn small" onclick={() => redeploy(p.alias, p.app)}>Redeploy</button>
+            <button class="btn small bad" onclick={() => redeploy(p.alias, p.app)}>Redeploy</button>
             <button class="btn small" onclick={() => chat(`/log @${p.alias}`, DEPLOY, `Deploy log of ${p.app}`)}>Log</button>
           </div>
         </div>

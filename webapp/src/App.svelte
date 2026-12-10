@@ -13,12 +13,13 @@
   import Diff from "./lib/Diff.svelte";
   import Palette from "./lib/Palette.svelte";
   import Icon from "./lib/Icon.svelte";
+  import ConfirmButton from "./lib/ConfirmButton.svelte";
 
   onMount(startPolling);
 
   $effect(() => {
     document.documentElement.dataset.theme = S.theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", S.theme === "dark" ? "#1e1e2e" : "#eff1f5");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", S.theme === "dark" ? "#191919" : "#fafafa");
   });
 
   const p = $derived(projectOf(S.channel));
@@ -70,7 +71,7 @@
           <button role="tab" class="tab" class:sel={S.tab === "live"} aria-selected={S.tab === "live"} onclick={() => setTab("live")}>Live</button>
           <button role="tab" class="tab" class:sel={S.tab === "channel"} aria-selected={S.tab === "channel"} onclick={() => setTab("channel")}>Channel</button>
         </div>
-        {#if awake}<button class="icon-btn esc-btn" title="Interrupt the leader (Esc)" aria-label="Interrupt" onclick={() => interrupt()}><Icon name="stop" size={18} /></button>{/if}
+        {#if awake}{#key S.channel}<ConfirmButton class="icon-btn esc-btn" ask="Stop?" title="Interrupt the leader (Esc)" label="Interrupt" onconfirm={() => interrupt()}><Icon name="stop" size={18} /></ConfirmButton>{/key}{/if}
       {/if}
       {#if S.offline}<span class="offline" title="the server does not answer; retrying">offline</span>{/if}
       {#if S.notify === "default"}<button class="icon-btn" title="Notify me when something waits (Approve / Deny)"
