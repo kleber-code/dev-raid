@@ -19,7 +19,7 @@
       const al = a.alias;
       out.push(
         { kind: "action", title: `Wake @${al}`, run: () => chat(`/wake @${al}`) },
-        { kind: "action", title: `Sleep @${al}`, run: () => chat(`/sleep @${al}`) },
+        { kind: "action", title: `Sleep @${al}`, run: () => confirm(`Put @${al} to sleep?`) && chat(`/sleep @${al}`) },
         { kind: "action", title: "New task…", run: () => prefill("/task ") },
         { kind: "action", title: "New worker…", run: () => prefill("/worker ") },
         { kind: "action", title: "Think…", sub: "a deeper answer", run: () => prefill("/think ") },

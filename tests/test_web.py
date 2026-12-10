@@ -75,7 +75,7 @@ class Web(unittest.TestCase):
         self.assertEqual(self.j("/api/state", cookie="sid=user")[0], 403)              # logged in, not an admin
         self.assertEqual(self.j("/api/state", cookie="sid=admin2")[0], 401)            # a redirect is never a pass
         code, hdr, raw = self.req("/")
-        self.assertEqual(code, 200); self.assertIn(b"/dev/raid", raw)
+        self.assertEqual(code, 200); self.assertIn(b"dev raid", raw)
         csp = dict(d.strip().split(" ", 1) for d in hdr["Content-Security-Policy"].split(";"))
         self.assertEqual(csp["script-src"], "'self'"); self.assertNotIn("unsafe-inline", hdr["Content-Security-Policy"])
         self.assertEqual(csp["frame-ancestors"], "'none'")

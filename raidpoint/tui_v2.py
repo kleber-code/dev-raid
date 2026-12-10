@@ -43,7 +43,8 @@ MESSAGE BOX
 
   text            to this project's leader (it wakes up) · in #main: to Luna
   @alias text     wake / talk to any leader        @luna text  the master
-  /task /worker /stop /steer /think /allow /deny /redeploy /log /clear /help"""
+  /task /worker /stop /steer /think /allow /deny /redeploy /log /clear /help
+  /more           the folded (long) messages of this channel, in full"""
 
 
 class LeaderMenu(ModalScreen):
@@ -301,6 +302,28 @@ class Raid(App):
         import hashlib
         return self.NICK_COLORS[int(hashlib.md5(nick.encode()).hexdigest(), 16) % len(self.NICK_COLORS)]
 
+    STATUS = {"done": ("✓", "success"), "completed": ("✓", "success"), "failed": ("✗", "error"), "blocked": ("⚠", "warning"),
+              "partial": ("⚠", "warning"), "need-decision": ("⚠", "warning"), "working": ("…", "primary"), "idle": ("○", "text-muted")}
+
+    def readable(self, d):
+        """a report or a worker result (crew.parse_message) as a header line with a status symbol and indented fields"""
+        icon, colour = self.STATUS.get(d["status"], ("…", "warning"))
+        col, ask = self.c(colour), f"bold {self.c('warning')}"
+        if d["kind"] == "worker": title = f"Worker {d['worker']} {d['status']}"
+        else: title = f"{d['status']}: {d['title']}" if "title" in d else d["status"]
+        body = Text.assemble((f"{icon} {title}", f"bold {col}"))
+        if d["kind"] == "worker":
+            rows = [("", d["summary"]), ("PR", d["pr_url"]), ("Branch", d["branch"]), ("Next", d["next"])]
+        else:
+            rows = [("", d["body"])] + [(n, d.get(n.lower(), "")) for n in ("Did", "Next", "Need", "Ref")]
+        for name, value in rows:
+            if not value: continue
+            body.append("\n  ")
+            if name: body.append(f"{name}: ", style=ask if name == "Need" else "bold dim")
+            body.append(value.replace("\n", "\n  "), style=ask if name == "Need" else "")
+        if d.get("ask"): body.append(f"\n  ? {d['ask']}", style=ask)
+        return body
+
     def card(self, c, prev):
         """one chat line, WeeChat style: time │ nick (right-aligned, coloured) │ text — wrapped text stays aligned;
         system lines, results, tasks and deploys are '--' notices"""
@@ -314,7 +337,16 @@ class Raid(App):
         g.add_column(width=1, style="dim", no_wrap=True)
         g.add_column(ratio=1, overflow="fold")
         if typ == "system":
-            g.add_row(t, Text("--", style="dim"), "│", Text(c["text"], style="dim italic")); return g
+            d = c.get("display") or {}
+            g.add_row(t, Text("--", style="dim"), "│", Text(f"▸ {d['preview']}  (/more)" if d.get("collapsed") else c["text"], style="dim italic")); return g
+        if typ == "progress":                                       # a super session at work: dimmed
+            g.add_row(t, Text(who[:12], style="dim"), "│", Text(c["text"], style="dim")); return g
+        d = c.get("display") or {"kind": "text"}
+        if d["kind"] == "reaction":                                 # a short reply: small, under the message before it
+            word = "no news" if d["word"] == "HEARTBEAT_OK" else d["word"]
+            g.add_row("", "", "│", Text(f"↳ {word} {who} {d['text']}".rstrip(), style="dim italic")); return g
+        if d["kind"] in ("report", "worker"):
+            g.add_row(t, Text(who[:12], style=f"bold {self.nick_color(who)}"), "│", self.readable(d)); return g
         if typ in ("result", "deploy", "task"):
             st = c.get("status", "")
             good = st in ("completed", "live", "done"); bad = st in ("failed", "stalled", "blocked")
@@ -322,10 +354,17 @@ class Raid(App):
             first, _, rest = c["text"].partition("\n")
             first = re.sub(r"^\s*[✓✗…↻⟲]\s*", "", first); first = re.sub(r"^\[worker (\S+) (\w+)\]", r"\1 \2", first)
             body = Text.assemble(("✓ " if good else "✗ " if bad else "… ", f"bold {col}"), (first, col))
-            if rest: body.append("\n" + "\n".join(rest.splitlines()[:6]), style="dim")
+            if d.get("collapsed"):
+                body = Text.assemble(("✓ " if good else "✗ " if bad else "… ", f"bold {col}"), (d["preview"], col), ("\n▸ /more", "dim"))
+            elif rest: body.append("\n" + "\n".join(rest.splitlines()[:6]), style="dim")
             g.add_row(t, Text("--", style=f"bold {col}"), "│", body); return g
         same = prev is not None and prev.get("from") == who and prev.get("type") in ("msg", "reply") and c["ts"] - prev["ts"] < 120
-        body = Text(c["text"])
+        if d.get("collapsed"):
+            body = Text.assemble((f"▸ {d['preview']}", ""), ("  (/more)", "dim"))
+            if d.get("ask"): body.append(f"\n? {d['ask']}", style=f"bold {self.c('warning')}")
+        else:
+            body = Text(c["text"])
+            if d.get("highlight") == "question": body.stylize(f"bold {self.c('warning')}")
         if c.get("to") not in ("all", "you", *crew.MASTERS, "human", crew.LEADER, None, f"@{self._bufname(self.channel)}"): body = Text.assemble((f"→{c['to']} ", "dim"), body)
         if typ == "privilege": body.stylize(f"bold {self.c('warning')}")
         body.highlight_regex(r"@[\w-]+", f"bold {self.c('accent')}")
@@ -435,6 +474,12 @@ class Raid(App):
         self._last[self.channel] = time.time(); self.query_one("#conv", RichLog).clear(); self.notify("cleared (history kept)")
     def do_palette(self): self.action_command_palette()
     def do_help(self): self.action_help()
+    def do_more(self):
+        """the last folded messages in full (the conversation shows their first line)"""
+        long = [c for c in crew.feed(self.channel, limit=60) if c["display"].get("collapsed")]
+        if not long: return self.notify("no folded messages here")
+        text = "\n\n".join(f"── {c['from']}  {time.strftime('%H:%M', time.localtime(c['ts']))}\n{c['text']}" for c in long[-10:])
+        self.push_screen(Reader("long messages", text, end=True))
 
     @work
     async def _ask_send(self, title, prefix):
@@ -490,6 +535,7 @@ class Raid(App):
         if t in ("/quit", "/exit"): return self.exit()
         if t in ("/help", "/keys"): return self.action_help()
         if t == "/clear": return self.do_clear()
+        if t == "/more": return self.do_more()
         if t in ("/term", "/terminals"): return self.action_terminals()
         self._send(self.channel, t)
 

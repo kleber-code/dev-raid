@@ -1,11 +1,13 @@
 <script>
   // The conversation as cards: your messages, leader replies, worker results, tasks, deploys, Luna's answers, and the
-  // crew's system lines (dimmed). Every text is inserted as text (links are made only from http(s) URLs).
+  // crew's system lines (dimmed). How a message reads (report, worker result, reaction, folded, question) is c.display,
+  // parsed by crew.parse_message. Every text is inserted as text (links are made only from http(s) URLs).
   import { tick } from "svelte";
   import { S, isProject, label, openDiff, openCompare } from "./store.svelte.js";
 
   let box = $state(), atBottom = $state(true), expanded = $state({}), newBelow = $state(false);
-  const CLAMP = 900;
+  const CLAMP = 600;
+  const FIELDS = [["did", "Did"], ["next", "Next"], ["need", "Need"], ["ref", "Ref"]];
   const STACK = new Set(["msg", "reply", "think"]);   // results, tasks and deploys keep their header (the status)
 
   const day = ts => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
@@ -15,7 +17,9 @@
     return String(text).split(URL_RE).map((t, i) => (i % 2 ? { url: t, t } : { t })).filter(p => p.t);
   }
   const statusClass = s => ({ completed: "ok", done: "ok", live: "ok", allowed: "ok", failed: "bad", denied: "bad",
-    interrupted: "warn", stalled: "warn", partial: "warn", unknown: "warn", building: "info", doing: "info", todo: "muted", blocked: "warn" }[s] || "muted");
+    interrupted: "warn", stalled: "warn", partial: "warn", unknown: "warn", building: "info", doing: "info", todo: "muted", blocked: "warn", "need-decision": "warn", working: "info", idle: "muted" }[s] || "muted");
+  const display = c => c.display || { kind: "text" };
+  const statusOf = c => display(c).status || c.status;
   // a worker's result (to you, or the copy its leader got): its branch opens the Diff view, its variant group Compare
   function reviewOf(c) {
     if (!isProject(S.channel) || !String(c.text).startsWith("[worker ")) return null;
@@ -24,14 +28,18 @@
   }
   const typeLabel = { reply: "", result: "worker result", task: "task", deploy: "deploy", privilege: "privilege", think: "think" };
 
-  // rows: day separators + cards, consecutive messages of one sender within 5 min stacked
+  // rows: day separators + cards, consecutive messages of one sender within 5 min stacked; a short reply (ACK, WILCO…)
+  // is not a card: it becomes a small chip under the message before it
   const rows = $derived.by(() => {
-    const out = []; let lastDay = "", prev = null;
+    const out = []; let lastDay = "", prev = null, host = null;
     for (const c of S.cards) {
+      if (display(c).kind === "reaction" && host) { host.reactions.push(c); continue; }
       const d = day(c.ts);
       if (d !== lastDay) { out.push({ sep: d, key: "d" + d }); lastDay = d; prev = null; }
-      const cont = prev && prev.from === c.from && prev.type === c.type && STACK.has(c.type) && c.ts - prev.ts < 300;
-      out.push({ c, cont, key: c.id || c.ts }); prev = c;
+      const cont = prev && prev.from === c.from && prev.type === c.type && STACK.has(c.type) && display(c).kind === "text" && c.ts - prev.ts < 300;
+      const row = { c, cont, key: c.id || c.ts, reactions: [] };
+      out.push(row); prev = c;
+      if (c.type !== "system" && c.type !== "progress" && display(c).kind !== "reaction") host = row;
     }
     return out;
   });
@@ -62,6 +70,63 @@
     : S.channel === "_deploy" ? "Deploys of every app show up here." : `Write to @${label(S.channel)} below: a plain message wakes the leader.`);
 </script>
 
+{#snippet linked(text)}{#each parts(text) as p}{#if p.url}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.t}</a>{:else}{p.t}{/if}{/each}{/snippet}
+
+{#snippet more(c, open)}
+  <button class="link-btn" aria-expanded={open} onclick={() => (expanded[c.id] = !open)}>{open ? "show less" : "show more"}</button>
+{/snippet}
+
+{#snippet clip(text, open)}{@render linked(open || text.length <= CLAMP ? text : text.slice(0, CLAMP) + "…")}{/snippet}
+
+{#snippet ask(text)}<div class="ask"><span class="ask-label">Question for you</span><span>{@render linked(text)}</span></div>{/snippet}
+
+{#snippet body(c)}
+  {@const d = display(c)}
+  {@const open = !!expanded[c.id]}
+  {#if d.kind === "report" && d.title !== undefined}
+    {#if d.title}<div class="card-title">{@render linked(d.title)}</div>{/if}
+    {#if d.body}<div class="card-text">{@render clip(d.body, open)}</div>{/if}
+    {#if d.ask}{@render ask(d.ask)}{/if}
+    {#if d.body.length > CLAMP}{@render more(c, open)}{/if}
+  {:else if d.kind === "report"}
+    {#if d.body}<div class="card-text">{@render clip(d.body, open)}</div>{/if}
+    <dl class="rows">
+      {#each FIELDS as [key, name]}
+        {#if d[key]}<div class="row row-{key}"><dt>{name}</dt><dd>{@render clip(d[key], open)}</dd></div>{/if}
+      {/each}
+    </dl>
+    {#if [d.body, d.did, d.next, d.need, d.ref].some(v => v.length > CLAMP)}{@render more(c, open)}{/if}
+  {:else if d.kind === "worker"}
+    <div class="card-title">Worker {d.worker}</div>
+    {#if d.summary}<div class="card-text">{@render clip(d.summary, open)}</div>{/if}
+    <dl class="rows">
+      {#if d.pr_url}<div class="row"><dt>PR</dt><dd>{@render linked(d.pr_url)}</dd></div>{/if}
+      {#if d.branch}<div class="row"><dt>Branch</dt><dd>{d.branch}{d.uncommitted ? " (uncommitted changes!)" : ""}</dd></div>{/if}
+      {#if d.next}<div class="row"><dt>Next</dt><dd>{@render clip(d.next, open)}</dd></div>{/if}
+    </dl>
+    {#if d.summary.length > CLAMP || d.next.length > CLAMP}{@render more(c, open)}{/if}
+    {#if d.evidence || d.task}
+      <details class="extra"><summary>task and checks</summary>
+        <div class="card-text">{@render linked([d.task, d.evidence].filter(Boolean).join("\n"))}</div></details>
+    {/if}
+  {:else if d.collapsed}
+    <div class="card-text">{@render linked(open ? c.text : d.preview)}</div>
+    {#if d.ask && !open}{@render ask(d.ask)}{/if}
+    {@render more(c, open)}
+  {:else}
+    <div class="card-text">{@render linked(c.text)}</div>
+  {/if}
+{/snippet}
+
+{#snippet chips(list)}
+  <div class="reactions">
+    {#each list as x (x.id)}
+      <span class="chip" title={`${x.from} · ${hm(x.ts)}`}><b>{x.display.word === "HEARTBEAT_OK" ? "no news" : x.display.word}</b>
+        <span class="chip-who">{x.from}</span>{#if x.display.text}<span class="chip-text">{x.display.text}</span>{/if}</span>
+    {/each}
+  </div>
+{/snippet}
+
 <div class="feed" bind:this={box} onscroll={onScroll} role="log" aria-live="polite">
   {#if S.feedLoading}
     <div class="feed-empty">Loading…</div>
@@ -73,25 +138,28 @@
       {#if r.sep}
         <div class="day-sep"><span>{r.sep}</span></div>
       {:else if r.c.type === "system"}
-        <div class="sys-line"><span class="sys-text">{r.c.text}</span><time>{hm(r.c.ts)}</time></div>
+        <div class="sys-line">
+          <span class="sys-text">{r.c.display?.collapsed && !expanded[r.c.id] ? r.c.display.preview : r.c.text}
+            {#if r.c.display?.collapsed}{@render more(r.c, !!expanded[r.c.id])}{/if}</span><time>{hm(r.c.ts)}</time></div>
+        {#if r.reactions.length}{@render chips(r.reactions)}{/if}
+      {:else if r.c.type === "progress"}
+        <div class="sys-line progress"><span class="sys-text">{r.c.text}</span><time>{hm(r.c.ts)}</time></div>
+      {:else if r.c.display?.kind === "reaction"}
+        {@render chips([r.c])}
       {:else}
         {@const c = r.c}
-        {@const long = c.text.length > CLAMP && !expanded[c.id]}
         {@const rv = reviewOf(c)}
-        <article class="card t-{c.type}" class:mine={c.from === "you"} class:cont={r.cont}>
+        <article class="card t-{c.type} k-{display(c).kind}" class:question={display(c).highlight === "question"} class:mine={c.from === "you"} class:cont={r.cont}>
           {#if !r.cont}
             <header class="card-head">
               <span class="who" class:leader={c.from.startsWith("@")} class:suna={c.from === "luna"}>{c.from}</span>
               {#if c.to && c.to !== "all" && c.to !== "you"}<span class="to">→ {c.to}</span>{/if}
               {#if typeLabel[c.type]}<span class="tag">{typeLabel[c.type]}{#if c.task} {c.task}{/if}</span>{/if}
-              {#if c.status}<span class="badge {statusClass(c.status)}">{c.status}</span>{/if}
+              {#if statusOf(c)}<span class="badge status {statusClass(statusOf(c))}">{statusOf(c)}</span>{/if}
               <time>{hm(c.ts)}</time>
             </header>
           {/if}
-          <div class="card-text" class:clamped={long}>{#each parts(long ? c.text.slice(0, CLAMP) + "…" : c.text) as p}{#if p.url}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.t}</a>{:else}{p.t}{/if}{/each}</div>
-          {#if c.text.length > CLAMP}
-            <button class="link-btn" onclick={() => (expanded[c.id] = !expanded[c.id])}>{long ? "show all" : "show less"}</button>
-          {/if}
+          {@render body(c)}
           {#if rv}
             <div class="btn-row">
               {#if rv.branch}<button class="btn small" onclick={() => openDiff(S.channel, rv.branch)}>Diff</button>{/if}
@@ -99,6 +167,7 @@
             </div>
           {/if}
         </article>
+        {#if r.reactions.length}{@render chips(r.reactions)}{/if}
       {/if}
     {/each}
     {#each pending as p (p.id)}

@@ -72,6 +72,40 @@ def t_ci_status(a):
     if not g: raise ValueError("the project is not a git repository")
     return g
 
+def _mask(obj, vals):
+    """secret values out of every string of a JSON-like value"""
+    if isinstance(obj, str): return core.redact(obj, vals)
+    if isinstance(obj, list): return [_mask(x, vals) for x in obj]
+    if isinstance(obj, dict): return {k: _mask(v, vals) for k, v in obj.items()}
+    return obj
+
+def t_live_events(a):
+    from . import live
+    p = _proj(a)
+    r = live.events(p, a.get("offset") or 0, int(a.get("limit") or 300), transcript=a.get("transcript") or None)
+    return _mask(r, [core.secret_get(p, n) or "" for n in core.secret_names(p)])
+
+def t_prs(a):
+    import subprocess
+    d = core.pdir(_proj(a))
+    try:
+        r = subprocess.run(["gh", "pr", "list", "--state", "open", "--limit", str(min(int(a.get("limit") or 20), 50)), "--json",
+                            "number,title,author,headRefName,url,isDraft,updatedAt,statusCheckRollup,reviewDecision"],
+                           cwd=d, capture_output=True, text=True, timeout=20)
+    except FileNotFoundError: raise ValueError("gh is not installed: devraid connect login github")
+    except subprocess.TimeoutExpired: raise ValueError("gh did not answer in 20 s")
+    if r.returncode != 0: raise ValueError((r.stderr.strip().splitlines() or ["gh pr list failed"])[-1][:300])
+    def ci(checks):
+        st = [(c.get("conclusion") or c.get("status") or c.get("state") or "").upper() for c in checks or []]
+        if not st: return "none"
+        if any(x in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED") for x in st): return "failed"
+        if all(x in ("SUCCESS", "NEUTRAL", "SKIPPED") for x in st): return "passed"
+        return "running"
+    return {"prs": [{"number": x["number"], "title": x["title"], "author": (x.get("author") or {}).get("login"),
+                     "branch": x["headRefName"], "url": x["url"], "draft": x.get("isDraft", False), "updated": x.get("updatedAt"),
+                     "review": x.get("reviewDecision") or None, "ci": ci(x.get("statusCheckRollup"))}
+                    for x in json.loads(r.stdout or "[]")]}
+
 def t_list_agents(a):
     p = _proj(a)
     panes = core.list_panes(p)
@@ -265,6 +299,11 @@ TOOLS = {
     "open_repo": ("Clone the repository (owner/name) into ~/.raid_point/workspaces/<repo> and return the path", _s({"repo": {"type": "string"}}, ["repo"]), t_open_repo),
     "usage": ("Claude Code token usage over the last 5h/24h/7d (from local transcripts)", _s({}), t_usage),
     "ci_status": ("Branch, recent commits and GitHub Actions (CI) runs of the project", _s({}), t_ci_status),
+    "live_events": ("The leader working live: its words, tool lines and diffs since offset (0 = the latest part; keep the "
+                    "returned offset/transcript for the next call; reset=true: drop what you had) and its state. Secrets masked",
+                    _s({"offset": {"type": "integer"}, "transcript": {"type": "string"}, "limit": {"type": "integer"}}), t_live_events),
+    "prs": ("Open pull requests of the project's GitHub repo: number, title, author, branch, link, draft, review, CI "
+            "(passed|failed|running|none)", _s({"limit": {"type": "integer"}}), t_prs),
     "list_agents": ("List panes/agents, AI sessions and subagents of a project", _s({}), t_list_agents),
     "spawn_agent": ("Open an agent (preset from agents.json) in a new pane; worktree=true isolates it in a git worktree. "
                     "name= gives it a team name, role= its job, model= any OpenRouter model (Raid agents)",
