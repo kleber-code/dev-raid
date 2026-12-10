@@ -2,6 +2,7 @@
 // conversation (/api/feed, fetched incrementally with ?since=), its activity (/api/activity), the leader working live
 // (/api/live, its transcript, fetched incrementally by byte offset), chat, interrupt, approvals, uploads.
 import { get, post } from "./api.js";
+import { findCard, keyOf, moveLocal, todayStart } from "./kanban.js";
 
 export const GENERAL = "_general", DEPLOY = "_deploy";
 const KEY = "devraid.";
@@ -27,7 +28,11 @@ export const S = $state({
   focusComposer: 0,                 // bumped to ask the composer for focus
   tab: load("tab", "live"),         // a project channel: live (the leader working) | channel (the relayed conversation)
   live: { events: [], offset: 0, transcript: null, state: "none", loading: true },
-  page: "chat",                     // the middle column: chat (the open channel) | prs (the pull request inbox)
+  page: "chat",                     // the middle column: chat (the open channel) | prs (the pull requests) | kanban
+  kanban: null,                     // the agents' task board (/api/kanban); null = not loaded yet
+  kanbanState: "ok", kanbanError: "",
+  kanbanFilter: load("kanbanFilter", ""),   // a project name; "" = all
+  task: null,                       // the card whose details are open
   prs: null,                        // open pull requests (null = not loaded yet)
   prsState: "ok",                   // ok | missing (this server has no inbox yet) | error
   prsError: "",
@@ -201,12 +206,64 @@ export async function prAction(body) {
   return ok;
 }
 
+// ---------------------------------------------------------------- the Kanban (#kanban)
+let kanbanBusy = null, kanbanEpoch = 0;
+export function refreshKanban() {
+  if (kanbanBusy) return kanbanBusy;
+  const epoch = kanbanEpoch;
+  kanbanBusy = get("kanban", { since: todayStart() }).then(r => {
+    if (epoch !== kanbanEpoch) return;                 // a card was moved while this was on its way: it is old
+    S.kanban = r; S.kanbanState = "ok";
+    if (S.kanbanFilter && !r.projects.some(p => p.project === S.kanbanFilter)) setKanbanFilter("");
+  }).catch(e => {
+    if (e.message === "login") return;
+    S.kanbanState = e.status === 404 ? "missing" : "error"; S.kanbanError = e.message;
+  }).finally(() => { kanbanBusy = null; });
+  return kanbanBusy;
+}
+
+export function openKanban() {
+  S.page = "kanban"; S.view = "chat"; S.drawer = false; S.palette = false;
+  refreshKanban();
+}
+
+export function setKanbanFilter(project) { S.kanbanFilter = project; save("kanbanFilter", project); }
+
+export async function moveTask(key, status) {
+  const c = findCard(S.kanban?.columns, key);
+  if (!c || c.status === status) return;
+  kanbanEpoch++;
+  S.kanban.columns = moveLocal(S.kanban.columns, key, status);
+  try { await post("kanban/move", { project: c.project, id: c.id, status }); }
+  catch (e) { toast(e.message, "error"); }              // the next read puts the card back
+  await kanbanBusy;
+  await refreshKanban();
+}
+
+export async function openTask(card) {
+  S.task = { ...card, loading: true };
+  await refreshTask();
+}
+export const closeTask = () => { S.task = null; };
+
+async function refreshTask() {
+  if (!S.task) return;
+  const key = keyOf(S.task), { project, id } = S.task;
+  try {
+    const t = await get("kanban/task", { project, id });
+    if (S.task && keyOf(S.task) === key) S.task = t;
+  } catch (e) {
+    if (S.task && keyOf(S.task) === key && S.task.loading) S.task = { ...S.task, loading: false, error: e.message };
+  }
+}
+
 // polls: the open conversation every ~1.5 s, the list and the activity every ~3 s; slower while the tab is hidden
 let tick = 0;
 export function startPolling() {
   const loop = async () => {
     const hidden = document.visibilityState === "hidden";
-    await Promise.all([refreshFeed(), tick % 2 === 0 ? refreshOverview() : null, tick % 2 === 1 ? refreshActivity() : null,
+    await Promise.all([S.page === "kanban" && !hidden && tick % 2 === 0 ? refreshKanban().then(refreshTask) : null,
+      refreshFeed(), tick % 2 === 0 ? refreshOverview() : null, tick % 2 === 1 ? refreshActivity() : null,
       tick % 3 === 0 ? pollNotifications() : null]);
     if (!hidden && tick % (S.page === "prs" ? 7 : 40) === 3) refreshPrs();   // ~10 s on the page, ~1 min elsewhere
     tick++;
@@ -220,7 +277,7 @@ export function startPolling() {
   };
   liveLoop();
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") { refreshFeed(); refreshOverview(); refreshLive(); }
+    if (document.visibilityState === "visible") { if (S.page === "kanban") refreshKanban(); refreshFeed(); refreshOverview(); refreshLive(); }
   });
 }
 

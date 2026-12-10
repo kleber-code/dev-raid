@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **#kanban:** a board of the agents' tasks in the web app (not Luna's personal Kanban): To do, Doing, Blocked and Done
+  (last 7 days) from every crew project, with project colour, owner, age and PR/site links; filter by project, "moved
+  today" strip, card details with the result, workers and channel lines. Only Kleber moves a card (drag it or use its
+  status menu). Also `/api/kanban`, `/api/kanban/task`, `/api/kanban/move` and `devraid view kanban`. Update the server.
 - **Profile icons:** every chat shows an icon beside the agent colour in the web app. Leaders and Luna set their own
   with `set_profile`; Kleber with `/avatar` or `devraid avatar`. `get_profiles` and `/api/profiles` for other clients
   (docs/agent-colors.md).

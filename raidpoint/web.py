@@ -209,6 +209,9 @@ def act(path, b):
     if path == "/api/pr-action":                                                # the logged-in person: Kleber
         from . import prs
         return prs.act(str(b.get("project", "")), b.get("number"), b.get("action"), core.HUMAN, b.get("comment", ""))
+    if path == "/api/kanban/move":                                              # Kleber only (kanban.move refuses agents)
+        from . import kanban
+        return {"ok": True, "task": kanban.move(str(b.get("project", "")), str(b.get("id", "")), str(b.get("status", "")), core.HUMAN)}
     p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload", "/api/transcribe") else None
     if path == "/api/send":
         text = str(b.get("text", "")).strip()[:MAX_TEXT]
@@ -622,6 +625,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth(True): return
         try:
             if path == "/api/state": return self._send(200, state())
+            if path in ("/api/kanban", "/api/kanban/task"):                          # the crew's task board
+                from . import kanban
+                if path == "/api/kanban": return self._send(200, kanban.board(q.get("project") or None, q.get("since") or None))
+                return self._send(200, kanban.detail(q.get("project", ""), q.get("id", "")))
             if path == "/api/prs":
                 from . import prs
                 return self._send(200, prs.fetch())
