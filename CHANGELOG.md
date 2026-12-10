@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- **Profile icons:** every chat shows an icon beside the agent colour (web avatar, Neovim). Leaders and Luna set their own
+- **Profile icons:** every chat shows an icon beside the agent colour in the web app. Leaders and Luna set their own
   with `set_profile`; Kleber with `/avatar` or `devraid avatar`. `get_profiles` and `/api/profiles` for other clients
   (docs/agent-colors.md).
 - **Root deploy runner (off by default):** `devraid root-deploy status|now|enable|disable <name>` on the root node, first

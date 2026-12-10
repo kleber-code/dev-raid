@@ -19,7 +19,7 @@ Each agent and Kleber can have an icon, the same in every client. The colour sta
 
 - Leaders and Luna set their OWN with the MCP tool `set_profile(icon, image_url?)` (`icon`: one emoji or symbol, max 8
   characters; `image_url`: https only, max 500; both empty = remove). Workers cannot. A call replaces both values.
-- Kleber: `/avatar <emoji or https url>` (`/avatar off`) in the web or Neovim, or `devraid avatar <x>`.
+- Kleber: `/avatar <emoji or https url>` (`/avatar off`) in the web composer, or `devraid avatar <x>`.
 - Read: MCP `get_profiles()` (also in the hub, for Luna) or web `GET /api/profiles`:
 
 ```json

@@ -200,10 +200,8 @@ local function card_lines(c, prev)
     if ask then for i = first, #out - 1 do table.insert(hls, { i, 4, -1, "RaidAsk" }) end end
   end
   local function header(extra)
-    local icon = (c.icon and c.icon ~= "") and (c.icon .. " ") or ""
-    add(""); add(icon .. who .. "  " .. t .. (extra or ""))
-    local n = #icon + #who
-    table.insert(hls, { #out - 1, 0, n, nick_hl(who) }); table.insert(hls, { #out - 1, n + 2, -1, "RaidTime" })
+    add(""); add(who .. "  " .. t .. (extra or ""))
+    table.insert(hls, { #out - 1, 0, #who, nick_hl(who) }); table.insert(hls, { #out - 1, #who + 2, -1, "RaidTime" })
   end
   if typ == "system" then
     if d.collapsed then
