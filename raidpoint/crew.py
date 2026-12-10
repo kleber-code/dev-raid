@@ -1029,6 +1029,8 @@ def feed(channel, since=0.0, limit=300):
         elif kind in ("reply", "progress"): card["type"] = kind
         else: card["type"] = "msg"
         card["display"] = parse_message(text, kind, card["from"])
+        from . import palette
+        card["color"] = palette.slot(card["from"])          # same colour per agent in every client
         out.append(card)
     return out
 
