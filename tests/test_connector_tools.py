@@ -29,7 +29,7 @@ def patch(case, obj, name, value):
 class Base(unittest.TestCase):
     def setUp(self):
         self.asked, self.answer = [], True
-        patch(self, core, "ask_approval", lambda kind, project, detail, timeout=120: self.asked.append(detail) or self.answer)
+        patch(self, core, "ask_approval", lambda kind, project, detail, timeout=120, **kw: self.asked.append(detail) or self.answer)
         patch(self, core, "whoami", lambda project=None: core.CALLER.get() or "Lead")
         patch(self, connectors, "config", lambda name: {"proton-mail": {"account": "k@proton.me"},
               "whatsapp": {"channel": "chan"}, "google": {"quota_project": "proj-1"}}.get(name, {}))
@@ -196,7 +196,7 @@ class WhatsAppAndAccess(Base):
             self.assertIn("not workers", call("whatsapp_send", {"to": "55119999", "text": "x"})["error"])
         self.assertEqual((self.asked, self.sent), ([], []))
         names = set(ct.catalog())
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 12)
         self.assertLessEqual(names, hub.HUB_TOOLS)
         r = hub.handle(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params":
                                    {"name": "whatsapp_send", "arguments": {"to": "55119999", "text": "x"}}}))
@@ -243,3 +243,46 @@ class WhatsAppAndAccess(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HubApprovals(unittest.TestCase):
+    """Kleber's rule: one approval; Luna answers the pending connector request, never other kinds"""
+    def setUp(self):
+        import tempfile, pathlib
+        self._old = core.REQDIR
+        core.REQDIR = pathlib.Path(tempfile.mkdtemp())
+        p = mock.patch.object(core, "whoami", lambda project=None: "luna"); p.start(); self.addCleanup(p.stop)
+
+    def tearDown(self):
+        core.REQDIR = self._old
+
+    def _req(self, rid, kind, **extra):
+        import json, time
+        (core.REQDIR / f"{rid}.json").write_text(json.dumps({"id": rid, "kind": kind, "status": "pending", "ts": time.time(),
+                                                             "timeout": 120, "detail": "d", "project": "p", **extra}))
+
+    def test_list_and_decide_only_connector(self):
+        import json
+        self._req("aaaa111111", "connector", tool="whatsapp_send", args={"to": "x", "text": "hi"}, who="luna")
+        self._req("bbbb222222", "secret")
+        got = ct.t_approvals_pending({})["approvals"]
+        self.assertEqual([g["id"] for g in got], ["aaaa111111"])
+        self.assertEqual(got[0]["tool"], "whatsapp_send")
+        self.assertGreater(got[0]["expires_in"], 100)
+        self.assertIn("error", ct.t_approval_decide({"id": "bbbb222222", "approve": True}))
+        self.assertIn("error", ct.t_approval_decide({"id": "aaaa111111", "approve": "yes"}))
+        r = ct.t_approval_decide({"id": "aaaa111111", "approve": True})
+        self.assertEqual(r["status"], "approved")
+        self.assertEqual(json.loads((core.REQDIR / "aaaa111111.json").read_text())["status"], "approved")
+        self.assertEqual(json.loads((core.REQDIR / "bbbb222222.json").read_text())["status"], "pending")
+        self.assertIn("error", ct.t_approval_decide({"id": "aaaa111111", "approve": False}))
+
+    def test_leaders_cannot_approve(self):
+        self._req("cccc333333", "connector", tool="whatsapp_send")
+        with mock.patch.object(core, "whoami", lambda project=None: "satela-lead"):
+            self.assertIn("error", ct.t_approval_decide({"id": "cccc333333", "approve": True}))
+        self.assertEqual(ct.t_approval_decide({"id": "cccc333333", "approve": False})["status"], "denied")
+
+    def test_hub_allows_them(self):
+        from raidpoint import hub
+        self.assertTrue({"approvals_pending", "approval_decide"} <= hub.HUB_TOOLS)

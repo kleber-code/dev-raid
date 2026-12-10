@@ -43,10 +43,34 @@ def _me():
     return core.whoami(core.project_for_cwd(os.getcwd()))
 
 
-def _approve(a, detail):
+def _approve(a, detail, tool=""):
     from . import tools
     p = a.get("project") or tools.DEFAULT_PROJECT.get() or core.project_for_cwd(os.getcwd()) or ""
-    return core.ask_approval("connector", p, f"{_me()}: {detail}")
+    args = {k: v for k, v in a.items() if k != "project"}
+    return core.ask_approval("connector", p, f"{_me()}: {detail}", tool=tool, args=args, who=_me())
+
+
+# Kleber's rule: ONE approval. The pending request is the lock; Luna shows it as her own chat card and answers it here
+# (only connector requests: never secrets, shells or Satela deploys).
+APPROVABLE = ("connector",)
+
+
+def t_approvals_pending(a):
+    now = time.time()
+    return {"approvals": [{"id": r["id"], "tool": r.get("tool", ""), "args": r.get("args", {}), "who": r.get("who", ""),
+                           "project": r.get("project", ""), "detail": r.get("detail", ""),
+                           "expires_in": max(0, int(r.get("ts", now) + r.get("timeout", 120) - now))}
+                          for r in core.pending_requests() if r.get("kind") in APPROVABLE]}
+
+
+def t_approval_decide(a):
+    rid, ok, who = str(a.get("id", "")), a.get("approve"), core.whoami(None)
+    if who not in ("luna", core.HUMAN):                         # a leader must never approve its own send
+        return {"error": "only Luna (with Kleber's answer) or Kleber can answer approvals"}
+    if not isinstance(ok, bool): return {"error": "approve must be true or false"}
+    r = core.answer_request(rid, ok, kinds=APPROVABLE, by=who)
+    if not r: return {"error": f"no pending connector approval '{rid}' (already answered or expired)"}
+    return {"ok": True, "id": r["id"], "status": r["status"], "tool": r.get("tool", "")}
 
 
 DENIED = {"error": "denied by the user (or no answer within 120s)"}
@@ -127,7 +151,7 @@ def t_calendar_create(a):
               f"{end.get('dateTime') or end['date']} in calendar '{_line(calendar)}'; "
               + (f"invitations e-mailed to {', '.join(who)}" if who else "no guests")
               + (f"; description: {_line(description, SEND_MAX)}" if description else ""))
-    if not _approve(a, detail): return dict(DENIED)
+    if not _approve(a, detail, "calendar_create"): return dict(DENIED)
     body = {"summary": summary, "start": start, "end": end}
     if description: body["description"] = description
     if who: body["attendees"] = [{"email": x} for x in who]
@@ -337,7 +361,7 @@ def t_whatsapp_send(a):
     channel = _text(a, "channel", False) or wa.settings()["channel"]
     if not channel: raise connectors.ConnectorError("no channel: run devraid connect login whatsapp")
     wa.token()                                                   # fail before asking the human
-    if not _approve(a, f"Send WhatsApp NOW to {to} (channel {_line(channel, 60)}): \"{_line(text, SEND_MAX)}\""):
+    if not _approve(a, f"Send WhatsApp NOW to {to} (channel {_line(channel, 60)}): \"{_line(text, SEND_MAX)}\"", "whatsapp_send"):
         return dict(DENIED)
     return {"sent": True, "id": wa.send(to, text, channel=channel)}
 
@@ -414,6 +438,11 @@ def catalog():
         "mail_read": ("Proton Mail: headers and plain-text body of one inbox message", _s({"id": s}, ["id"]), _tool(t_mail_read)),
         "mail_draft": ("Proton Mail: save a DRAFT in Drafts (never sends); reply_to_id= a mail_search id",
                        _s(mail, ["to", "subject", "body"]), _tool(t_mail_draft)),
+        "approvals_pending": ("Approvals waiting for Kleber for calendar_create / whatsapp_send: id, tool, args, who, "
+                              "expires_in (s). Show each as an approval card", _s({}), _tool(t_approvals_pending)),
+        "approval_decide": ("Answer one pending calendar_create / whatsapp_send approval with Kleber's choice "
+                            "(approve true/false). Only those requests; never secrets, shells or deploys",
+                            _s({"id": s, "approve": {"type": "boolean"}}, ["id", "approve"]), t_approval_decide),
         "whatsapp_send": ("Send a WhatsApp message through the hub (asks the human)",
                           _s({"to": s, "text": s, "channel": s}, ["to", "text"]), _tool(t_whatsapp_send)),
     }
