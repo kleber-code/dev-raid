@@ -113,6 +113,10 @@ def tick(seen, n=0):
             seen["luna_ts"] = m["ts"]
             if not first: notify("Luna", m["text"][:300])
     seen["pending"] = seen.get("pending", [])[-100:]; seen["init"] = True
+    for dpl in d.get("deploys", []):                       # something went live: Kleber tests it right away
+        if dpl["ts"] > seen.get("deploy_ts", 0):
+            seen["deploy_ts"] = dpl["ts"]
+            if not first: notify("🚀 dev raid · live now — test it", dpl["text"][:300], urgent=True)
     try: phone_tests(seen)
     except Exception as e: print("phone-test:", e, flush=True)
     return seen
