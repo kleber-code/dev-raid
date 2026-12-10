@@ -515,7 +515,7 @@ def _brief(items):
 
 
 # ---------------------------------------------------------------- replies: what a leader says in its own terminal reaches the channel
-TUI_NOISE = re.compile(r"^\s*([─━═│╭╮╰╯▔▁]+.*|❯.*|>\s*$|.*(bypass permissions|esc to interrupt|for shortcuts|shift\+tab|ctrl\+[a-z] |"
+TUI_NOISE = re.compile(r"^\s*([─━═│╭╮╰╯▔▁]+.*|❯.*|>\s*$|[▘▝▖▗▚▞▛▜▙▟▀▄▌▐█].*|(Needs input|Completed|Running|Failed)\s*$|\\d+ (awaiting input|completed|running|failed)\\b.*|.*(bypass permissions|esc to interrupt|for shortcuts|shift\+tab|ctrl\+[a-z] |"
                        r"tokens\)|/effort|Update installed|focus-events).*|[✻✽✶✳✢·*◐◓◑◒⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏].*(…|\.\.\.|for \d+s|\d+s ·).*|\s*⎿.*)\s*$")
 
 def _turn_start(project, pn_id, items):
@@ -918,7 +918,8 @@ def _nick(project, frm):
 COLLAPSE_CHARS, COLLAPSE_LINES, PREVIEW_CHARS, REACTION_CHARS = 400, 6, 160, 240
 _PREFIX = re.compile(r"^(?:(?:@[\w-]+[:,]?|\(answer to you\))\s+)+")          # "@raid ...", "(answer to you) ..."
 _REPORT = re.compile(r"(?:(RESULT)[ \t]+((?i:done|failed|blocked|partial))|(STATUS)[ \t]+((?i:working|idle)))[ \t.]*(?=\n|$)")
-_CEO = re.compile(r"\[([\w@. -]{1,30})\][ \t]+(DONE|BLOCKED|NEED-DECISION)\b:?[ \t]*([^\n]*)")
+_CEO = re.compile(r"\[([\w@. -]{1,30})\][ \t]+(DONE|BLOCKED|NEED-DECISION|RESULT|FAILED|PARTIAL)\b:?[ \t]*([^\n]*)")
+_CEO_STATUS = {"result": "done"}                                    # "[scm] RESULT: ..." is a finished report too
 _REACTION = re.compile(r"(ACK|WILCO|UNABLE|SAY AGAIN|HEARTBEAT_OK)(?![\w-])[ \t:,.!—-]*([^\n]*)((?:\n(?:REF|NEXT):[^\n]*)*)")
 _WORKER = re.compile(r"\[worker (\S+) (\w+)\]")
 _WORKER_FIELD = re.compile(r"(task|branch|summary|its last screen \(end\)|review of|verdict|evidence|checks|next|diff vs [^:\n]+|group):[ \t]*(.*)")
@@ -973,7 +974,8 @@ def parse_message(text, kind="msg", frm=""):
     m = _CEO.match(body)
     if m:
         f, rest = _fields(body[m.end():].strip("\n").split("\n"), re.compile(r"(ASK):[ \t]*(.*)"))
-        d = {"kind": "report", "status": m.group(2).lower(), "alias": m.group(1), "title": m.group(3).strip(), "body": rest,
+        st = m.group(2).lower()
+        d = {"kind": "report", "status": _CEO_STATUS.get(st, st), "alias": m.group(1), "title": m.group(3).strip(), "body": rest,
              "ask": _value(f.get("ASK"))}
         if d["ask"] or d["status"] == "need-decision": d["highlight"] = "question"
         return d
@@ -996,6 +998,7 @@ def feed(channel, since=0.0, limit=300):
     out = []
     for m in core.team_read(channel, since=since, limit=limit):
         kind, text = m.get("kind", "msg"), m.get("text", "")
+        if kind == "reply" and not clean_screen(text): continue     # screen leftovers (task panel, spinners): nothing said
         card = {"id": m.get("id"), "ts": m["ts"], "from": _nick(channel, m["from"]), "to": _nick(channel, m.get("to", "all")), "text": text}
         if kind == "crew" or m["from"] == "crew": card["type"] = "system"
         elif kind == "result":
