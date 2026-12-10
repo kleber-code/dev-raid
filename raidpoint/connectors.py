@@ -283,9 +283,10 @@ class WhatsApp(Connector):
         if not value: raise ConnectorError(f"no hub token: add the secret {where}")
         return value
 
-    def request(self, path, body=None, timeout=TIMEOUT):
-        """one call on the configured channel -> (http status, raw bytes)"""
+    def request(self, path, body=None, timeout=TIMEOUT, channel=None):
+        """one call on a channel (default: the configured one) -> (http status, raw bytes)"""
         s = self.settings()
+        s["channel"] = channel or s["channel"]
         if not (s["url"] and s["channel"]): raise ConnectorError("not configured: set [connectors.whatsapp] channel")
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(f"{s['url']}/canais/{urllib.parse.quote(s['channel'], safe='')}{path}", data=data,
@@ -299,9 +300,9 @@ class WhatsApp(Connector):
         except (urllib.error.URLError, OSError) as e:
             raise ConnectorError(f"cannot reach the hub at {s['url']}: {getattr(e, 'reason', e)}")
 
-    def send(self, para, texto):
+    def send(self, para, texto, channel=None):
         """send a text to a jid (part 2) -> the message id"""
-        code, raw = self.request("/enviar", {"para": para, "texto": texto}, timeout=30)
+        code, raw = self.request("/enviar", {"para": para, "texto": texto}, timeout=30, channel=channel)
         if code >= 400: raise ConnectorError(f"the hub answered HTTP {code}")
         try:
             j = json.loads(raw or b"{}")
