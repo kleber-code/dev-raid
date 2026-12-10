@@ -54,7 +54,7 @@ local S = { channels = {}, by_id = {}, cur = "_general", seen = {}, last = {}, c
 local FIXED = { human = "human", kleber = "human", you = "human", luna = "luna", suna = "luna", crew = "system", system = "system" }
 local LEADERS = { raid = 0, satela = 2, scm = 4, ["suna-dev"] = 6, launcher = 8 }
 -- from webapp/src/design/agent-colors.json (Luna's shared agent colours, dark theme)
-local SLOT_COLORS = { ["agent-0"] = "#93b4ff", ["agent-1"] = "#ff9d8a", ["agent-2"] = "#7fd7a0", ["agent-3"] = "#e9c46a", ["agent-4"] = "#ffb27a", ["agent-5"] = "#74d3e8", ["agent-6"] = "#c4a6ff", ["agent-7"] = "#f19be6", ["agent-8"] = "#66d9c8", ["agent-9"] = "#c3d56b", ["agent-10"] = "#aeacff", ["agent-11"] = "#9fc3e6", ["human"] = "#fafafa", ["luna"] = "#ff91ac", ["system"] = "#b6b6bb" }
+local SLOT_COLORS = { ["agent-0"] = "#93b4ff", ["agent-1"] = "#ff9d8a", ["agent-2"] = "#7fd7a0", ["agent-3"] = "#e9c46a", ["agent-4"] = "#ffb27a", ["agent-5"] = "#74d3e8", ["agent-6"] = "#c4a6ff", ["agent-7"] = "#f19be6", ["agent-8"] = "#66d9c8", ["agent-9"] = "#c3d56b", ["agent-10"] = "#aeacff", ["agent-11"] = "#9fc3e6", ["human"] = "#f2f2ef", ["luna"] = "#ff8a33", ["system"] = "#aeaeaa" }
 local function slot(n)
   local k = vim.trim(n or ""):gsub("^@+", ""):lower()
   if FIXED[k] then return FIXED[k] end

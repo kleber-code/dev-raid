@@ -14,9 +14,9 @@
   --agent-9: #4f6000; --agent-9-bg: #ecf2cf;
   --agent-10: #3f3bb0; --agent-10-bg: #e6e6fb;
   --agent-11: #2f5373; --agent-11-bg: #e0ebf5;
-  --agent-human: #191919; --agent-human-bg: #e6e6ea;
-  --agent-luna: #87003c; --agent-luna-bg: #ffe8ec;
-  --agent-system: #55555b; --agent-system-bg: #efeff0;
+  --agent-human: #141414; --agent-human-bg: #e4e4e0;
+  --agent-luna: #a34400; --agent-luna-bg: #ffead9;
+  --agent-system: #50504e; --agent-system-bg: #ececea;
 }
 :root[data-theme="dark"] {
   --agent-0: #93b4ff; --agent-0-bg: #1c2a4d;
@@ -31,9 +31,9 @@
   --agent-9: #c3d56b; --agent-9-bg: #2f360f;
   --agent-10: #aeacff; --agent-10-bg: #272653;
   --agent-11: #9fc3e6; --agent-11-bg: #1e3042;
-  --agent-human: #fafafa; --agent-human-bg: #38383d;
-  --agent-luna: #ff91ac; --agent-luna-bg: #4a0a22;
-  --agent-system: #b6b6bb; --agent-system-bg: #272727;
+  --agent-human: #f2f2ef; --agent-human-bg: #333331;
+  --agent-luna: #ff8a33; --agent-luna-bg: #38220f;
+  --agent-system: #aeaeaa; --agent-system-bg: #222221;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -49,9 +49,9 @@
     --agent-9: #c3d56b; --agent-9-bg: #2f360f;
     --agent-10: #aeacff; --agent-10-bg: #272653;
     --agent-11: #9fc3e6; --agent-11-bg: #1e3042;
-    --agent-human: #fafafa; --agent-human-bg: #38383d;
-    --agent-luna: #ff91ac; --agent-luna-bg: #4a0a22;
-    --agent-system: #b6b6bb; --agent-system-bg: #272727;
+    --agent-human: #f2f2ef; --agent-human-bg: #333331;
+    --agent-luna: #ff8a33; --agent-luna-bg: #38220f;
+    --agent-system: #aeaeaa; --agent-system-bg: #222221;
   }
 }
 

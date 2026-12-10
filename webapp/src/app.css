@@ -513,3 +513,13 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 var(--space-1); border
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ---------------------------------------------------------------- LAB file look (Kleber 10/12): labels are
+   monospace UPPERCASE like a classified file; thin rules instead of shadows. Values come from design/tokens.css. */
+.chan-section, .who, .card-head time, .badge, .ask-label, .act-head h2, .row dt, .day-sep, .pr-meta, .agent-meta,
+.chip-who, .sys-line time, .pr-fix label {
+  font-family: var(--font-label); text-transform: uppercase; letter-spacing: var(--font-label-tracking);
+}
+.chan-section, .card-head time, .badge, .row dt, .day-sep, .sys-line time { font-size: var(--font-label-size); }
+.brand { font-family: var(--font-label); text-transform: uppercase; letter-spacing: var(--font-label-tracking); }
+.card { border: 1px solid var(--color-border); box-shadow: none; }

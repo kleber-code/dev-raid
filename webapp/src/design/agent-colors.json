@@ -12,9 +12,9 @@
     "agent-9": {"light": {"fg": "#4f6000", "bg": "#ecf2cf"}, "dark": {"fg": "#c3d56b", "bg": "#2f360f"}},
     "agent-10": {"light": {"fg": "#3f3bb0", "bg": "#e6e6fb"}, "dark": {"fg": "#aeacff", "bg": "#272653"}},
     "agent-11": {"light": {"fg": "#2f5373", "bg": "#e0ebf5"}, "dark": {"fg": "#9fc3e6", "bg": "#1e3042"}},
-    "human": {"light": {"fg": "#191919", "bg": "#e6e6ea"}, "dark": {"fg": "#fafafa", "bg": "#38383d"}},
-    "luna": {"light": {"fg": "#87003c", "bg": "#ffe8ec"}, "dark": {"fg": "#ff91ac", "bg": "#4a0a22"}},
-    "system": {"light": {"fg": "#55555b", "bg": "#efeff0"}, "dark": {"fg": "#b6b6bb", "bg": "#272727"}}
+    "human": {"light": {"fg": "#141414", "bg": "#e4e4e0"}, "dark": {"fg": "#f2f2ef", "bg": "#333331"}},
+    "luna": {"light": {"fg": "#a34400", "bg": "#ffead9"}, "dark": {"fg": "#ff8a33", "bg": "#38220f"}},
+    "system": {"light": {"fg": "#50504e", "bg": "#ececea"}, "dark": {"fg": "#aeaeaa", "bg": "#222221"}}
   },
   "leaders": {"raid": 0, "satela": 2, "scm": 4, "suna-dev": 6, "launcher": 8},
   "fixed": {"human": "human", "kleber": "human", "you": "human", "luna": "luna", "suna": "luna", "crew": "system", "system": "system"},
