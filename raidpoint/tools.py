@@ -219,6 +219,10 @@ def t_team_post(a):
     if to.lower() == crew.LEADER.lower(): targets.append(p)
     targets += [x for x in crew.mentions(text) if x not in targets]
     targets = [x for x in targets if not (x == p and me == crew.LEADER)]        # a leader never wakes itself
+    if text.strip().startswith("/avatar ") and me in (crew.LEADER, crew.MASTER):   # an agent typing /avatar X: do it
+        from . import profiles
+        nick = crew.MASTER if me == crew.MASTER else f"@{crew.alias_of(p)}"
+        return {"profile": profiles.apply(text.strip()[len("/avatar "):], who=nick)}
     if me.startswith(crew.WORKER_PREFIX) and me in crew.roster().get(p, {}):  # a worker's report is its typed result
         if not text.strip(): raise ValueError("empty message")
         from . import review                                                  # the old DONE:/FAILED: text (task_report is the typed one)
