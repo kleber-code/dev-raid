@@ -114,7 +114,7 @@ local function render_side()
   section("CHANNELS"); for _, c in ipairs(S.channels) do if c.kind == "main" or c.kind == "deploy" then row(c) end end
   table.insert(lines, ""); section("PROJECTS"); for _, c in ipairs(S.channels) do if c.kind == "project" then row(c) end end
   table.insert(lines, ""); section("SUPER AGENTS"); for _, c in ipairs(S.channels) do if c.kind == "super" then row(c) end end
-  table.insert(lines, ""); table.insert(lines, "  ␣␣ menu  ⏎ open  ? keys"); table.insert(marks, { #lines - 1, 0, -1, "RaidSleep" })
+  table.insert(lines, ""); table.insert(lines, "  click to open · F2 menu"); table.insert(marks, { #lines - 1, 0, -1, "RaidSleep" })
   vim.bo[side_buf].modifiable = true
   vim.api.nvim_buf_set_lines(side_buf, 0, -1, false, lines)
   vim.bo[side_buf].modifiable = false
@@ -423,6 +423,36 @@ local function tmux_window(c, cmd, name)
   open(c.id, "term")
 end
 
+-- a centered popup: big, numbered rows; 1-9 / Enter / click choose, Esc or q close (easier than vim.ui.select)
+local function popup(title, items, opts)
+  opts = opts or {}
+  local lines, width = {}, #title + 4
+  for i, it in ipairs(items) do
+    local key = it.key or (i <= 9 and tostring(i) or " ")
+    local l = string.format("  %s  %s", key, it.label)
+    table.insert(lines, l); width = math.max(width, vim.fn.strdisplaywidth(l) + 3)
+  end
+  local footer = opts.footer or " 1-9 / Enter / click choose · Esc close "
+  width = math.min(math.max(width, vim.fn.strdisplaywidth(footer) + 4), vim.o.columns - 6)
+  local height = math.min(#lines, vim.o.lines - 6)
+  local b = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines); vim.bo[b].modifiable = false
+  local w = vim.api.nvim_open_win(b, true, { relative = "editor", style = "minimal", border = "rounded",
+    width = width, height = height, row = math.floor((vim.o.lines - height) / 2) - 1, col = math.floor((vim.o.columns - width) / 2),
+    title = " " .. title .. " ", title_pos = "center", footer = footer, footer_pos = "center" })
+  vim.wo[w].cursorline = not opts.readonly; vim.wo[w].winhighlight = "Normal:NormalFloat,FloatBorder:FloatBorder,CursorLine:PmenuSel"
+  for i = 1, #lines do pcall(vim.api.nvim_buf_set_extmark, b, ns, i - 1, 2, { end_col = 3, hl_group = "RaidMention" }) end
+  vim.cmd("stopinsert")
+  local function close() if vim.api.nvim_win_is_valid(w) then vim.api.nvim_win_close(w, true) end end
+  local function choose(i) local it = items[i]; close(); if it and it.run then vim.schedule(it.run) end end
+  local o = { buffer = b, nowait = true }
+  for _, k in ipairs({ "<Esc>", "q", "<F1>", "<F2>" }) do vim.keymap.set("n", k, close, o) end
+  vim.keymap.set("n", "<CR>", function() choose(vim.api.nvim_win_get_cursor(w)[1]) end, o)
+  vim.keymap.set("n", "<LeftRelease>", function() choose(vim.api.nvim_win_get_cursor(w)[1]) end, o)
+  for i = 1, math.min(9, #items) do vim.keymap.set("n", tostring(i), function() choose(i) end, o) end
+  vim.api.nvim_create_autocmd("WinLeave", { buffer = b, once = true, callback = close })
+end
+
 local function menu()
   local items = {}
   for _, c in ipairs(S.channels) do
@@ -442,19 +472,22 @@ local function menu()
     table.insert(items, 5, { label = "⇄ agent → live → chat of " .. c.name, run = toggle_view })
     table.insert(items, 6, { label = "⏹ interrupt the leader of " .. c.name .. " (Esc)", run = interrupt })
   end
-  vim.ui.select(items, { prompt = " /dev/raid ", format_item = function(i) return i.label end }, function(i) if i then i.run() end end)
+  popup("dev raid", items)
 end
 
 local function help()
-  vim.notify(table.concat({
-    "/dev/raid keys",
-    "  Space Space / Alt+p   menu: projects, shell / agy / claude in a project",
-    "  Enter (left list)     open        Alt+j / Alt+k  next / previous channel",
-    "  Alt+c                 a project: its agent → live → chat",
-    "  Alt+e                 interrupt the leader (Esc in its pane)     Enter on a tool line: its detail",
-    "  Esc Esc               leave the agent terminal (then Ctrl+w h: the list)",
-    "  in the agent: tmux keys (prefix Ctrl+a, n/p windows)   :q  quit",
-  }, "\n"))
+  local keys = {
+    { key = "F1", label = "this help" },
+    { key = "F2", label = "menu: open a project, shell / agy / claude, live, interrupt" },
+    { key = "F3", label = "previous channel" }, { key = "F4", label = "next channel" },
+    { key = "F5", label = "a project: agent terminal → live → chat" },
+    { key = "F6", label = "interrupt the leader (sends Esc)" },
+    { key = "↵", label = "click (or Enter) on the left list: open that channel" },
+    { key = "⎋⎋", label = "Esc Esc: leave the agent terminal" },
+    { key = "Alt", label = "Alt+1..9 jump to a channel · Alt+j / Alt+k next / previous" },
+    { key = ":q", label = "quit (type :qa to close everything)" },
+  }
+  popup("keys", keys, { readonly = true, footer = " Esc close " })
 end
 
 -- ---------------------------------------------------------------- status line
@@ -464,7 +497,7 @@ function _G.RaidStatus()
   local where = c.kind == "project" and (m == "term" and "agent" or m == "live" and ("live" .. (S.live[S.cur] and S.live[S.cur].state ~= "none" and (" · " .. S.live[S.cur].state) or "")) or "chat") or c.kind
   local info = c.kind == "project" and ("leader " .. (c.leader or "?") .. ((c.workers or 0) > 0 and (" · " .. c.workers .. " workers") or "")) or ""
   local pend = S.pending > 0 and ("%#RaidStatusWarn# " .. S.pending .. " waiting for you %*") or ""
-  return "%#RaidStatusCh# #" .. c.name .. " %#RaidStatusDim#  " .. where .. "  " .. info .. "%=" .. pend .. "%#RaidStatusDim#  " .. os.date("%H:%M") .. "  ␣␣ menu  ? keys "
+  return "%#RaidStatusCh# #" .. c.name .. " %#RaidStatusDim#  " .. where .. "  " .. info .. "%=" .. pend .. "%#RaidStatusDim#  " .. os.date("%H:%M") .. "  %#RaidStatusCh# F1 %#RaidStatusDim# help %#RaidStatusCh# F2 %#RaidStatusDim# menu %#RaidStatusCh# F3/F4 %#RaidStatusDim# channel %#RaidStatusCh# F5 %#RaidStatusDim# view "
 end
 vim.o.statusline = "%!v:lua.RaidStatus()"
 
@@ -491,10 +524,16 @@ map("n", "<CR>", function()
   if vim.api.nvim_get_current_win() ~= S.side_win then return end
   local id = S.side_map[vim.api.nvim_win_get_cursor(0)[1]]; if id then open(id) end
 end, { buffer = side_buf })
-map("n", "<2-LeftMouse>", function()
-  local id = S.side_map[vim.api.nvim_win_get_cursor(0)[1]]; if id then open(id) end
-end, { buffer = side_buf })
-for _, m in ipairs({ "n", "t", "i" }) do
+local function side_click()
+  local m = vim.fn.getmousepos()
+  if m.winid ~= S.side_win then return end
+  local id = S.side_map[m.line]; if id then open(id) end
+end
+map("n", "<LeftRelease>", side_click, { buffer = side_buf })                -- ONE click opens a channel
+map("n", "<2-LeftMouse>", side_click, { buffer = side_buf })
+for _, m in ipairs({ "n", "t", "i" }) do                             -- simple keys that work while typing too
+  map(m, "<F1>", help); map(m, "<F2>", menu); map(m, "<F3>", function() step(-1) end); map(m, "<F4>", function() step(1) end)
+  map(m, "<F5>", toggle_view); map(m, "<F6>", interrupt)
   map(m, "<A-p>", menu); map(m, "<A-j>", function() step(1) end); map(m, "<A-k>", function() step(-1) end)
   map(m, "<A-c>", toggle_view); map(m, "<A-e>", interrupt)
 end
