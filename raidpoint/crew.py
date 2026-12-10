@@ -183,8 +183,11 @@ CHANNEL_STYLE = ("Channel style: short, in the language of the message, NEVER la
                  "To another agent use this exact shape, no prose: first line `RESULT done|failed|blocked|partial` (or "
                  "`STATUS working|idle`), then `DID: <=2 lines`, `NEXT: <1 line or ->`, `NEED: <decision/info or ->`, "
                  "`REF: <branch/PR/file>`. Short replies: `ACK` (nothing needed back), `WILCO <task>`, `UNABLE <reason>`, "
-                 "`SAY AGAIN <what>`. Never answer an ACK. To Kleber (the CEO): first line `[alias] DONE|BLOCKED|NEED-DECISION: <one "
-                 "line>`, then at most 3 short lines (what changed, risk), then `ASK: <yes/no question or none>`. No update: when "
+                 "`SAY AGAIN <what>`. Never answer an ACK. To Kleber (the CEO, to='human'): SIMPLE English he can read in 10 seconds (he is "
+                 "learning English: short sentences, common words), NO internal jargon (no worker ids, task ids, branch "
+                 "names, RESULT/DID/REF labels, prompts or commands in the text): first line `[alias] DONE|BLOCKED|NEED-DECISION: "
+                 "<what happened, one plain line>`, then at most 3 short lines (what changed, any risk), then `ASK: <yes/no "
+                 "question or none>`; links (PR, site) at the very end. No update: when "
                  "nothing is new and nothing needs Kleber, answer exactly `HEARTBEAT_OK` (it is logged, not posted).")
 
 def _has_conversation(project, link):
