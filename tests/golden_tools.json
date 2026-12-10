@@ -1101,5 +1101,51 @@
    },
    "required": []
   }
+ },
+ {
+  "name": "pr_inbox",
+  "description": "The PR inbox: open pull requests of ALL crew projects with summary, CI, review, risk (low|normal|high), whether a merge deploys and whether Luna may approve it (project= to see one project)",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "pr_action",
+  "description": "LUNA ONLY: act on a pull request. approve (merge; only low-risk PRs with CI passed that do not deploy; it never deploys), fix (comment required: the project's leader sends a worker to the same branch) or reject (close it)",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    },
+    "number": {
+     "type": "integer"
+    },
+    "action": {
+     "type": "string",
+     "enum": [
+      "approve",
+      "fix",
+      "reject"
+     ]
+    },
+    "comment": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "project",
+    "number",
+    "action"
+   ]
+  }
  }
 ]

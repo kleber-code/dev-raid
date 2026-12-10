@@ -206,6 +206,9 @@ def _night_cmd(p, agent):
 def act(path, b):
     from . import review                                                        # diff comments, variants, notifications
     if path in review.WEB_POST: return review.web_post(path, b, _proj)
+    if path == "/api/pr-action":                                                # the logged-in person: Kleber
+        from . import prs
+        return prs.act(str(b.get("project", "")), b.get("number"), b.get("action"), core.HUMAN, b.get("comment", ""))
     p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload", "/api/transcribe") else None
     if path == "/api/send":
         text = str(b.get("text", "")).strip()[:MAX_TEXT]
@@ -619,6 +622,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth(True): return
         try:
             if path == "/api/state": return self._send(200, state())
+            if path == "/api/prs":
+                from . import prs
+                return self._send(200, prs.fetch())
             if path in ("/api/overview", "/api/feed", "/api/activity"):              # the crew view model (same as the TUI)
                 from . import crew
                 if path == "/api/overview": return self._send(200, {"projects": _with_live(crew.overview()), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),

@@ -27,6 +27,11 @@ export const S = $state({
   focusComposer: 0,                 // bumped to ask the composer for focus
   tab: load("tab", "live"),         // a project channel: live (the leader working) | channel (the relayed conversation)
   live: { events: [], offset: 0, transcript: null, state: "none", loading: true },
+  page: "chat",                     // the middle column: chat (the open channel) | prs (the pull request inbox)
+  prs: null,                        // open pull requests (null = not loaded yet)
+  prsState: "ok",                   // ok | missing (this server has no inbox yet) | error
+  prsError: "",
+  prsFailed: [],                    // projects whose pull requests the server could not read
   review: null,                     // {mode: "diff"|"compare", project, branch | group}: the Diff / Compare panel
   notify: typeof Notification !== "undefined" ? Notification.permission : "unsupported",
 });
@@ -156,13 +161,44 @@ export function select(ch, view = "chat") {
     save("channel", ch); resetLive();
     refreshFeed(); refreshActivity(); refreshLive();
   }
-  S.view = view; S.drawer = false;
+  S.page = "chat"; S.view = view; S.drawer = false;
   markSeen(ch);
 }
 
 export function step(delta) {
   const list = channels(), i = list.indexOf(S.channel);
   select(list[(i + delta + list.length) % list.length]);
+}
+
+// ---------------------------------------------------------------- pull requests
+let prsBusy = null;
+export function refreshPrs() {
+  prsBusy ||= get("prs").then(r => { S.prs = r.prs || []; S.prsFailed = r.errors || []; S.prsState = "ok"; })
+    .catch(e => {
+      if (e.message === "login") return;
+      S.prsState = e.status === 404 ? "missing" : "error"; S.prsError = e.message;
+      if (e.status === 404) S.prs = null;
+    })
+    .finally(() => { prsBusy = null; });
+  return prsBusy;
+}
+
+export function openPrs() {
+  S.page = "prs"; S.view = "chat"; S.drawer = false; S.palette = false;
+  refreshPrs();
+}
+
+// approve | fix | reject; the server's {message} is the toast, then the list is read again
+export async function prAction(body) {
+  let ok = false;
+  try {
+    const r = await post("pr-action", body);
+    ok = !!r.ok;
+    toast(r.message || (ok ? "done" : "it did not work"), ok ? "ok" : "error");
+  } catch (e) { toast(e.message, "error"); }
+  await prsBusy;                                       // a poll already on its way may still have the old list
+  await refreshPrs();
+  return ok;
 }
 
 // polls: the open conversation every ~1.5 s, the list and the activity every ~3 s; slower while the tab is hidden
@@ -172,9 +208,11 @@ export function startPolling() {
     const hidden = document.visibilityState === "hidden";
     await Promise.all([refreshFeed(), tick % 2 === 0 ? refreshOverview() : null, tick % 2 === 1 ? refreshActivity() : null,
       tick % 3 === 0 ? pollNotifications() : null]);
+    if (!hidden && tick % (S.page === "prs" ? 7 : 40) === 3) refreshPrs();   // ~10 s on the page, ~1 min elsewhere
     tick++;
     setTimeout(loop, hidden ? 12000 : 1500);
   };
+  refreshPrs();
   refreshOverview().then(() => { refreshActivity(); loop(); });
   const liveLoop = async () => {                     // the live view: every ~1 s while visible, paused while hidden
     if (document.visibilityState !== "hidden") await refreshLive();

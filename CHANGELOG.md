@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- **PR inbox:** `devraid prs` lists the open pull requests of every crew project with risk, CI and review; `devraid pr
+  <project> <number> approve|fix|reject` decides. Also `/api/prs`, `/api/pr-action`, `/raid/prs`, `/raid/pr-action` and
+  the tools `pr_inbox` / `pr_action`. Luna may approve only low-risk PRs, and her approval never deploys. A project says
+  if a merge deploys with `"deploy_on_merge"` in projects.json (Satela-linked projects and dev raid itself count as yes without it).
+- **Luna auto-deploy (off by default):** `devraid luna-deploy status|now|enable|disable` on the root node. It deploys a new
+  `suna-v2` main commit only with green GitHub checks, runs the tests in the new image, keeps the container's settings,
+  and goes back to the old container by itself when the new one is not healthy.
 - **Live progress for @root / @home:** while a super session runs, its node sends what is new about every 30 s (from the
   Claude transcript, or the screen for other models) to `#_root` / `#_home`: what it says and the tools it runs, never
   tool output, secrets masked, shown dimmed. After 5 quiet minutes it says it is still working. Update the server and
