@@ -20,6 +20,19 @@ DEFAULTS = {"enabled": False, "repo": "", "branch": "main", "check_every": 300, 
 HEALTH_TRIES, HEALTH_WAIT_S = 30, 2
 
 
+@contextmanager
+def _heavy_lock():
+    """the same machine-wide queue as `devraid heavy`: a Luna build never runs next to an agent's gradle/next build"""
+    lp = "/tmp/devraid-heavy.lock"
+    f = open(lp, "a")
+    try: os.chmod(lp, 0o666)
+    except OSError: pass
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX); yield
+    finally:
+        fcntl.flock(f, fcntl.LOCK_UN); f.close()
+
+
 class Busy(Exception):
     pass
 
@@ -344,7 +357,7 @@ def _check(c, hub, retry):
     swapping = False
     try:
         run_spec(info, _inspect(old_image, "image"))                       # unsupported settings: stop before the build
-        _build_and_test(c, hub, sha, tag)
+        with _heavy_lock(): _build_and_test(c, hub, sha, tag)      # one heavy job at a time on the machine (see devraid heavy)
         info = _inspect(c["container"])                                   # read the settings now, right before the swap
         if not info: raise StepError("settings", "the container is gone")
         spec = run_spec(info, _inspect(info["Config"]["Image"], "image"))

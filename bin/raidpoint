@@ -12,7 +12,8 @@
   devraid mcp                  stdio MCP server (list_agents, spawn_agent, send_message, ...)
   devraid mem add|search|recent|reindex|backfill ...
   devraid web [--port N] [--no-auth] | service install   the web panel / PWA for the phone (Satela Google login; see raidpoint/web.py)
-  devraid nvim                  the Neovim client: channels on the left, chat, Space opens a project straight into its agent
+  devraid heavy -- <cmd>        run a heavy build/test (gradle, next build, docker build, full suites) one at a time, nice, memory-capped
+ devraid nvim                  the Neovim client: channels on the left, chat, Space opens a project straight into its agent
  devraid view overview|feed|say|live   JSON for front-ends
  devraid dictate [--en]        dictation on this PC: 1st call records, 2nd types the text where the cursor is (any app, ssh too)
  devraid tui                   the terminal app (projects, agents, tasks, team, deploys) — works over ssh and on phones
@@ -1126,6 +1127,24 @@ def main():
     elif c == "nvim":                        # the Neovim client: sidebar of channels, chat, projects open straight into their agent
         cfg = core.APP_ROOT / "nvim" / "init.lua"
         os.execvp("nvim", ["nvim", "-u", str(cfg), "-i", "NONE", *a[1:]])
+    elif c == "heavy":                       # heavy builds/tests one at a time on this machine, low priority, memory-capped
+        import fcntl, shutil as _sh
+        argv = a[1:]
+        if argv[:1] == ["--"]: argv = argv[1:]
+        if not argv: print("devraid heavy -- <command>   (gradle, next build, docker build, full test suites)"); return
+        lp = "/tmp/devraid-heavy.lock"                      # machine-wide: dev agents and the root node share the queue
+        lock = open(lp, "a")
+        try: os.chmod(lp, 0o666)
+        except OSError: pass
+        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("devraid heavy: another heavy job is running on this machine, waiting for it...", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        mem = str((core.load_config().get("crew") or {}).get("heavy_memory") or "4G")
+        cmd = ["nice", "-n", "15", *([ "ionice", "-c3"] if _sh.which("ionice") else []), *argv]
+        if _sh.which("systemd-run") and os.environ.get("XDG_RUNTIME_DIR"):
+            cmd = ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={mem}", "-p", "CPUQuota=200%", *cmd]
+        sys.exit(subprocess.call(cmd))
     elif c == "dictate":                     # toggle: record / transcribe and type where the cursor is (works over ssh)
         from raidpoint import dictate
         dictate.toggle("en-US" if "--en" in a else "pt-BR")

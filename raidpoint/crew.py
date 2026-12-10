@@ -179,6 +179,11 @@ ORG = ("The company: Kleber is the CEO (the owner; he decides, he is not a leade
 
 # what everyone on the channel must keep to: the "English corrections" rule of Kleber's own CLAUDE.md is for his direct
 # chats, not for a crew channel (leaders were "correcting" Luna's status lines and burying the answer)
+HEAVY_RULE = ("HEAVY JOBS: the server is shared with production sites. Run every heavy command through `devraid heavy -- "
+              "<command>` (gradle/gradlew, next build, npm/pnpm run build, docker build, flutter build, a FULL test suite): "
+              "it runs one heavy job at a time on the whole machine, at low priority, with a memory cap. Never run two heavy "
+              "jobs at once, never start a gradle daemon outside it (use --no-daemon).")
+
 CHANNEL_STYLE = ("Channel style: short, in the language of the message, NEVER language corrections or English tips. "
                  "To another agent use this exact shape, no prose: first line `RESULT done|failed|blocked|partial` (or "
                  "`STATUS working|idle`), then `DID: <=2 lines`, `NEXT: <1 line or ->`, `NEED: <decision/info or ->`, "
@@ -214,7 +219,7 @@ def leader_prompt(project, handover=""):
             "(refactor, a common pattern for the screens, a better or safer API, tests), add it to the board, do it on a branch "
             "and open a PR. SHIP IT YOURSELF (Kleber's rule, he tests right after a release): when a piece of work is done and its tests pass, merge it and deploy it to production with the project's own deploy rule (tag, release, push); right after the deploy post to Kleber (to='human') a message that starts with `[alias] DEPLOYED:` — what changed in one plain line and the links to test it; follow the deploy until it is live and if it fails, or the smoke test breaks, roll back at once and say so. Still never delete data, never run destructive migrations without a backup, never force-push. Keep "
             f"{handover_file(project)} up to date after each finished piece of work (max 40 lines: Goal / State / Open / Next): "
-            "your context is restarted from it every day. " + CHANNEL_STYLE)
+            "your context is restarted from it every day. " + HEAVY_RULE + " " + CHANNEL_STYLE)
     return base + (f"\n\nHANDOVER: {handover}" if handover else "\n\nStart by reading the task board and the channel, then wait for instructions or continue the open work.")
 
 def _worker_budget(): return int(cfg().get("worker_max_min") or 45)
@@ -228,7 +233,7 @@ def worker_prompt(project, task, by):
             f"in your worktree and point to it. Stay small: one task, about {_worker_budget()} minutes; if it is bigger, do "
             "the first useful part, push it and report status='partial' with what is left. If you cannot finish, "
             "task_report(status='failed' or 'blocked', result='<why>'). You cannot start workers, write memory or message "
-            "anyone else. " + CHANNEL_STYLE + "\n\nTASK: " + task)
+            "anyone else. " + HEAVY_RULE + " " + CHANNEL_STYLE + "\n\nTASK: " + task)
 
 
 # ---------------------------------------------------------------- actions
@@ -295,7 +300,7 @@ def spawn_worker(project, task, name="", by="human", kind="work", review_of="", 
     """kind='review' + review_of=<branch>: a review worker (raidpoint/review.py); group/variant: one of spawn_variants"""
     task = (task or "").strip()
     if not task: raise ValueError("empty task")
-    c = cfg(); per_p, total, min_mb = int(c.get("max_workers") or 2), int(c.get("max_workers_total") or 5), int(c.get("min_free_mb") or 1500)
+    c = cfg(); per_p, total, min_mb = int(c.get("max_workers") or 2), int(c.get("max_workers_total") or 2), int(c.get("min_free_mb") or 1500)
     running = {p: sum(1 for m in members(p) if m.get("role") == "worker" and m["state"] != "gone") for p in core.load_projects() if roster().get(p)}
     if running.get(project, 0) >= per_p and not group:          # variants check their own room (review.spawn_variants)
         raise RuntimeError(f"UNABLE: {per_p} workers already run in this project (max_workers). Wait for one to finish or stop one.")
