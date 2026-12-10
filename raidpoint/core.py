@@ -1434,6 +1434,12 @@ def ask_approval(kind, project, detail, timeout=120, **extra):
     f.unlink(missing_ok=True)
     return False
 
+def auto_approved(project, name):
+    """[secrets] auto_approve = ["<project>/<NAME>", ...]: low-risk secrets (e.g. a read-only database login) Kleber lets
+    agents use without a click each time; the output is still masked"""
+    lst = (load_config().get("secrets") or {}).get("auto_approve") or []
+    return isinstance(lst, list) and f"{project}/{name}" in [str(x) for x in lst]
+
 def run_with_secrets(project, command, names, purpose=""):
     """run a command with secrets injected as environment variables; output has secrets masked"""
     if load_projects().get(project, {}).get("host"):
@@ -1442,7 +1448,7 @@ def run_with_secrets(project, command, names, purpose=""):
     missing = [n for n in names if n not in have]
     if missing: return {"error": f"unknown secrets: {missing}"}
     detail = f"Command: {command[:1500]}{'…' if len(command) > 1500 else ''}\nSecrets: {', '.join(names)}\nPurpose: {purpose or '(not given)'}"
-    if not ask_approval("secret", project, detail):
+    if not (names and all(auto_approved(project, n) for n in names)) and not ask_approval("secret", project, detail):
         return {"error": "denied by the user (or no answer within 120s)"}
     env = dict(os.environ); vals = []
     for n in names:
