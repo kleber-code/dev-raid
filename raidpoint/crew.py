@@ -212,7 +212,7 @@ def leader_prompt(project, handover=""):
             "problems. Record lessons with memory_add. Talk to Luna with team_post(to='luna') and to another leader "
             "with team_post(to='@alias'): their answers come back to you. With no task, look for one useful improvement "
             "(refactor, a common pattern for the screens, a better or safer API, tests), add it to the board, do it on a branch "
-            "and open a PR — never deploy to production, delete data or force-push on your own initiative. Keep "
+            "and open a PR. SHIP IT YOURSELF (Kleber's rule, he tests right after a release): when a piece of work is done and its tests pass, merge it and deploy it to production with the project's own deploy rule (tag, release, push); right after the deploy post to Kleber (to='human') a message that starts with `[alias] DEPLOYED:` — what changed in one plain line and the links to test it; follow the deploy until it is live and if it fails, or the smoke test breaks, roll back at once and say so. Still never delete data, never run destructive migrations without a backup, never force-push. Keep "
             f"{handover_file(project)} up to date after each finished piece of work (max 40 lines: Goal / State / Open / Next): "
             "your context is restarted from it every day. " + CHANNEL_STYLE)
     return base + (f"\n\nHANDOVER: {handover}" if handover else "\n\nStart by reading the task board and the channel, then wait for instructions or continue the open work.")
