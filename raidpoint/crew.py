@@ -245,7 +245,11 @@ def _spawn(project, name, link, prompt, worktree, resume=False):
     cmd, keys = core.agent_launch_cmd(ag, prompt, project)
     if link.startswith("agy:") and prompt and not resume:              # agy takes the first prompt with -i
         cmd = command(link, resume) + " -i " + shlex.quote(prompt)
-    pid, d, err = core.spawn_pane(project, name, cmd, worktree)
+    env = None
+    if link.startswith("claude:"):              # compact earlier than the default (~83%): smaller, cleaner context windows
+        env = {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": str(int(cfg().get("autocompact_leader" if name == LEADER else "autocompact_worker")
+                                                          or (70 if name == LEADER else 60)))}
+    pid, d, err = core.spawn_pane(project, name, cmd, worktree, env=env)
     if not pid: raise RuntimeError(err or "could not open the pane")
     if keys:
         time.sleep(4); core.type_into(project, pid, prompt)

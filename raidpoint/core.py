@@ -508,13 +508,14 @@ def agent_shell_cmd(cmd, cwd=None):
     if cwd: cmd = f"cd {shlex.quote(str(cwd))} && {cmd}"      # a .bashrc that cd's elsewhere must not move the agent
     return f"{sh} -lic {shlex.quote(cmd)}; exec {sh} -l"
 
-def spawn_pane(project, title, cmd="", worktree=False, layout="tiled", cwd=None):
+def spawn_pane(project, title, cmd="", worktree=False, layout="tiled", cwd=None, env=None):
     """open a pane; returns (pane_id, folder, error). If a worktree was requested and it fails, it does NOT open (never run without isolation)"""
     d = cwd or pdir(project)
     if worktree and not cwd:
         d, err = make_worktree(project, title)
         if err: return None, None, f"worktree: {err}"
     a = ["split-window", "-t", tgt(project), "-P", "-F", "#{pane_id}"] + (["-c", d] if d else [])
+    for k, v in (env or {}).items(): a += ["-e", f"{k}={v}"]           # per-pane environment (tmux >= 3.0)
     if cmd:
         if not load_projects().get(project, {}).get("host"): pretrust(d, cmd)
         a.append(agent_shell_cmd(cmd, d))
@@ -807,6 +808,11 @@ def _mirror_to_main(project, m):
     a task from Luna) is also shown on #main, tagged with the project. System lines and raw worker output stay in the
     project channel (the leader sums them up)."""
     if project.startswith("_") or m.get("kind") not in MIRROR_KINDS: return
+    text = (m.get("text") or "").strip()
+    if text.startswith("(answer to you)"): return                 # the delivery copy of a reply already shown on #main
+    if re.match(r"(?i)^(HEARTBEAT_OK|ACK|ROGER|WILCO|OK)\b[\s.!]*$", text.splitlines()[0] if text else "") or \
+       text.upper().startswith("HEARTBEAT_OK"):
+        return                                                      # "nothing new": never shown
     frm = m.get("from") or ""
     if frm == "Lead": frm = "@" + ((load_projects().get(project) or {}).get("alias") or project).lower()
     elif not (frm.startswith("@") or frm in ("luna", "suna")): return                 # human, crew, workers: not mirrored
@@ -862,7 +868,12 @@ def task_list(project, status=None):
     return [t for t in ts if isinstance(t, dict) and (not status or t.get("status") == status)]
 
 def task_add(project, title, by=HUMAN, detail="", agent=""):
-    title = " ".join((title or "").split())[:300]
+    title = " ".join((title or "").split())
+    if len(title) > 140 and not detail:                    # a long task: a short title, the whole text kept as detail
+        detail = title
+        cut = re.search(r"^(.{20,120}?[.:;!?])\s", title)
+        title = (cut.group(1) if cut else title[:117] + "…")
+    title = title[:300]
     if not title: raise ValueError("empty task")
     now = time.time()
     t = {"id": uuid.uuid4().hex[:6], "title": title, "detail": (detail or "").strip()[:TEAM_MAX], "status": "todo",
