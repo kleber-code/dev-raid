@@ -315,6 +315,8 @@ class Raid(App):
         g.add_column(ratio=1, overflow="fold")
         if typ == "system":
             g.add_row(t, Text("--", style="dim"), "│", Text(c["text"], style="dim italic")); return g
+        if typ == "progress":                                       # a super session at work: dimmed
+            g.add_row(t, Text(who[:12], style="dim"), "│", Text(c["text"], style="dim")); return g
         if typ in ("result", "deploy", "task"):
             st = c.get("status", "")
             good = st in ("completed", "live", "done"); bad = st in ("failed", "stalled", "blocked")

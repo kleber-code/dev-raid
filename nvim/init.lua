@@ -145,6 +145,12 @@ local function card_lines(c, prev)
     table.insert(out, "        ── " .. body:gsub("\n", " ")); table.insert(hls, { #out - 1, 0, -1, "RaidSys" })
     return out, hls
   end
+  if typ == "progress" then                                          -- a super session at work: dimmed
+    for l in body:gmatch("[^\n]+") do
+      table.insert(out, (#out == 0 and (t .. "   ") or "        ") .. l); table.insert(hls, { #out - 1, 0, -1, "RaidSys" })
+    end
+    return out, hls
+  end
   if typ == "result" or typ == "deploy" or typ == "task" then
     local st = c.status or ""
     local good = st == "completed" or st == "live" or st == "done"

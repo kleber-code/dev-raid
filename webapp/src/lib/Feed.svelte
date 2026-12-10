@@ -74,6 +74,8 @@
         <div class="day-sep"><span>{r.sep}</span></div>
       {:else if r.c.type === "system"}
         <div class="sys-line"><span class="sys-text">{r.c.text}</span><time>{hm(r.c.ts)}</time></div>
+      {:else if r.c.type === "progress"}
+        <div class="sys-line progress"><span class="sys-text">{r.c.text}</span><time>{hm(r.c.ts)}</time></div>
       {:else}
         {@const c = r.c}
         {@const long = c.text.length > CLAMP && !expanded[c.id]}
