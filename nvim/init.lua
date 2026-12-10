@@ -109,11 +109,13 @@ local function render_side()
     local l = "  " .. st[1] .. " " .. name .. extra .. (unread and "  •" or "")
     table.insert(lines, l); local n = #lines - 1; map[n + 1] = c.id
     table.insert(marks, { n, 2, 2 + #st[1], st[2] })
-    if c.id == S.cur then table.insert(marks, { n, 0, -1, "RaidSideSel", true })
+    if c.id == S.cur and not S.inbox then table.insert(marks, { n, 0, -1, "RaidSideSel", true })
     elseif unread then table.insert(marks, { n, 2 + #st[1] + 1, 2 + #st[1] + 1 + #name, "RaidUnread" }) end
     if unread then table.insert(marks, { n, #l - 3, -1, "RaidDot" }) end
   end
   section("CHANNELS"); for _, c in ipairs(S.channels) do if c.kind == "main" or c.kind == "deploy" then row(c) end end
+  table.insert(lines, "  ⎇ pull requests" .. ((S.prs and #S.prs > 0) and ("  " .. #S.prs) or "")); map[#lines] = "_prs"
+  table.insert(marks, S.inbox and { #lines - 1, 0, -1, "RaidSideSel", true } or { #lines - 1, 2, 5, "RaidHead" })
   table.insert(lines, ""); section("PROJECTS"); for _, c in ipairs(S.channels) do if c.kind == "project" then row(c) end end
   table.insert(lines, ""); section("SUPER AGENTS"); for _, c in ipairs(S.channels) do if c.kind == "super" then row(c) end end
   table.insert(lines, ""); table.insert(lines, "  click to open · F2 menu"); table.insert(marks, { #lines - 1, 0, -1, "RaidSleep" })
@@ -501,7 +503,9 @@ end)
 local function statusline() vim.cmd("redrawstatus") end
 
 local function open(id, view)
+  if id == "_prs" then return S.open_prs() end
   ensure_main()
+  S.inbox = false
   local c = chan(id); if not c then return end
   S.cur = id; S.seen[id] = os.time()
   view = view or S.mode[id] or (c.kind == "project" and "term" or "chat"); S.mode[id] = view
@@ -528,6 +532,8 @@ local function open(id, view)
   render_side(); statusline()
 end
 
+S.open = open
+
 local function step(n)
   local ids = {}
   for _, c in ipairs(S.channels) do table.insert(ids, c.id) end
@@ -548,9 +554,10 @@ end
 -- a centered popup: big, numbered rows; 1-9 / Enter / click choose, Esc or q close (easier than vim.ui.select)
 local function popup(title, items, opts)
   opts = opts or {}
-  local lines, width = {}, #title + 4
+  local lines, width, n = {}, #title + 4, 0
   for i, it in ipairs(items) do
-    local key = it.key or (i <= 9 and tostring(i) or " ")
+    if not it.key then n = n + 1 end
+    local key = it.key or (n <= 9 and tostring(n) or " ")
     local l = string.format("  %s  %s", key, it.label)
     table.insert(lines, l); width = math.max(width, vim.fn.strdisplaywidth(l) + 3)
   end
@@ -571,8 +578,194 @@ local function popup(title, items, opts)
   for _, k in ipairs({ "<Esc>", "q", "<F1>", "<F2>" }) do vim.keymap.set("n", k, close, o) end
   vim.keymap.set("n", "<CR>", function() choose(vim.api.nvim_win_get_cursor(w)[1]) end, o)
   vim.keymap.set("n", "<LeftRelease>", function() choose(vim.api.nvim_win_get_cursor(w)[1]) end, o)
-  for i = 1, math.min(9, #items) do vim.keymap.set("n", tostring(i), function() choose(i) end, o) end
+  local n = 0
+  for i, it in ipairs(items) do
+    if it.key then vim.keymap.set("n", it.key, function() choose(i) end, o)
+    elseif n < 9 then n = n + 1; vim.keymap.set("n", tostring(n), function() choose(i) end, o) end
+  end
   vim.api.nvim_create_autocmd("WinLeave", { buffer = b, once = true, callback = close })
+end
+
+-- ---------------------------------------------------------------- the pull request inbox (`devraid rpc`: /raid/prs)
+local pr_buf = scratch("raid://pull-requests")
+vim.bo[pr_buf].modifiable = false; vim.bo[pr_buf].filetype = "raidprs"
+local PR = { rows = {}, busy = {}, state = "loading", loading = false }
+
+local function one_line(s) return (tostring(s or ""):gsub("%c+", " ")) end
+local function web_url(u) return type(u) == "string" and u:match("^https?://%S+$") end
+local function pr_key(p) return p.project .. "#" .. p.number end
+local function pr_name(p) return (p.alias or p.project) .. " #" .. p.number end
+
+-- cb(code, answer): the same envelope the PC gets over ssh
+local function rpc(path, body, cb)
+  vim.system({ RAID, "rpc" }, { text = true, stdin = vim.json.encode({ path = path, body = body or vim.empty_dict() }) }, function(o)
+    vim.schedule(function()
+      local ok, d = pcall(vim.json.decode, o.stdout or "", { luanil = { object = true, array = true } })
+      if ok and type(d) == "table" and d.json then cb(d.code, d.json) else cb(0, { error = one_line(o.stderr):sub(1, 200) }) end
+    end)
+  end)
+end
+
+local CI = { passed = { "✓", "RaidOk" }, failed = { "✗", "RaidBad" }, running = { "…", "RaidWarn" }, none = { "·", "RaidTime" } }
+local RISK = { high = { "▲ HIGH  ", "RaidAttn" }, normal = { "● normal", "RaidWait" }, low = { "○ low   ", "RaidIdle" } }
+
+local function render_prs()
+  local lines, marks = { "", "  Pull requests" .. (S.prs and ("  " .. #S.prs .. " open") or ""),
+    "  Enter details · a approve · f fix · r reject · o diff · R refresh · q back", "" }, {}
+  table.insert(marks, { 1, 2, 15, "RaidHead" }); table.insert(marks, { 2, 0, -1, "RaidSys" })
+  PR.rows = {}
+  for _, p in ipairs(S.prs or {}) do
+    local ci, risk = CI[p.ci] or CI.none, RISK[p.risk] or RISK.normal
+    local tags = (p.deploys and "  [deploys to production]" or "") .. (p.draft and "  [draft]" or "") .. (PR.busy[pr_key(p)] and "  …sending" or "")
+    local head = "  " .. ci[1] .. "  " .. risk[1] .. "  "
+    local l = head .. one_line(pr_name(p)) .. "  " .. one_line(p.title) .. tags
+    table.insert(lines, l); PR.rows[#lines] = p
+    local n = #lines - 1
+    table.insert(marks, { n, 2, 2 + #ci[1], ci[2] })
+    table.insert(marks, { n, 4 + #ci[1], 4 + #ci[1] + #risk[1], risk[2] })
+    if tags ~= "" then table.insert(marks, { n, #l - #tags, -1, "RaidWarn" }) end
+  end
+  if #(PR.failed or {}) > 0 and PR.state == "ok" then
+    local names = {}
+    for _, e in ipairs(PR.failed) do table.insert(names, one_line(type(e) == "table" and (e.alias or e.project) or e)) end
+    table.insert(lines, ""); table.insert(lines, "  Could not read PRs of: " .. table.concat(names, ", "))
+    table.insert(marks, { #lines - 1, 0, -1, "RaidSys" })
+  end
+  if PR.state == "missing" then table.insert(lines, "  Not available yet: this dev raid has no pull request inbox. Update it.")
+  elseif PR.state == "error" then table.insert(lines, "  Could not load: " .. one_line(PR.error))
+  elseif not S.prs then table.insert(lines, "  Loading…")
+  elseif #S.prs == 0 then table.insert(lines, 5, "  No open pull requests") end
+  local at = {}                                                      -- the cursor stays on the same PR after a refresh
+  for _, w in ipairs(vim.fn.win_findbuf(pr_buf)) do
+    local row = vim.api.nvim_win_get_cursor(w)[1]
+    at[w] = { row = row, key = PR.shown and PR.shown[row] and pr_key(PR.shown[row]) }
+  end
+  vim.bo[pr_buf].modifiable = true
+  vim.api.nvim_buf_set_lines(pr_buf, 0, -1, false, lines)
+  vim.bo[pr_buf].modifiable = false
+  vim.api.nvim_buf_clear_namespace(pr_buf, ns, 0, -1)
+  for _, m in ipairs(marks) do
+    pcall(vim.api.nvim_buf_set_extmark, pr_buf, ns, m[1], m[2], { end_col = m[3] >= 0 and m[3] or #lines[m[1] + 1], hl_group = m[4] })
+  end
+  PR.shown = PR.rows
+  for w, a in pairs(at) do
+    local row = a.key and nil or math.max(5, a.row)
+    for r, p in pairs(PR.rows) do if pr_key(p) == a.key then row = r end end
+    pcall(vim.api.nvim_win_set_cursor, w, { math.min(row or math.max(5, a.row), #lines), 0 })
+  end
+end
+
+local function load_prs(done)
+  if PR.loading then return end
+  PR.loading = true
+  rpc("/raid/prs", nil, function(code, r)
+    PR.loading = false
+    if code == 200 and r.prs then S.prs = r.prs; PR.failed = r.errors; PR.state = "ok"
+    elseif code == 404 then S.prs = nil; PR.state = "missing"
+    else PR.state = "error"; PR.error = r.erro or r.error or r.message or ("code " .. code) end
+    render_prs(); render_side()
+    if done then done() end
+  end)
+end
+
+local function send_pr(p, action, comment)
+  local k = pr_key(p)
+  PR.busy[k] = true; render_prs()
+  rpc("/raid/pr-action", { project = p.project, number = p.number, action = action, comment = comment or "" }, function(code, r)
+    PR.busy[k] = nil
+    local ok = code == 200 and r.ok == true
+    vim.notify(r.message or r.erro or r.error or (ok and "done" or "it did not work"), ok and vim.log.levels.INFO or vim.log.levels.WARN)
+    PR.loading = false; load_prs()
+  end)
+end
+
+local function yes(question) return vim.fn.confirm(question, "&Yes\n&No", 2) == 1 end   -- No is the default
+
+local function pr_action(p, action)
+  if not p or PR.busy[pr_key(p)] then return end
+  local name = one_line(pr_name(p)) .. " — " .. one_line(p.title)
+  if action == "approve" then
+    if p.draft then vim.notify("a draft cannot be approved", vim.log.levels.WARN); return end
+    if p.ci == "failed" then vim.notify("the checks failed: it cannot be approved (f asks for a fix)", vim.log.levels.WARN); return end
+    if not yes("Approve " .. name .. "?") then return end
+    if p.deploys and not yes("This DEPLOYS TO PRODUCTION. Approve and deploy?") then return end
+    send_pr(p, "approve")
+  elseif action == "reject" then
+    if yes("Reject " .. name .. "?") then send_pr(p, "reject") end
+  elseif action == "fix" then
+    vim.ui.input({ prompt = "What should be fixed in " .. one_line(pr_name(p)) .. "? " }, function(text)
+      text = vim.trim(text or "")
+      if text ~= "" then send_pr(p, "fix", text) end
+    end)
+  elseif action == "diff" then
+    local url = web_url(p.diff_url) or web_url(p.url)
+    if url then vim.ui.open(url) else vim.notify("this PR has no link", vim.log.levels.WARN) end
+  end
+end
+
+local PR_KEYS = { a = "approve", f = "fix", r = "reject", o = "diff" }
+
+local function pr_details(p)
+  if not p then return end
+  local lines = {}
+  local function add(label, text)
+    if not text or text == "" then return end
+    table.insert(lines, label)
+    for l in (tostring(text) .. "\n"):gmatch("([^\n]*)\n") do table.insert(lines, "  " .. l:gsub("\r", "")) end
+    table.insert(lines, "")
+  end
+  add("Title", one_line(p.title))
+  add("Summary", p.summary)
+  local v = p.review or {}
+  add("Review", (v.verdict == "approve" and "approve" or v.verdict == "changes_requested" and "changes asked" or "not reviewed yet")
+    .. (v.by and v.by ~= "" and (" by " .. v.by) or "") .. (v.text and v.text ~= "" and ("\n" .. v.text) or ""))
+  add("Risk: " .. one_line(p.risk or "normal"), p.risk_why)
+  add("Checks", p.ci or "none")
+  if p.deploys then add("⚠ Production", "Approving this deploys to production.") end
+  add("Branch", one_line(p.branch) .. (p.author and ("  by " .. one_line(p.author)) or ""))
+  add("Diff", web_url(p.diff_url)); add("GitHub", web_url(p.url))
+  local b = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
+  for i, l in ipairs(lines) do
+    if l:sub(1, 1) ~= " " and l ~= "" then pcall(vim.api.nvim_buf_set_extmark, b, ns, i - 1, 0, { end_col = #l, hl_group = "RaidMention" }) end
+  end
+  vim.bo[b].modifiable = false; vim.bo[b].bufhidden = "wipe"
+  local width = math.max(20, math.min(vim.o.columns - 8, 92))
+  local height = math.max(1, math.min(#lines, vim.o.lines - 8))
+  local win = vim.api.nvim_open_win(b, true, { relative = "editor", width = width, height = height, row = 2,
+    col = math.floor((vim.o.columns - width) / 2), border = "rounded", style = "minimal", title = " " .. one_line(pr_name(p)) .. " ",
+    title_pos = "center", footer = " a approve · f fix · r reject · o diff · q close ", footer_pos = "center" })
+  vim.wo[win].wrap = true; vim.wo[win].linebreak = true
+  local function close() if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end end
+  local o = { buffer = b, nowait = true }
+  vim.keymap.set("n", "q", close, o); vim.keymap.set("n", "<Esc>", close, o)
+  for k, action in pairs(PR_KEYS) do
+    vim.keymap.set("n", k, function() if action ~= "diff" then close() end; pr_action(p, action) end, o)
+  end
+end
+
+local function open_prs()
+  ensure_main()
+  S.back = not S.inbox and S.cur or S.back
+  S.inbox = true
+  input_show(false)
+  vim.api.nvim_set_current_win(S.main_win); vim.cmd("stopinsert")
+  vim.api.nvim_win_set_buf(S.main_win, pr_buf)
+  local w = S.main_win
+  vim.wo[w].wrap = false; vim.wo[w].cursorline = true; vim.wo[w].foldenable = false
+  render_prs(); load_prs()
+  pcall(vim.api.nvim_win_set_cursor, w, { math.min(5, vim.api.nvim_buf_line_count(pr_buf)), 0 })
+  render_side(); statusline()
+end
+S.open_prs = open_prs
+
+do
+  local o = { buffer = pr_buf, nowait = true }
+  local function here() return PR.rows[vim.api.nvim_win_get_cursor(0)[1]] end
+  vim.keymap.set("n", "<CR>", function() pr_details(here()) end, o)
+  for k, action in pairs(PR_KEYS) do vim.keymap.set("n", k, function() pr_action(here(), action) end, o) end
+  vim.keymap.set("n", "R", function() load_prs() end, o)
+  vim.keymap.set("n", "q", function() S.open(S.back or "_general") end, o)
 end
 
 local function menu()
@@ -594,6 +787,7 @@ local function menu()
     table.insert(items, 5, { label = "⇄ agent → live → chat of " .. c.name, run = toggle_view })
     table.insert(items, 6, { label = "⏹ interrupt the leader of " .. c.name .. " (Esc)", run = interrupt })
   end
+  table.insert(items, 1, { key = "p", label = "⎇ Pull requests inbox" .. (S.prs and ("  (" .. #S.prs .. ")") or ""), run = S.open_prs })
   popup("dev raid", items)
 end
 
@@ -604,6 +798,7 @@ local function help()
     { key = "F3", label = "previous channel" }, { key = "F4", label = "next channel" },
     { key = "F5", label = "a project: agent terminal → live → chat" },
     { key = "F6", label = "interrupt the leader (sends Esc)" },
+    { key = "F7", label = "pull requests: Enter details · a approve · f fix · r reject · o diff" },
     { key = "↵", label = "click (or Enter) on the left list: open that channel" },
     { key = "za", label = "Enter / za in the chat: open or close a long message" },
     { key = "⎋⎋", label = "Esc Esc: leave the agent terminal" },
@@ -615,6 +810,9 @@ end
 
 -- ---------------------------------------------------------------- status line
 function _G.RaidStatus()
+  if S.inbox then
+    return "%#RaidStatusCh# pull requests %#RaidStatusDim#  " .. (S.prs and (#S.prs .. " open") or "") .. "%=" .. os.date("%H:%M") .. "  %#RaidStatusCh# F1 %#RaidStatusDim# help %#RaidStatusCh# F2 %#RaidStatusDim# menu "
+  end
   local c = chan(S.cur) or { name = "main", kind = "main" }
   local m = S.mode[S.cur] or "term"
   local where = c.kind == "project" and (m == "term" and "agent" or m == "live" and ("live" .. (S.live[S.cur] and S.live[S.cur].state ~= "none" and (" · " .. S.live[S.cur].state) or "")) or "chat") or c.kind
@@ -656,7 +854,7 @@ map("n", "<LeftRelease>", side_click, { buffer = side_buf })                -- O
 map("n", "<2-LeftMouse>", side_click, { buffer = side_buf })
 for _, m in ipairs({ "n", "t", "i" }) do                             -- simple keys that work while typing too
   map(m, "<F1>", help); map(m, "<F2>", menu); map(m, "<F3>", function() step(-1) end); map(m, "<F4>", function() step(1) end)
-  map(m, "<F5>", toggle_view); map(m, "<F6>", interrupt)
+  map(m, "<F5>", toggle_view); map(m, "<F6>", interrupt); map(m, "<F7>", S.open_prs)
   map(m, "<A-p>", menu); map(m, "<A-j>", function() step(1) end); map(m, "<A-k>", function() step(-1) end)
   map(m, "<A-c>", toggle_view); map(m, "<A-e>", interrupt)
 end
@@ -676,6 +874,14 @@ run({ "view", "overview" }, function(d)
   for _, c in ipairs(S.channels) do S.by_id[c.id] = c; S.seen[c.id] = c.last_ts or 0 end
   open("_general", "chat")
 end)
+S.load_prs = load_prs
+S.load_prs()
+local pr_timer = vim.uv.new_timer()                                  -- the inbox: every 15 s open, every minute otherwise
+local pr_tick = 0
+pr_timer:start(15000, 15000, vim.schedule_wrap(function()
+  pr_tick = pr_tick + 1
+  if S.inbox or pr_tick % 4 == 0 then S.load_prs() end
+end))
 local timer = vim.uv.new_timer()
 timer:start(2500, 2500, vim.schedule_wrap(refresh))
 local live_timer = vim.uv.new_timer()                                -- the live view: every second while it is open
