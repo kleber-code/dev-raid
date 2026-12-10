@@ -1093,7 +1093,14 @@ def main():
                      for i in crew.privileges("pending")]
             luna = [{"ts": m["ts"], "text": m["text"][:400]} for m in core.team_read(crew.GENERAL, limit=40)
                     if m.get("from") in crew.MASTERS and m.get("to") in (core.HUMAN, "human")][-5:]
-            out = {"ts": time.time(), "projects": [{"name": r["alias"], "project": r["project"], "leader": r["leader"],
+            deploys = []                                                  # what just went live: Kleber tests right after
+            for ch in [crew.DEPLOY, crew.GENERAL] + [r["project"] for r in crew.overview()]:
+                for m in core.team_read(ch, limit=15):
+                    t = m.get("text") or ""
+                    if "DEPLOYED" in t or (ch == crew.DEPLOY and m.get("kind") == "deploy" and "live" in t):
+                        deploys.append({"ts": m["ts"], "channel": ch, "from": m.get("from"), "text": t[:300]})
+            deploys = sorted(deploys, key=lambda d: d["ts"])[-8:]
+            out = {"ts": time.time(), "deploys": deploys, "projects": [{"name": r["alias"], "project": r["project"], "leader": r["leader"],
                                                      "workers": r["workers"], "open": r["open"], "last_ts": r["last_ts"]} for r in crew.overview()],
                    "supers": [{"name": x["target"], "online": x["online"], "session": x["session"]} for x in crew.supers()],
                    "pending": pend, "h5": win("five_hour"), "d7": win("seven_day"), "luna": luna,
