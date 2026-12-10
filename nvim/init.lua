@@ -306,6 +306,7 @@ local function term_buf(c)
   local b = S.term[c.id]
   if b and vim.api.nvim_buf_is_valid(b) then return b end
   b = vim.api.nvim_create_buf(false, false); S.term[c.id] = b
+  if not (S.main_win and vim.api.nvim_win_is_valid(S.main_win)) then return b end
   vim.api.nvim_win_set_buf(S.main_win, b)
   local cmd = { "env", "-u", "TMUX", "tmux", "-L", SOCKET, "new-session", "-A", "-s", c.session, "-c", c.dir or "~" }
   if vim.fn.has("nvim-0.11") == 1 then vim.fn.jobstart(cmd, { term = true }) else vim.fn.termopen(cmd) end
@@ -480,7 +481,23 @@ end)
 -- ---------------------------------------------------------------- opening channels
 local function statusline() vim.cmd("redrawstatus") end
 
+-- the main window may be gone (a :q in it, a plugin): put a new one to the right of the list instead of erroring
+local function ensure_main()
+  if S.main_win and vim.api.nvim_win_is_valid(S.main_win) then return S.main_win end
+  if S.in_win and vim.api.nvim_win_is_valid(S.in_win) then pcall(vim.api.nvim_win_close, S.in_win, true) end   -- reopened below the new main
+  S.in_win = nil
+  if S.side_win and vim.api.nvim_win_is_valid(S.side_win) then
+    vim.api.nvim_set_current_win(S.side_win); vim.cmd("rightbelow vnew")
+    S.main_win = vim.api.nvim_get_current_win(); vim.api.nvim_win_set_width(S.side_win, 26)
+  else
+    vim.cmd("silent! only"); S.main_win = vim.api.nvim_get_current_win()
+  end
+  S.in_win = (S.in_win and vim.api.nvim_win_is_valid(S.in_win)) and S.in_win or nil
+  return S.main_win
+end
+
 local function open(id, view)
+  ensure_main()
   local c = chan(id); if not c then return end
   S.cur = id; S.seen[id] = os.time()
   view = view or S.mode[id] or (c.kind == "project" and "term" or "chat"); S.mode[id] = view
@@ -587,7 +604,7 @@ local function help()
     { key = "za", label = "Enter / za in the chat: open or close a long message" },
     { key = "⎋⎋", label = "Esc Esc: leave the agent terminal" },
     { key = "Alt", label = "Alt+1..9 jump to a channel · Alt+j / Alt+k next / previous" },
-    { key = ":q", label = "quit (type :qa to close everything)" },
+    { key = ":q", label = "quit dev raid" },
   }
   popup("keys", keys, { readonly = true, footer = " Esc close " })
 end
@@ -645,6 +662,7 @@ for i = 1, 9 do
   for _, m in ipairs({ "n", "t", "i" }) do map(m, "<A-" .. i .. ">", function() local c = S.channels[i]; if c then open(c.id) end end) end
 end
 
+vim.api.nvim_create_autocmd("QuitPre", { callback = function() vim.cmd("silent! qa!") end })   -- any :q quits dev raid
 vim.api.nvim_create_autocmd("VimResized", { callback = function()
   if S.side_win and vim.api.nvim_win_is_valid(S.side_win) then vim.api.nvim_win_set_width(S.side_win, 26) end
 end })
