@@ -1114,6 +1114,7 @@ def main():
             out = {"ts": time.time(), "deploys": deploys, "projects": [{"name": r["alias"], "project": r["project"], "leader": r["leader"],
                                                      "workers": r["workers"], "open": r["open"], "last_ts": r["last_ts"]} for r in crew.overview()],
                    "supers": [{"name": x["target"], "online": x["online"], "session": x["session"]} for x in crew.supers()],
+                   "fallback": __import__("raidpoint.notify", fromlist=["x"]).unacked(),   # Luna pushes to the phone; these she missed
                    "pending": pend, "h5": win("five_hour"), "d7": win("seven_day"), "luna": luna,
                    "models": {t: crew.status()["tiers"].get(f"{t}_now") for t in ("leader", "worker")}}
         elif sub == "feed" and len(a) >= 3:

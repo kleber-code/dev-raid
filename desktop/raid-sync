@@ -3,7 +3,8 @@
 
 Every 20 s: one `devraid view desk` over a shared ssh connection -> ~/.cache/rice/raid.json (the bar and the panel only
 read this file, so they stay instant). A new approval, a new message from Luna to Kleber or a new pull request that needs
-him -> a desktop notification. Runs as the systemd user service raid-sync.service. Light: one ssh call (plus the pull
+him -> a desktop notification. With a server that has phone alerts (Luna pushes them), only the alerts Luna did not take
+within 2 minutes ("fallback") become desktop notifications. Runs as the systemd user service raid-sync.service. Light: one ssh call (plus the pull
 requests once a minute), no polling of tmux, no window.
 
 The same script is the pull request side of the bar and the panel (`devraid rpc` on the server: /raid/prs, /raid/pr-action):
@@ -85,7 +86,7 @@ def add_prs(d, seen, fetch):
         key = f"{p['project']}#{p['number']}"
         if key not in known:
             known.append(key)
-            if seen.get("prs_init"):
+            if seen.get("prs_init") and "fallback" not in d:      # new servers: the PR alert comes through Luna
                 risk = "HIGH RISK · " if p.get("risk") == "high" else ""
                 deploy = "deploys to production · " if p.get("deploys") else ""
                 notify("dev raid · pull request needs you",
@@ -104,6 +105,16 @@ def tick(seen, n=0):
     except Exception as e: print("raid-sync prs:", e, flush=True)          # never stops the approvals below
     tmp = CACHE.with_suffix(".tmp"); tmp.write_text(json.dumps(d, ensure_ascii=False)); tmp.replace(CACHE)
     first = not seen.get("init")
+    if "fallback" in d:                                    # Luna pushes every alert to Kleber's phone: the desktop only
+        for e in d["fallback"]:                            # shows the ones she did not take within 2 minutes
+            if e["id"] not in seen.setdefault("fallback", []):
+                seen["fallback"].append(e["id"])
+                if not first: notify(f"dev raid · {e.get('title', '')}"[:120], (e.get("body") or e.get("link") or "")[:300],
+                                     urgent=e.get("priority") == "urgent")
+        seen["fallback"] = seen["fallback"][-300:]; seen["init"] = True
+        try: phone_tests(seen)
+        except Exception as e: print("phone-test:", e, flush=True)
+        return seen
     for p in d.get("pending", []):                         # approvals: always worth a ping
         if p["id"] not in seen.setdefault("pending", []):
             seen["pending"].append(p["id"])

@@ -77,6 +77,12 @@ def events(since_id=0, limit=100):
     return {"events": evs, "last_id": int(evs[-1]["id"]) if evs else int(since_id or 0)}
 
 
+def unacked(min_age=120, max_age=3600, now=None):
+    """events Luna did not take within min_age seconds: the desktop fallback shows only these"""
+    now = now or time.time()
+    return [e for e in _read() if not e.get("acked") and min_age <= now - e.get("ts", 0) <= max_age]
+
+
 def ack(eid):
     """Luna has the event: the desktop fallback stays quiet for it"""
     try:

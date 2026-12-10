@@ -60,9 +60,11 @@ def _log(event, **kw): core.log_event({"event": event, **kw})
 
 
 # ---------------------------------------------------------------- the cheap one-shot model
+CHEAP_DEFAULT = ["openrouter:google/gemini-3.5-flash-lite", "claude:sonnet"]   # light first: Kleber's Claude plan is for real work
+
 def cheap_chain():
     c = cfg().get("cheap")
-    return [str(x) for x in c] if isinstance(c, list) and c else crew.chain("worker")
+    return [str(x) for x in c] if isinstance(c, list) and c else list(CHEAP_DEFAULT)
 
 def ask_cheap(prompt, timeout=180):
     """one question to the first usable link of the cheap chain -> (link, answer) or (None, why). Never a real model
