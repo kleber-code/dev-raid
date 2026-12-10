@@ -2,15 +2,23 @@
 """raid-sync — keeps the desktop (waybar raid widget, Super+S panel) in step with dev raid on the VPS.
 
 Every 20 s: one `devraid view desk` over a shared ssh connection -> ~/.cache/rice/raid.json (the bar and the panel only
-read this file, so they stay instant). A new approval or a new message from Luna to Kleber -> a desktop notification.
-Runs as the systemd user service raid-sync.service. Light: one ssh call, no polling of tmux, no window."""
-import json, os, subprocess, time
+read this file, so they stay instant). A new approval, a new message from Luna to Kleber or a new pull request that needs
+him -> a desktop notification. Runs as the systemd user service raid-sync.service. Light: one ssh call (plus the pull
+requests once a minute), no polling of tmux, no window.
+
+The same script is the pull request side of the bar and the panel (`devraid rpc` on the server: /raid/prs, /raid/pr-action):
+  raid-sync bar                      one line for the bar (waybar JSON): open PRs and how many need you
+  raid-sync panel                    the list in a terminal: Approve / Fix / Reject
+  raid-sync prs [--json]             the open pull requests
+  raid-sync approve <project> <n>    (also: fix <project> <n> "what to change" · reject <project> <n>)"""
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 
 HUB = os.environ.get("RAID_HUB", "vps-suna-dev")
 CACHE = Path.home() / ".cache" / "rice" / "raid.json"
 SEEN = Path.home() / ".cache" / "rice" / "raid-seen.json"
 EVERY = 20
+PR_EVERY = 3                                              # pull requests: every 3rd tick (~1 min)
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto",
        "-o", f"ControlPath={Path.home()}/.cache/rice/ssh-%C", "-o", "ControlPersist=300", HUB]
 LUNA_URL = "https://luna.satela.com.br"
@@ -21,13 +29,79 @@ def notify(title, body, urgent=False):
                     title, body], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
 
 
-def tick(seen):
+def rpc(path, body=None, timeout=60):
+    """one `devraid rpc` on the server -> (code, answer); code 0 = no answer"""
+    try:
+        r = subprocess.run(SSH + ["$HOME/.local/bin/devraid rpc"], input=json.dumps({"path": path, "body": body or {}}),
+                           capture_output=True, text=True, timeout=timeout)
+        d = json.loads(r.stdout)
+        return d["code"], d["json"]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return 0, {"message": "the server did not answer"}
+
+
+def clean(text):                                          # titles come from GitHub: no control codes, one line
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", str(text or "")).strip()
+
+
+def needs_you(p):
+    return not p.get("draft") and not p.get("luna_can_approve")
+
+
+def get_prs():
+    """-> (prs, names of projects that could not be read, error message or "")"""
+    code, r = rpc("/raid/prs")
+    if code == 200 and isinstance(r.get("prs"), list):
+        failed = [e.get("project", "") if isinstance(e, dict) else str(e) for e in r.get("errors") or []]
+        return r["prs"], failed, ""
+    if code == 404:
+        return [], [], "not available yet: update dev raid on the server"
+    return None, [], clean(r.get("message") or r.get("erro") or "could not read the pull requests")
+
+
+def act(project, number, action, comment=""):
+    """-> (ok, message)"""
+    code, r = rpc("/raid/pr-action", {"project": project, "number": number, "action": action, "comment": comment}, 150)
+    ok = code == 200 and bool(r.get("ok"))
+    if code == 0:                                         # a merge may have happened: do not say it failed
+        return False, "No answer from the server. Check the pull request before you try again."
+    return ok, clean(r.get("message") or r.get("erro") or ("done" if ok else "it did not work"))
+
+
+def add_prs(d, seen, fetch):
+    """put the pull requests in the cache `d` (fetched now, or kept from the last time) and notify the new ones"""
+    old = json.loads(CACHE.read_text()) if CACHE.exists() else {}
+    for k in ("prs", "prs_count", "prs_need_you", "prs_error", "prs_failed"):
+        if k in old: d[k] = old[k]
+    if not fetch and "prs" in d: return
+    prs, failed, error = get_prs()
+    d["prs_error"] = error
+    if prs is None: return                                # no answer: keep the last list
+    waiting = [p for p in prs if needs_you(p)]
+    d.update(prs=prs, prs_count=len(prs), prs_need_you=len(waiting), prs_failed=failed)
+    if error: return
+    known = seen.get("prs", [])
+    for p in waiting:
+        key = f"{p['project']}#{p['number']}"
+        if key not in known:
+            known.append(key)
+            if seen.get("prs_init"):
+                risk = "HIGH RISK · " if p.get("risk") == "high" else ""
+                deploy = "deploys to production · " if p.get("deploys") else ""
+                notify("dev raid · pull request needs you",
+                       f"{risk}{deploy}{clean(p.get('alias') or p['project'])} #{p['number']}: {clean(p.get('title'))}", urgent=True)
+    seen["prs"] = known[-300:]; seen["prs_init"] = True
+
+
+def tick(seen, n=0):
     r = subprocess.run(SSH + ["$HOME/.local/bin/devraid view desk"], capture_output=True, text=True, timeout=40)
     if r.returncode != 0 or not r.stdout.strip().startswith("{"):
         d = json.loads(CACHE.read_text()) if CACHE.exists() else {}
         d["offline"] = True; d["error"] = (r.stderr or "no answer").strip()[-200:]
         CACHE.write_text(json.dumps(d)); return seen
     d = json.loads(r.stdout); d["offline"] = False; d["synced"] = time.time()
+    try: add_prs(d, seen, n % PR_EVERY == 0)
+    except Exception as e: print("raid-sync prs:", e, flush=True)          # never stops the approvals below
     tmp = CACHE.with_suffix(".tmp"); tmp.write_text(json.dumps(d, ensure_ascii=False)); tmp.replace(CACHE)
     first = not seen.get("init")
     for p in d.get("pending", []):                         # approvals: always worth a ping
@@ -42,13 +116,92 @@ def tick(seen):
     return seen
 
 
+# ---------------------------------------------------------------- the bar and the panel
+def bar():
+    d = json.loads(CACHE.read_text()) if CACHE.exists() else {}
+    n, you = d.get("prs_count", 0), d.get("prs_need_you", 0)
+    tip = "\n".join(f"{p.get('alias') or p['project']} #{p['number']} {clean(p.get('title'))}" for p in d.get("prs", [])[:12])
+    tip = (tip or d.get("prs_error") or "No open pull requests").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    print(json.dumps({"text": f"PR {n}" if n else "", "tooltip": tip,
+                      "class": "offline" if d.get("offline") else "attention" if you else "ok"}))
+
+
+def show(prs, failed):
+    mark = {"passed": "✓", "failed": "✗", "running": "…"}
+    for i, p in enumerate(prs, 1):
+        tags = (" [HIGH RISK]" if p.get("risk") == "high" else "") + (" [deploys to production]" if p.get("deploys") else "") \
+            + (" [draft]" if p.get("draft") else "")
+        print(f"{i:>2}. {mark.get(p.get('ci'), '·')} {clean(p.get('alias') or p['project'])} #{p['number']}  {clean(p.get('title'))}{tags}")
+    if not prs: print("No open pull requests.")
+    if failed: print("Could not read PRs of: " + ", ".join(map(clean, failed)))
+
+
+def confirmed(pr, action, ask=input):
+    """the questions before an action; only a typed y / yes goes on"""
+    def yes(q): return ask(q + " [y/N] ").strip().lower() in ("y", "yes")
+    name = f"{clean(pr.get('alias') or pr['project'])} #{pr['number']}"
+    if not yes(f"{action.capitalize()} {name}?"): return False
+    if action == "approve" and pr.get("deploys"):
+        return yes("This DEPLOYS TO PRODUCTION. Approve and deploy?")
+    return True
+
+
+def panel(ask=input):
+    while True:
+        prs, failed, error = get_prs()
+        print("\nPull requests")
+        if error: print(error)
+        if prs is None or error: ask("Enter to close "); return
+        show(prs, failed)
+        pick = ask("\nNumber to open (Enter closes): ").strip()
+        if not pick: return
+        if not (pick.isdigit() and 0 < int(pick) <= len(prs)): continue
+        p = prs[int(pick) - 1]
+        rv = p.get("review") or {}
+        print(f"\n{clean(p.get('title'))}\n{p.get('summary') or ''}\nRisk: {p.get('risk')} {clean(p.get('risk_why'))}"
+              f"\nReview: {rv.get('verdict', 'none')} {clean(rv.get('text'))}\nDiff: {clean(p.get('diff_url'))}")
+        action = {"a": "approve", "f": "fix", "r": "reject"}.get(ask("a approve · f fix · r reject · Enter back: ").strip().lower())
+        if not action: continue
+        comment = ""
+        if action == "fix":
+            comment = ask("What should be fixed? ").strip()
+            if not comment: print("A comment is needed."); continue
+        elif not confirmed(p, action, ask): continue
+        print(act(p["project"], p["number"], action, comment)[1])
+
+
+def cli(argv):
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "bar": bar()
+    elif cmd == "panel": panel()
+    elif cmd == "prs":
+        prs, failed, error = get_prs()
+        if "--json" in rest: print(json.dumps({"prs": prs or [], "errors": failed, "error": error}, ensure_ascii=False))
+        else:
+            if error: print(error)
+            if prs is not None and not error: show(prs, failed)
+        return 1 if error else 0
+    elif cmd in ("approve", "fix", "reject") and len(rest) >= 2 and rest[1].isdigit():
+        comment = " ".join(rest[2:]).strip()
+        if cmd == "fix" and not comment: print("fix needs a comment"); return 2
+        # a caller that already asked (a panel button) passes the words; nothing else is asked here
+        ok, msg = act(rest[0], int(rest[1]), cmd, comment)
+        print(msg); return 0 if ok else 1
+    else:
+        print(__doc__); return 2
+    return 0
+
+
 def main():
+    if len(sys.argv) > 1:
+        sys.exit(cli(sys.argv[1:]))
     CACHE.parent.mkdir(parents=True, exist_ok=True)
     try: seen = json.loads(SEEN.read_text())
     except Exception: seen = {}
+    n = 0
     while True:
         try:
-            seen = tick(seen); SEEN.write_text(json.dumps(seen))
+            seen = tick(seen, n); SEEN.write_text(json.dumps(seen)); n += 1
         except Exception as e:
             print("raid-sync:", e, flush=True)
         time.sleep(EVERY)
