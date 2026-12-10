@@ -871,6 +871,12 @@ def chat(channel, text, who=core.HUMAN):
         return answer_privilege(rest, cmd == "allow", who)
     raise ValueError(f"unknown command /{cmd} (try /help)")
 
+def _takes_session(prov):
+    """only providers whose send() knows session= get it (the fakes in tests and older providers do not)"""
+    import inspect
+    try: return "session" in inspect.signature(prov.send).parameters
+    except (TypeError, ValueError): return False
+
 def ask_master(text, who=core.HUMAN):
     """#general: hand a message to Luna (the master) through the orchestrator provider ([orchestrator] provider = "http"
     pointing at her API) when [crew] master = "orchestrator"; until then it only stays on the channel."""
@@ -879,7 +885,9 @@ def ask_master(text, who=core.HUMAN):
     try:
         from . import orchestrator
         brief = f"\n\n{master_briefing()}" if cfg().get("briefing", True) else ""    # off once Luna has the hub tools
-        reply = orchestrator.get_provider().send(f"[{who} in #main] {text}{brief}")
+        prov = orchestrator.get_provider(); msg = f"[{who} in #main] {text}{brief}"
+        team = who != core.HUMAN                                        # Kleber's own #main lines stay in his chat with her
+        reply = prov.send(msg, session="team") if team and _takes_session(prov) else prov.send(msg)
     except Exception as e:
         return f"Luna did not answer: {str(e)[:160]}"
     if who == "crew" and _auto("is_no_update", reply):                # an automatic round with nothing new: logged only
@@ -1127,7 +1135,8 @@ def process_master(limit=3):
         it["status"] = "sent"; it["sent_at"] = time.time(); core.write_json_atomic(_master_file(), items)
         try:
             from . import orchestrator
-            reply = orchestrator.get_provider().send(
+            _p = orchestrator.get_provider()
+            reply = (_p.send if not _takes_session(_p) else (lambda t: _p.send(t, session="team")))(
                 f"[{it['from']}, leader of {it['project']}, to you in #main] {it['text']}\n\n(Your answer goes straight back to "
                 f"{it['from']}. If it needs nothing from you, answer only: ok)").strip()
         except Exception as e:
