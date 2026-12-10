@@ -266,6 +266,8 @@ def _spawn(project, name, link, prompt, worktree, resume=False):
     core.register_agent(project, pid, name, "", "crew")
     return pid, d
 
+SHELLS = {"bash", "zsh", "sh", "fish", "dash"}
+
 def ensure_leader(project, handover="", messages=None):
     """start the project's leader (if it is not running), resuming its conversation when the model is the same;
     `messages` (inbox items) are handed to it and marked delivered. Returns what was done (or '')."""
@@ -274,6 +276,11 @@ def ensure_leader(project, handover="", messages=None):
         core.up([project], bare=True)
         blank = next((x["id"] for x in core.list_panes(project)), None)     # the shell tmux opens with the session
     panes = {x["title"]: x for x in core.list_panes(project)}
+    lp = panes.get(LEADER)
+    li = roster().get(project, {}).get(LEADER) or {}
+    if (lp and lp.get("cmd") in SHELLS and time.time() - li.get("since", 0) > 90
+            and not str(li.get("link", "")).startswith("cmd:")):        # a cmd: leader may itself be a shell script   # the agent exited and left a bare shell: it is dead
+        core.run_tmux(project, "kill-pane", "-t", lp["id"]); panes.pop(LEADER)
     if LEADER in panes and not handover: return ""
     link = pick("leader")
     if not link: return "no model available for the leader (every link is locked)"   # the old one stays (auto-resume)
