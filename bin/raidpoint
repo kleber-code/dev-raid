@@ -1062,6 +1062,20 @@ def main():
                    + [{"id": x["channel"], "name": x["target"], "kind": "super", "online": x["online"], "session_state": x["session"]}
                       for x in crew.supers()],
                    "pending": len(crew.privileges("pending")) + len(core.pending_requests())}
+        elif sub == "desk":                  # everything a desktop widget needs in ONE call (the PC bar/panel over ssh)
+            pl = core.plan_status() or {}
+            win = lambda k: {"pct": (pl.get(k) or {}).get("used_percentage"), "renova": (pl.get(k) or {}).get("resets_at")}
+            pend = [{"id": r.get("id"), "kind": r.get("kind") or r.get("tool") or "approval", "project": r.get("project"),
+                     "text": str(r.get("summary") or r.get("command") or r.get("what") or "")[:160]} for r in core.pending_requests()]
+            pend += [{"id": i["id"], "kind": "privilege", "project": i.get("project"), "text": str(i.get("task") or "")[:160]}
+                     for i in crew.privileges("pending")]
+            luna = [{"ts": m["ts"], "text": m["text"][:400]} for m in core.team_read(crew.GENERAL, limit=40)
+                    if m.get("from") in crew.MASTERS and m.get("to") in (core.HUMAN, "human")][-5:]
+            out = {"ts": time.time(), "projects": [{"name": r["alias"], "project": r["project"], "leader": r["leader"],
+                                                     "workers": r["workers"], "open": r["open"], "last_ts": r["last_ts"]} for r in crew.overview()],
+                   "supers": [{"name": x["target"], "online": x["online"], "session": x["session"]} for x in crew.supers()],
+                   "pending": pend, "h5": win("five_hour"), "d7": win("seven_day"), "luna": luna,
+                   "models": {t: crew.status()["tiers"].get(f"{t}_now") for t in ("leader", "worker")}}
         elif sub == "feed" and len(a) >= 3:
             out = crew.feed(a[2], float(a[3]) if len(a) > 3 else 0.0, limit=200)
         elif sub == "live" and len(a) >= 3:   # the leader working: its transcript as events, incremental by byte offset
