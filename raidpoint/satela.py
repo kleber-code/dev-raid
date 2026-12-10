@@ -174,6 +174,53 @@ def t_rollback(a, p):
         return {"error": "denied by the user"}
     return call("POST", f"/apps/{_q(slug)}/rollback", {"release": rid}, project=p)[1]
 
+ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+
+# Kleber's rule: config values may be seen, secrets never. A name that looks like a secret is always hidden, and a URL
+# with credentials shows without its password. The PaaS applies the same rule; this is the second lock.
+SECRET_NAME_RE = re.compile(r"(KEY|SECRET|TOKEN|PASS|PWD|PRIVATE|CREDENTIAL|AUTH|SALT|SIGNING|CERT|COOKIE|SESSION|DSN|WEBHOOK)", re.I)
+URL_CRED_RE = re.compile(r"(?P<pre>[a-z][a-z0-9+.-]*://[^:/@\s]+:)[^@\s]+@", re.I)
+
+def safe_env_value(name, value):
+    if SECRET_NAME_RE.search(name or ""): return "•••• (secret: hidden)"
+    return URL_CRED_RE.sub(r"\g<pre>••••@", str(value))
+
+def t_env(a, p):
+    """the app's env vars: every name, and the value of the ones that are not secrets (when the PaaS sends values)"""
+    r = call("GET", f"/apps/{_q(_slug(a, p))}/env?values=1", project=p)[1]
+    vals = r.get("valores") if isinstance(r, dict) else None
+    if isinstance(vals, dict):
+        r = {**r, "valores": {k: safe_env_value(k, v) for k, v in vals.items()}}
+    return r
+
+def t_env_set(a, p):
+    """overwrite/remove env vars of the app (write-only): values come from the agent (set=) or straight from a Project
+    secret (from_secret=, the agent never sees it). The PaaS builds a new version with them; names are announced."""
+    slug = _slug(a, p)
+    st, uns, fs = a.get("set") or {}, a.get("unset") or [], a.get("from_secret") or {}
+    if not isinstance(st, dict) or not isinstance(uns, list) or not isinstance(fs, dict):
+        raise SatelaError("set and from_secret are {NAME: value}, unset is [NAME]")
+    body = {str(k): str(v) for k, v in st.items()}
+    for var, sec in fs.items():
+        if not p: raise SatelaError("from_secret needs a /dev/raid project (its Project secrets)")
+        v = core.secret_get(p, str(sec)) or ""
+        if not v: raise SatelaError(f"Project secret {sec!r} is empty or missing (secret_names)")
+        body[str(var)] = v
+    names = [*body, *map(str, uns)]
+    if not names: raise SatelaError("nothing to change: pass set, from_secret or unset")
+    bad = [n for n in names if not ENV_NAME_RE.match(n)]
+    if bad: raise SatelaError(f"invalid variable names: {bad}")
+    if any("\n" in v or "\r" in v for v in body.values()): raise SatelaError("a value cannot have line breaks")
+    r = call("POST", f"/apps/{_q(slug)}/env", {**({"set": body} if body else {}), **({"unset": [str(x) for x in uns]} if uns else {})},
+             project=p)[1]
+    msg = (f"env of {slug} changed by an agent: " + (f"set {', '.join(body)}" if body else "")
+           + ("; " if body and uns else "") + (f"removed {', '.join(map(str, uns))}" if uns else "") + " — a new version is building")
+    try:
+        core.team_post(DEPLOY_CHANNEL, slug, "all", msg, kind="deploy")
+        if p: core.team_post(p, "satela", "all", msg, kind="satela")
+    except Exception: pass
+    return {"ok": True, "variaveis": r.get("variaveis"), "note": "values are never shown; the app redeploys with them"}
+
 _A = {"app": {"type": "string", "description": "Satela app slug (optional when the project is linked to one)"}}
 def _s(props, req=()):
     from . import tools
@@ -188,6 +235,12 @@ def catalog():
                               _s({"release": {"type": "string"}, "tail": {"type": "integer"}}), _tool(t_deploy_log)),
         "satela_logs": ("Satela PaaS: runtime logs of the app (up to 400 lines; after=<ultimo_id> for newer ones)",
                         _s({"after": {"type": "integer"}, "limit": {"type": "integer"}}), _tool(t_logs)),
+        "satela_env": ("Satela PaaS: the app's environment variables: all names, values only of config vars (keys/secrets/tokens/passwords always hidden)", _s({}), _tool(t_env)),
+        "satela_env_set": ("Satela PaaS: overwrite or remove the app's environment variables (write-only; the app builds a new "
+                           "version). set={NAME: value}; from_secret={NAME: PROJECT_SECRET} copies a Project secret without you "
+                           "seeing it; unset=[NAME]. SATELA_* vars are protected. Announced in #deploy.",
+                           _s({"set": {"type": "object"}, "from_secret": {"type": "object"}, "unset": {"type": "array", "items": {"type": "string"}}}),
+                           _tool(t_env_set)),
         "satela_redeploy": ("Satela PaaS: build and publish the current version again (asks the human)", _s({}), _tool(t_redeploy)),
         "satela_rollback": ("Satela PaaS: go back to a stored release without rebuilding (asks the human)",
                             _s({"release": {"type": "string"}}, ["release"]), _tool(t_rollback)),

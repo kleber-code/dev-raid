@@ -32,6 +32,9 @@ class PaaS(BaseHTTPRequestHandler):
             frm = int(p.rsplit("=", 1)[1])
             chunks = ["building...\n" * 100, "step 9\nERROR: npm ci failed\n"]
             return self._send(200, {"id": "r2", "estado": "falhou", "log": {"texto": chunks[frm], "proximo": frm + 1, "terminou": frm == 1}})
+        if p.startswith("/apps/loja/env"):
+            return self._send(200, {"variaveis": ["API_URL", "DATABASE_URL", "STRIPE_KEY", "PORT"], "valores": {
+                "API_URL": "https://api.x.com", "DATABASE_URL": "postgresql://u:topsecret@db:5432/x", "STRIPE_KEY": "sk_live_1", "PORT": "80"}})
         if p.startswith("/apps/loja/logs"): return self._send(200, {"linhas": ["GET / 200"], "ultimo_id": 7, "q": p})
         return self._send(404, {"error": {"message": "Não existe.", "code": "not_found"}})
     def do_POST(self):
@@ -39,6 +42,7 @@ class PaaS(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0); body = json.loads(self.rfile.read(n) or b"{}")
         STATE["posts"].append((self.path.split("/manage/v1", 1)[1], body))
         if self.path.endswith("/redeploy"): return self._send(202, {"ok": True})
+        if self.path.endswith("/env"): return self._send(202, {"variaveis": sorted(set(body.get("set", {})) | {"PORT"})})
         if self.path.endswith("/rollback"): return self._send(409, {"error": {"message": "Há um build em andamento.", "code": "deploy_in_progress", "hint": "Veja /lock."}})
         return self._send(404, {})
 
@@ -135,3 +139,19 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_env_shows_config_values_and_hides_secrets(self):
+        v = self.call("satela_env", app="loja")["valores"]
+        self.assertEqual(v["API_URL"], "https://api.x.com"); self.assertEqual(v["PORT"], "80")
+        self.assertNotIn("topsecret", v["DATABASE_URL"]); self.assertIn("db:5432", v["DATABASE_URL"])
+        self.assertNotIn("sk_live", v["STRIPE_KEY"])
+
+    def test_env_set_writes_announces_names_and_copies_secrets_unseen(self):
+        self.secrets[("shop", "MY_TOKEN")] = "tok-123"
+        r = self.call("satela_env_set", app="loja", set={"API_URL": "https://new"}, from_secret={"TOKEN": "MY_TOKEN"}, unset=["OLD"])
+        self.assertTrue(r["ok"]); self.assertNotIn("tok-123", json.dumps(r))
+        path, body = STATE["posts"][-1]
+        self.assertEqual((path, body), ("/apps/loja/env", {"set": {"API_URL": "https://new", "TOKEN": "tok-123"}, "unset": ["OLD"]}))
+        self.assertIn("error", self.call("satela_env_set", app="loja", set={"BAD NAME": "x"}))
+        self.assertIn("error", self.call("satela_env_set", app="loja", from_secret={"X": "MISSING"}))
+        self.assertIn("error", self.call("satela_env_set", app="loja"))

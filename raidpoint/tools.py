@@ -27,7 +27,7 @@ MCP_INSTRUCTIONS = (
     "CREW: projects with a crew have a permanent leader; leaders use spawn_worker for parallel tasks (review_of= for a "
     "review, variants= to compare approaches); workers end with task_report; anyone can use think "
     "for a deeper answer; crew_status shows models and quota locks. "
-    "SATELA: satela_apps/status/releases/deploy_log/logs read the Satela PaaS apps (production); satela_redeploy/rollback ask the human. "
+    "SATELA: satela_apps/status/releases/deploy_log/logs read the Satela PaaS apps (production); satela_env lists env vars (config values visible, secrets hidden) and satela_env_set overwrites/removes them (from_secret copies a Project secret unseen); satela_redeploy/rollback ask the human. "
     "After pushing a project linked to a Satela app, follow its deploy with satela_releases + satela_deploy_log. "
     "CONNECTORS (leaders and Luna): calendar_*, gmail_*, mail_* read and write drafts (nothing sends e-mail); calendar_create "
     "and whatsapp_send ask the human. "
