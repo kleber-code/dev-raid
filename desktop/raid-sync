@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""raid-sync — keeps the desktop (waybar raid widget, Super+S panel) in step with dev raid on the VPS.
+
+Every 20 s: one `devraid view desk` over a shared ssh connection -> ~/.cache/rice/raid.json (the bar and the panel only
+read this file, so they stay instant). A new approval or a new message from Luna to Kleber -> a desktop notification.
+Runs as the systemd user service raid-sync.service. Light: one ssh call, no polling of tmux, no window."""
+import json, os, subprocess, time
+from pathlib import Path
+
+HUB = os.environ.get("RAID_HUB", "vps-suna-dev")
+CACHE = Path.home() / ".cache" / "rice" / "raid.json"
+SEEN = Path.home() / ".cache" / "rice" / "raid-seen.json"
+EVERY = 20
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto",
+       "-o", f"ControlPath={Path.home()}/.cache/rice/ssh-%C", "-o", "ControlPersist=300", HUB]
+LUNA_URL = "https://luna.satela.com.br"
+
+
+def notify(title, body, urgent=False):
+    subprocess.run(["notify-send", "-a", "dev raid", "-i", "dialog-information", *(["-u", "critical"] if urgent else []),
+                    title, body], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+
+
+def tick(seen):
+    r = subprocess.run(SSH + ["$HOME/.local/bin/devraid view desk"], capture_output=True, text=True, timeout=40)
+    if r.returncode != 0 or not r.stdout.strip().startswith("{"):
+        d = json.loads(CACHE.read_text()) if CACHE.exists() else {}
+        d["offline"] = True; d["error"] = (r.stderr or "no answer").strip()[-200:]
+        CACHE.write_text(json.dumps(d)); return seen
+    d = json.loads(r.stdout); d["offline"] = False; d["synced"] = time.time()
+    tmp = CACHE.with_suffix(".tmp"); tmp.write_text(json.dumps(d, ensure_ascii=False)); tmp.replace(CACHE)
+    first = not seen.get("init")
+    for p in d.get("pending", []):                         # approvals: always worth a ping
+        if p["id"] not in seen.setdefault("pending", []):
+            seen["pending"].append(p["id"])
+            if not first: notify("dev raid · approval needed", f"{p.get('project') or ''}: {p['text']}", urgent=True)
+    for m in d.get("luna", []):                            # Luna talking to Kleber
+        if m["ts"] > seen.get("luna_ts", 0):
+            seen["luna_ts"] = m["ts"]
+            if not first: notify("Luna", m["text"][:300])
+    seen["pending"] = seen.get("pending", [])[-100:]; seen["init"] = True
+    return seen
+
+
+def main():
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    try: seen = json.loads(SEEN.read_text())
+    except Exception: seen = {}
+    while True:
+        try:
+            seen = tick(seen); SEEN.write_text(json.dumps(seen))
+        except Exception as e:
+            print("raid-sync:", e, flush=True)
+        time.sleep(EVERY)
+
+
+if __name__ == "__main__":
+    main()
