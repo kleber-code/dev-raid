@@ -200,13 +200,14 @@
     </div>
   {/if}
   <div class="composer-row">
+    <textarea bind:this={ta} bind:value={S.draft} rows="2" {placeholder} aria-label="Message"
+      onkeydown={onKey} onpaste={onPaste} enterkeyhint="send"></textarea>
+    <span class="composer-gap"></span>
     {#if isProject(S.channel)}
       <button type="button" class="icon-btn" title="Attach an image (or paste one)" aria-label="Attach an image" onclick={() => fileIn.click()}><Icon name="clip" /></button>
       <input bind:this={fileIn} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden
         onchange={e => { addFiles([...e.target.files]); e.target.value = ""; }} />
     {/if}
-    <textarea bind:this={ta} bind:value={S.draft} rows="1" {placeholder} aria-label="Message"
-      onkeydown={onKey} onpaste={onPaste} enterkeyhint="send"></textarea>
     {#if SR}
       <button type="button" class="lang-btn" title="Dictation language" onclick={toggleLang}>{lang === "pt-BR" ? "PT" : "EN"}</button>
       {#if failedAudio && !listening}

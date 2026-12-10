@@ -5,6 +5,7 @@
   import { tick } from "svelte";
   import { S, label, projectOf, statusOf, interrupt } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
+  import { slot } from "./palette.js";
   import ConfirmButton from "./ConfirmButton.svelte";
 
   let box = $state(), atBottom = $state(true), open = $state({}), newBelow = $state(false);
@@ -79,12 +80,11 @@
       {#if e.kind === "user"}
         <div class="lv-user" class:interrupted={e.summary === "interrupted"}>
           {#if e.summary === "interrupted"}<span class="lv-int"><Icon name="stop" size={14} /> interrupted</span>
-          {:else}<div class="card mine"><div class="card-text">{e.text}</div><time class="lv-time">{hm(e.ts)}</time></div>{/if}
+          {:else}<div class="card c-human mine"><div class="card-text">{e.text}</div><time class="lv-time">{hm(e.ts)}</time></div>{/if}
         </div>
       {:else if e.kind === "text"}
-        <div class="lv-msg" class:head={r.head}>
-          {#if r.head}<div class="lv-head"><span class="lv-avatar">{label(S.channel).slice(0, 1).toUpperCase()}</span>
-            <span class="who leader">@{label(S.channel)}</span><time>{hm(e.ts)}</time></div>{/if}
+        <div class="lv-msg c-{slot(label(S.channel))}" class:head={r.head}>
+          {#if r.head}<div class="lv-head"><span class="who">@{label(S.channel)}</span><time>{hm(e.ts)}</time></div>{/if}
           <div class="lv-body">
             {#each blocks(e.text) as b}
               {#if b.code !== undefined}<pre class="lv-code">{b.code}</pre>
@@ -125,7 +125,7 @@
       {/if}
     {/each}
     {#each pending as m (m.id)}
-      <div class="lv-user"><div class="card mine pending"><div class="card-text">{m.text}</div><span class="sending">sending…</span></div></div>
+      <div class="lv-user"><div class="card c-human mine pending"><div class="card-text">{m.text}</div><span class="sending">sending…</span></div></div>
     {/each}
   {/if}
   {#if working}
