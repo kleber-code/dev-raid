@@ -24,7 +24,8 @@
     if (/^\/\S*$/.test(t)) return COMMANDS.filter(([c]) => c.startsWith(t.toLowerCase()) && c.trim() !== t).slice(0, 7)
       .map(([c, d]) => ({ text: c, desc: d, replace: t }));
     const m = t.match(/(^|\s)@(\w*)$/);
-    if (m) return [{ alias: "luna", project: "the master" }, ...S.projects].filter(p => p.alias.startsWith(m[2]))
+    const team = S.channel === "_general" ? [{ alias: "all", project: "everyone" }] : [];
+    if (m) return [{ alias: "luna", project: "the master" }, ...team, ...S.projects].filter(p => p.alias.startsWith(m[2]))
       .slice(0, 7).map(p => ({ text: "@" + p.alias + " ", desc: p.project, replace: "@" + m[2] }));
     return [];
   });
@@ -49,7 +50,7 @@
   const narrow = matchMedia("(max-width: 759px)").matches;
   const placeholder = $derived(isProject(S.channel) ? `Message @${label(S.channel)}` + (narrow ? "" : " — / for commands")
     : S.channel === "_root" || S.channel === "_home" ? `Tell @${S.channel.slice(1)} what to do (starts a 60 min session)`
-    : S.channel === "_general" ? "Message Luna" + (narrow ? "" : " — @alias wakes a leader") : narrow ? "A note, or /redeploy @x" : "A note on #deploy, or /redeploy @alias");
+    : S.channel === "_general" ? "Message the team room" : narrow ? "A note, or /redeploy @x" : "A note on #deploy, or /redeploy @alias");
 
   async function send() {
     if (sending) return;
@@ -219,4 +220,5 @@
     {/if}
     <button type="submit" class="send-btn" disabled={sending || (!S.draft.trim() && !atts.some(a => a.abs))} aria-label="Send"><Icon name="send" /></button>
   </div>
+  {#if S.channel === "_general"}<p class="composer-hint">No @ = Luna only · @name = that agent · @all = everyone</p>{/if}
 </form>
