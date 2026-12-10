@@ -832,7 +832,8 @@ def team_read(project, since=0.0, limit=30, who=None):
         try: m = json.loads(l)
         except Exception: continue
         if m.get("ts", 0) <= since: continue
-        if who and who.lower() not in (m.get("from", "").lower(), m.get("to", "").lower()) and m.get("to") != "all": continue
+        if who and who.lower() != m.get("from", "").lower() and who.lower() not in m.get("to", "").lower().split() \
+                and m.get("to") != "all": continue                       # to may list several: "@raid @scm"
         out.append(m)
     return out[-max(1, min(int(limit), 500)):]
 

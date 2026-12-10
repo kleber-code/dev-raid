@@ -630,10 +630,11 @@ def _idle_for(project, pid):
         st.update(hash=h, pane=pid, since=now); _save_state(project, st); return 0.0
     return now - st.get("since", now)
 
-def wake(project, frm, text):
-    """@leader: queue the message in its durable inbox and deliver it (starting the leader if it sleeps)"""
+def wake(project, frm, text, to=None):
+    """@leader: queue the message in its durable inbox and deliver it (starting the leader if it sleeps).
+    to: the real recipients shown on the copy (an @all message says "all", not this leader)"""
     item = inbox_add(project, frm, text)
-    core.team_post(project, frm, "@" + alias_of(project), text, kind="mention")
+    core.team_post(project, frm, to or "@" + alias_of(project), text, kind="mention")
     return {"queued": item["id"], "delivery": deliver(project)}
 
 def deliver(project, settle=3.0):
@@ -805,7 +806,7 @@ def chat(channel, text, who=core.HUMAN):
         if channel == GENERAL and re.search(r"(?<![\w@])@(all|team|crew)\b", text, re.I):       # everyone, only when asked
             woke = [p for p in core.load_projects() if not p.startswith("_") and enabled(p)]
             core.team_post(GENERAL, who, "all", text)
-            for t in woke: wake(t, who, text)
+            for t in woke: wake(t, who, text, to="all")
             r = ask_master(text, who) if cfg().get("master") else ""
             return "to everyone: " + ", ".join("@" + alias_of(t) for t in woke) + (" and Luna" if r else "")
         targets = mentions(text)
