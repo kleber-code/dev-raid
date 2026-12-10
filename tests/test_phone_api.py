@@ -154,7 +154,11 @@ class PhoneApi(unittest.TestCase):
             chat.reset_mock()
             for bad in ({"project": "nope", "text": "x"}, {"project": "alpha", "text": "  "}, {"project": "_general", "text": "x"}):
                 self.assertEqual(self.req("/api/phone/team", bad, auth)[0], 400, bad)
+            for cmd in ("/allow 3", " /super root x", "@root reboot", "hey @HOME do it"):   # owner powers stay on the web
+                self.assertEqual(self.req("/api/phone/team", {"project": "alpha", "text": cmd}, auth)[0], 403, cmd)
             chat.assert_not_called()
+            self.req("/api/phone/team", {"project": "alpha", "text": "mail@root.com and 1/2"}, auth)
+            chat.assert_called_once()
         status, _ = self.req("/api/phone/team", {"project": "deploy", "text": "seen"}, auth)   # the real crew.chat
         self.assertEqual(status, 200)
         self.assertEqual(core.team_read(crew.DEPLOY)[-1]["from"], core.HUMAN)

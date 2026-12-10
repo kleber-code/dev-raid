@@ -634,6 +634,7 @@ class Handler(BaseHTTPRequestHandler):
             ch = phone.channel(str(b.get("project", "")), _proj)
             text = str(b.get("text") or "").strip()[:MAX_TEXT]
             if not text: raise ValueError("empty message")
+            if not phone.plain_message(text): raise PermissionError("commands and @root/@home only from the web app")
             return self._send(200, {"ok": True, "result": crew.chat(ch, text, core.HUMAN)})   # exactly like /api/chat
         except LookupError: return self._send(404, {"error": "not found"})
         except PermissionError as e: return self._send(403, {"error": str(e)})

@@ -3,7 +3,7 @@
 Base URL `https://raid.satela.com.br` (the same paths also work under `/raid`). JSON in and out. Every POST needs
 `Content-Type: application/json`. Times are unix seconds (float). Errors are `{"error": "..."}`.
 
-A paired phone posts **as Kleber**, commands included (`/redeploy`, `/allow`, `/super`, ...). Lost phone: revoke it.
+A paired phone posts **as Kleber**, but only plain messages: text starting with `/` (commands) or mentioning `@root`/`@home` gets `403` (do those in the web app). Lost phone: revoke it.
 
 ## Pairing
 

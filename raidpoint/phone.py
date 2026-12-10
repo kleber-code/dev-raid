@@ -4,7 +4,7 @@ The HTTP routes are in web.py; the requests and answers are in docs/phone-api.md
 DATA/phone.json (0600) holds the open code and the devices, with only the sha256 of every secret. The CLI and the web
 server are different processes, so each change is a locked read-modify-write.
 
-A paired phone posts as the human (crew.chat, commands included), so only a person pairs or revokes one."""
+A paired phone posts as the human (crew.chat) but only plain messages: no /commands, no @root/@home. Only a person pairs or revokes one."""
 import contextlib, fcntl, hashlib, hmac, json, math, os, secrets, threading, time
 
 from . import core
@@ -156,6 +156,14 @@ def messages(ch, since=0.0, limit=100):
     limit = max(1, min(int(limit), 500))
     return [{"id": c["id"], "ts": c["ts"], "from": c["from"], "to": c["to"], "text": c["text"], "kind": c["type"],
              "avatar": c.get("image_url") or c["icon"]} for c in crew.feed(ch, since, limit)]
+
+
+def plain_message(text):
+    """a phone only talks: no /commands (/allow, /super, /redeploy...) and no @root/@home (that starts a super agent)"""
+    import re
+    from . import crew
+    t = text.strip()
+    return not t.startswith("/") and not re.search(r"(?<![\w@])@(" + "|".join(crew.SUPER) + r")\b", t, re.I)
 
 
 # ---------------------------------------------------------------- CLI
