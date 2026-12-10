@@ -477,6 +477,8 @@ class Crew(unittest.TestCase):
         main = core.team_read(crew.GENERAL, limit=50)
         self.assertTrue(any(m["from"] == "@scm" and m.get("via") == "demo" and "store fix" in m["text"] for m in main))
         self.assertFalse(any("raw output" in m["text"] or m["text"] == "@scm is up" for m in main))
+        card = next(c for c in crew.feed(crew.GENERAL) if "store fix" in c["text"])              # what the clients draw
+        self.assertEqual((card["via"], card["via_alias"], card["from"]), ("demo", "scm", "@scm"))
         # @all wakes every leader; a plain line goes only to Luna (no leader woken)
         r = crew.chat(crew.GENERAL, "@all quick status please")
         self.assertIn("@scm", r); self.assertIn("@oth", r)
