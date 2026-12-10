@@ -251,11 +251,14 @@ def transcribe(wav_b64, lang="pt-BR", model=None, client=None, words=()):
     words: a few names the speaker may say (project aliases), spelled as they should come out. A long glossary trips
     some providers' content filter (empty answer), so it stays short and the call is retried without it if blocked."""
     c = client or OpenRouter(model=model or STT_MODEL)
-    want = {"pt-BR": "Brazilian Portuguese", "en-US": "English"}.get(lang, lang)
+    if lang not in ("pt-BR", "en-US"): lang = "pt-BR"            # Kleber speaks only these two: anything else is a misheard accent
+    want = {"pt-BR": "Brazilian Portuguese", "en-US": "English"}[lang]
     names = [w.lstrip("@") for w in dict.fromkeys([*STT_WORDS, *words]) if w][:24]
     def ask(glossary):
-        text = (f"Transcribe this voice message exactly as spoken (mostly {want}). Output ONLY the transcript. If there is "
-                "no speech, output nothing." + (f" Glossary: {', '.join(names)}." if glossary else ""))
+        text = (f"Transcribe this voice message. The speaker speaks ONLY {want} (with a non-native accent at times). Write "
+                f"every word in {want}: never output words of any other language (no German, Spanish, Dutch, ...); when a "
+                f"word is unclear, write the closest real {want} word. Output ONLY the transcript. If there is no speech, "
+                "output nothing." + (f" Glossary: {', '.join(names)}." if glossary else ""))
         body = {"model": model or STT_MODEL, "temperature": 0, "max_tokens": 2000, "messages": [{"role": "user", "content": [
             {"type": "text", "text": text}, {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}]}]}
         with c._open("POST", "/chat/completions", body) as r:
