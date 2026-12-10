@@ -275,7 +275,7 @@ def ensure_leader(project, handover="", messages=None):
     prompt = leader_prompt(project, handover) if not resume else (
         f"(You are the leader of '{project}', woken up again. Keep {handover_file(project)} current. SHIP IT rule: when work "
         f"is done and tests pass, merge and deploy it yourself, then post '[alias] DEPLOYED: <what changed> + links to test' "
-        f"to Kleber; roll back if it breaks; if your project cannot deploy itself (needs root), ask @raid. {CHANNEL_STYLE})" + (f" HANDOVER: {handover}" if handover else ""))
+        f"to Kleber; roll back if it breaks; if your project cannot deploy itself (needs root), ask @raid. {HEAVY_RULE} {CHANNEL_STYLE})" + (f" HANDOVER: {handover}" if handover else ""))
     if messages: prompt += "\n\nMessages for you:\n" + _brief(messages)
     pid, _ = _spawn(project, LEADER, link, prompt, worktree=False, resume=resume)
     if blank and blank != pid: core.run_tmux(project, "kill-pane", "-t", blank)    # only the leader stays
