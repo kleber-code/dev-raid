@@ -1,4 +1,4 @@
-import os, sys, tempfile, unittest
+import os, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 os.environ.setdefault("RAIDPOINT_HOME", tempfile.mkdtemp(prefix="rp-notify-"))   # never the real channels
@@ -73,3 +73,16 @@ class Sources(unittest.TestCase):
         with mock.patch.object(prs, "inbox", lambda *a, **k: items):
             self.assertEqual([e["title"] for e in notify.check_prs()], ["PR waits for you: big change"])
             self.assertEqual(notify.check_prs(), [])
+
+
+class Fallback(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        p = mock.patch.object(notify, "_file", lambda: self.d / "n.jsonl"); p.start(); self.addCleanup(p.stop)
+
+    def test_only_old_unacked(self):
+        a = notify.emit("deployed", "normal", "p", "a"); b = notify.emit("approval", "urgent", "p", "b")
+        notify.ack(a["id"])
+        self.assertEqual(notify.unacked(now=time.time()), [])                       # too new
+        self.assertEqual([e["id"] for e in notify.unacked(now=time.time() + 300)], [b["id"]])
+        self.assertEqual(notify.unacked(now=time.time() + 7200), [])                # too old
