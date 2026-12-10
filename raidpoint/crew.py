@@ -554,7 +554,7 @@ def relay_reply(project, text, source=""):
     me = f"@{alias_of(project)}"
     if turn.get("from_suna") and not quiet:
         core.team_post(GENERAL, me, MASTER, text, kind="reply")
-        to_master(project, text, post=False)                       # Luna READS it (before, it only landed on #main)
+        to_master(project, text, post=False, force=True)            # the answer to HER question: she reads it
     for a in turn.get("askers", []):                                # another leader asked: its answer wakes the asker
         other = project_of(a) if a.startswith("@") else None
         if other and other != project and not quiet and hop_ok(me, a): wake(other, me, f"(answer to you) {text}")
@@ -998,13 +998,28 @@ def hop_ok(src, dst, per_hour=None):
     d[k].append(now); CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_hops_file(), d)
     return True
 
-def to_master(project, text, frm=None, post=True):
+def needs_master(text):
+    """does this message from a leader need Luna to THINK (and spend)? ACK/WILCO, 'STATUS working' and a RESULT that asks
+    nothing are news, not questions: they are shown on #main but do not call her model (each call costs her daily budget)."""
+    t = (text or "").strip(); first = t.splitlines()[0].strip().upper() if t else ""
+    if re.match(r"^(ACK|WILCO|ROGER|OK|NOTED|HEARTBEAT_OK)\b", first): return False
+    if re.search(r"\b(BLOCKED|UNABLE|NEED-DECISION|SAY AGAIN|FAILED)\b", t.upper()): return True
+    need = re.search(r"(?im)^\s*NEED:\s*(.+)$", t)
+    if need and need.group(1).strip() not in ("-", "—", "none", "nothing", "n/a"): return True
+    if re.search(r"(?im)^\s*ASK:\s*(?!none\b|-\s*$)\S", t): return True
+    if first.startswith(("STATUS", "RESULT")): return False
+    return "?" in t                                                   # free text: only a question calls her
+
+def to_master(project, text, frm=None, post=True, force=False):
     """a leader writes to Luna: it shows on #main and is queued for her; the supervisor hands it to her chat and her
     answer goes back to that leader"""
     frm = frm or f"@{alias_of(project)}"
     if not (text or "").strip(): raise ValueError("empty message")
     if _auto("is_no_update", text):                                   # HEARTBEAT_OK / ACK to Luna: nothing to post or answer
         core.log_event({"event": "MasterQuiet", "from": frm, "text": text[:300]}); return "nothing new: logged, not posted"
+    if not force and not needs_master(text):                           # a report that asks nothing: on #main, Luna not called
+        if post: core.team_post(GENERAL, frm, MASTER, text)
+        return "posted on #main (nothing for Luna to decide: she is not called, it saves her daily budget)"
     if post: core.team_post(GENERAL, frm, MASTER, text)
     if not cfg().get("master"): return "posted on #main (Luna is not connected)"
     try: items = json.loads(_master_file().read_text())

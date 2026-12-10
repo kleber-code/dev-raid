@@ -364,12 +364,14 @@ class Crew(unittest.TestCase):
         self.assertEqual(crew.process_master(), ["@scm -> luna: ok"]); self.assertIn("DB migration", sent[-1])
         self.assertEqual(crew.inbox("demo"), [])
         answers.append("ok\n\nNo, the web app does not update by itself.\n\nQuick tip: say X")    # crossed with Kleber's talk
-        tools.t_team_post({"project": "demo", "to": "luna", "text": "RESULT done"})
+        tools.t_team_post({"project": "demo", "to": "luna", "text": "RESULT done"})                # asks nothing: Luna not called
+        self.assertEqual(crew.process_master(), []); self.assertEqual(crew.inbox("demo"), [])
+        tools.t_team_post({"project": "demo", "to": "luna", "text": "RESULT partial\nNEED: is it ok?"})
         self.assertEqual(crew.process_master(), ["@scm -> luna: ok"]); self.assertEqual(crew.inbox("demo"), [])
         self.assertEqual(crew._for_agents("Merge it.\n\nQuick tip: say \"merge\"."), "Merge it.")
         # a real answer goes back to the leader
         answers.append("Yes, run it on staging first.")
-        tools.t_team_post({"project": "demo", "to": "@suna", "text": "migration ready"})
+        tools.t_team_post({"project": "demo", "to": "@suna", "text": "migration ready, can I run it?"})
         crew.process_master()
         self.assertTrue(any("staging" in i["text"] and i["from"] == "luna" for i in crew.inbox("demo")))
         # the leader's answer to Luna is read by Luna (not only posted on #main)
@@ -455,6 +457,16 @@ class Crew(unittest.TestCase):
         self.assertEqual(len(list(crew._versions_dir().iterdir())), 2)                     # older installs kept
         self.assertIn("rolled back to", crew.self_rollback(restart=False))
         self.assertEqual((lib / "COMMIT").read_text().strip(), "aaaaaaa")
+
+    def test_reports_that_ask_nothing_do_not_call_luna(self):
+        n = crew.needs_master
+        self.assertFalse(n("ACK")); self.assertFalse(n("WILCO store audit"))
+        self.assertFalse(n("STATUS working\nDID: started a worker\nNEXT: PR\nNEED: -"))
+        self.assertFalse(n("RESULT done\nDID: PR #35 merged\nNEED: -\nREF: x"))
+        self.assertTrue(n("RESULT partial\nDID: half\nNEED: OK to merge #37 into main?"))
+        self.assertTrue(n("RESULT blocked\nDID: CI red"))
+        self.assertTrue(n("Can I run the migration on staging?"))
+        self.assertFalse(n("the deploy is live"))
 
     def test_overview_for_luna_in_one_call(self):
         crew.set_alias("scm", "demo"); crew.enable("demo")
