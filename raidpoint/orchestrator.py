@@ -89,8 +89,10 @@ class HttpProvider(Provider):
         if not isinstance(obj, dict): raise ProviderError("unexpected response")
         return obj
 
-    def send(self, text, on_delta=None):
-        with self._open("POST", "/chat", {"text": text}, self.chat_timeout, "text/event-stream, application/json") as r:
+    def send(self, text, on_delta=None, session=None):
+        """session="team": the /dev/raid crew talking to the assistant, kept out of the owner's own chat history"""
+        body = {"text": text, **({"session": session} if session else {})}
+        with self._open("POST", "/chat", body, self.chat_timeout, "text/event-stream, application/json") as r:
             if r.headers.get_content_type() != "text/event-stream":
                 out = self._json(r).get("text")
                 if not isinstance(out, str): raise ProviderError("response has no 'text'")
