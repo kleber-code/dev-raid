@@ -8,9 +8,12 @@ assistant) in #general.
 Which model an agent uses comes from its tier's CHAIN, tried in order; a provider that ran out of quota is LOCKED until it
 resets (the "rail of locks") and the next link is used:
 
-    leader:  claude:opus   -> agy:gemini-pro-orchestrator-argon -> agy:gemini-4-hydrogen-high -> openrouter:deepseek/deepseek-v4-pro
-    worker:  claude:sonnet -> agy:gemini-pro-orchestrator-argon -> agy:gemini-4-hydrogen-high -> openrouter:z-ai/glm-5.3
-    thinker: claude:opus   -> agy:claude-opus-5-5-high          -> openrouter:deepseek/deepseek-v4-pro   (the `think` tool)
+    leader:  claude:opus   -> agy:gemini-pro-orchestrator-argon -> agy:gemini-4-hydrogen-high -> opencode:opencode/deepseek-v4.1-flash-free
+    worker:  claude:sonnet -> agy:gemini-pro-orchestrator-argon -> agy:gemini-4-hydrogen-high -> opencode:opencode/glm-5.3-flash-free
+    thinker: claude:opus   -> agy:claude-opus-5-5-high          -> opencode:opencode/deepseek-v4.1-flash-free   (the `think` tool)
+
+Only CLIs on plans (Claude, agy) and OpenCode's free models: Kleber's rule is that no crew agent spends a paid API key
+(the Gemini key is Luna's alone). openrouter: links still work if a config asks for them.
 
 Override them in config.toml [crew] (leader / worker / thinker = ["provider:model", ...]); [crew] yolo = true starts the
 agents without permission prompts. Locks live in data/locks.json; the roster in data/crew.json. Stdlib only."""
@@ -19,9 +22,9 @@ from pathlib import Path
 from . import core
 
 DEFAULT_CHAINS = {
-    "leader": ["claude:opus", "agy:gemini-pro-orchestrator-argon", "agy:gemini-4-hydrogen-high", "openrouter:deepseek/deepseek-v4-pro"],
-    "worker": ["claude:sonnet", "agy:gemini-pro-orchestrator-argon", "agy:gemini-4-hydrogen-high", "openrouter:z-ai/glm-5.3"],
-    "thinker": ["claude:opus", "agy:claude-opus-5-5-high", "openrouter:deepseek/deepseek-v4-pro"],
+    "leader": ["claude:opus", "agy:gemini-pro-orchestrator-argon", "agy:gemini-4-hydrogen-high", "opencode:opencode/deepseek-v4.1-flash-free"],
+    "worker": ["claude:sonnet", "agy:gemini-pro-orchestrator-argon", "agy:gemini-4-hydrogen-high", "opencode:opencode/glm-5.3-flash-free"],
+    "thinker": ["claude:opus", "agy:claude-opus-5-5-high", "opencode:opencode/deepseek-v4.1-flash-free"],
 }
 LOCKS = core.DATA / "locks.json"
 ROSTER = core.DATA / "crew.json"
@@ -97,6 +100,8 @@ def available(link):
         return _claude_state()
     if prov == "agy":
         return (True, "") if shutil.which("agy") else (False, "agy is not installed")
+    if prov == "opencode":
+        return (True, "") if shutil.which("opencode") else (False, "opencode is not installed")
     if prov == "cmd":                                  # any CLI as a link: "cmd:aider --model x"
         try: exe = shlex.split(model)[0]
         except (ValueError, IndexError): return False, "empty command"
@@ -124,6 +129,8 @@ def command(link, resume=False):
         return f"claude --model {q}" + (" --dangerously-skip-permissions" if yolo() else "") + (" --continue" if resume else "")
     if prov == "agy":
         return f"agy --model {q}" + (" --dangerously-skip-permissions" if yolo() else "") + (" --continue" if resume else "")
+    if prov == "opencode":
+        return f"opencode --model {q}" + (" --continue" if resume else "")
     if prov == "openrouter":
         return f"raidpoint agent --model {q}" + (" --mode yolo" if yolo() else "") + (" -c" if resume else "")
     if prov == "cmd": return model
@@ -134,6 +141,7 @@ def oneshot_argv(link, prompt):
     prov, _, model = link.partition(":")
     if prov == "claude": return ["claude", "-p", "--model", model, prompt]
     if prov == "agy": return ["agy", "-p", "--model", model, prompt]
+    if prov == "opencode": return ["opencode", "run", "--model", model, prompt]
     if prov == "openrouter": return ["devraid", "ask", "--model", model, "--no-tools", prompt]
     if prov == "cmd": return shlex.split(model) + [prompt]
     raise ValueError(f"unknown provider {prov!r}")
@@ -1589,6 +1597,7 @@ def node_start(req, folders):
     prompt = _priv_prompt(req, folder); base = command(link)
     if link.startswith("agy:"): cmd, keys = f"{base} -i {shlex.quote(prompt)}", False
     elif link.startswith("claude:") or link.startswith("openrouter:"): cmd, keys = f"{base} {shlex.quote(prompt)}", False
+    elif link.startswith("opencode:"): cmd, keys = f"{base} --prompt {shlex.quote(prompt)}", False
     else: cmd, keys = base, True
     core.pretrust(folder, cmd)
     sess = f"priv-{req['id']}"
@@ -1617,6 +1626,7 @@ def node_start_super(req):
     prompt = _super_prompt(req, deadline); base = command(link)
     if link.startswith("agy:"): cmd, keys = f"{base} -i {shlex.quote(prompt)}", False
     elif link.startswith(("claude:", "openrouter:")): cmd, keys = f"{base} {shlex.quote(prompt)}", False
+    elif link.startswith("opencode:"): cmd, keys = f"{base} --prompt {shlex.quote(prompt)}", False
     else: cmd, keys = base, True
     core.pretrust(folder, cmd)
     sess = f"super-{req['target']}-{req['id']}"

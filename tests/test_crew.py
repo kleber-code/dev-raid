@@ -42,6 +42,7 @@ class Crew(unittest.TestCase):
         self.assertEqual(crew.command("claude:sonnet"), "claude --model sonnet --dangerously-skip-permissions")
         self.assertEqual(crew.command("agy:gemini-4-hydrogen-high", True), "agy --model gemini-4-hydrogen-high --dangerously-skip-permissions --continue")
         self.assertEqual(crew.command("openrouter:z-ai/glm-5.3"), "raidpoint agent --model z-ai/glm-5.3 --mode yolo")
+        self.assertEqual(crew.command("opencode:opencode/glm-5.3-flash-free"), "opencode --model opencode/glm-5.3-flash-free")
         self.conf["crew"] = {"leader": ["cmd:cat", "cmd:sleep 1"]}
         self.assertEqual(crew.pick("leader"), "cmd:cat")
         crew.lock("cmd", 600, "test")                                            # the whole provider is out

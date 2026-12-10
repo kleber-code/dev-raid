@@ -60,7 +60,8 @@ def _log(event, **kw): core.log_event({"event": event, **kw})
 
 
 # ---------------------------------------------------------------- the cheap one-shot model
-CHEAP_DEFAULT = ["openrouter:google/gemini-3.5-flash-lite", "claude:sonnet"]   # light first: Kleber's Claude plan is for real work
+# light first and never a paid API key (Kleber: the Gemini key is Luna's alone): OpenCode's free model, then agy, then Claude
+CHEAP_DEFAULT = ["opencode:opencode/deepseek-v4.1-flash-free", "agy:gemini-4-neon-low", "claude:haiku"]
 
 def cheap_chain():
     c = cfg().get("cheap")
