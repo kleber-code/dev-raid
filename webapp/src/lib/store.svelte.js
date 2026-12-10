@@ -16,6 +16,7 @@ export const S = $state({
   activity: null,
   term: null,                       // {project, pane, name} of the open live terminal
   palette: false,
+  phone: false,                     // the "Connect a phone" panel
   view: "chat",                     // phone drill-down: list | chat | activity
   drawer: false,                    // medium screens: the activity drawer
   toasts: [],
@@ -318,6 +319,8 @@ export function upload(file, project) {
     rd.readAsDataURL(file);
   });
 }
+
+export function openPhone() { S.phone = true; S.palette = false; }
 
 export function setTheme(t) {
   S.theme = t; save("theme", t);

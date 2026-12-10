@@ -2,7 +2,8 @@
 
 ## Unreleased
 - **Phone API:** the Android launcher reads and posts to the channels with its own paired token (`/api/phone/*`,
-  docs/phone-api.md). `devraid phone pair|list|revoke`. Update the server.
+  docs/phone-api.md). `devraid phone pair|list|revoke`. The web app has a "Connect a phone" panel (sidebar and Ctrl+K)
+  that makes the code and lists or revokes phones. Update the server.
 - **#kanban:** a board of the agents' tasks in the web app (not Luna's personal Kanban): To do, Doing, Blocked and Done
   (last 7 days) from every crew project, with project colour, owner, age and PR/site links; filter by project, "moved
   today" strip, card details with the result, workers and channel lines. Only Kleber moves a card (drag it or use its
