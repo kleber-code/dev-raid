@@ -434,6 +434,8 @@ TOOLS.update(_satela.catalog())
 
 from . import connector_tools as _connector_tools   # calendar_*, gmail_*, mail_*, whatsapp_send (leaders and Luna)
 TOOLS.update(_connector_tools.catalog())
+from . import notify as _notify
+TOOLS.update(_notify.catalog())
 
 TOOLS["task_report"] = (
     "WORKERS: report your task (this is your result; your terminal closes after it). status done|partial|failed|blocked, "

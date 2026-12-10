@@ -799,6 +799,8 @@ def team_post(project, frm, to, text, kind="msg"):
         f.write(json.dumps(m, ensure_ascii=False) + "\n")
     log_event({"event": "TeamMessage", "project": project, "from": m["from"], "to": m["to"], "message": text[:300]})
     _mirror_to_main(project, m)
+    if m["to"] == "human":                                  # a report to Kleber -> an event for his phone (via Luna)
+        from . import notify; notify.from_report(project, text, m["from"])
     return m
 
 MIRROR_KINDS = {"msg", "reply", "mention", "master"}
@@ -1404,6 +1406,8 @@ def ask_approval(kind, project, detail, timeout=120, **extra):
     Nobody answering = denied. extra (tool, args, who) is stored with the request for the cards that show it."""
     rid = uuid.uuid4().hex[:10]
     f = REQDIR / f"{rid}.json"
+    from . import notify                                    # Kleber answers on his phone: Luna pushes it
+    notify.emit("approval", "urgent", project, f"Approve? {extra.get('tool') or kind}", str(detail)[:600])
     f.write_text(json.dumps({**extra, "id": rid, "kind": kind, "project": project, "detail": detail,
                              "status": "pending", "ts": time.time(), "timeout": timeout}))
     t0 = time.time()

@@ -492,6 +492,10 @@ def cmd_crew(a):
             for p in core.load_projects():
                 if crew.enabled(p):
                     for line in crew.supervise(p): print(time.strftime("%H:%M:%S"), f"#{p}:", line, flush=True)
+            try:                                                  # phone alerts: server overload, PRs waiting for Kleber
+                from raidpoint import notify
+                for line in notify.tick(): print(time.strftime("%H:%M:%S"), "notify:", line, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "notify:", e, flush=True)
             try:
                 for line in crew.process_reviews(): print(time.strftime("%H:%M:%S"), "review:", line, flush=True)
             except Exception as e: print(time.strftime("%H:%M:%S"), "review:", e, flush=True)
