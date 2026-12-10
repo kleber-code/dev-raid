@@ -24,9 +24,12 @@ HEALTH_TRIES, HEALTH_WAIT_S = 30, 2
 def _heavy_lock():
     """the same machine-wide queue as `devraid heavy`: a Luna build never runs next to an agent's gradle/next build"""
     lp = "/tmp/devraid-heavy.lock"
-    f = open(lp, "a")
-    try: os.chmod(lp, 0o666)
-    except OSError: pass
+    try:
+        f = open(lp, "a")
+        try: os.chmod(lp, 0o666)
+        except OSError: pass
+    except PermissionError:                     # fs.protected_regular: root may not open dev's /tmp file for writing
+        f = open(lp, "r")                       # a read-only fd is enough for flock
     try:
         fcntl.flock(f, fcntl.LOCK_EX); yield
     finally:

@@ -1133,9 +1133,12 @@ def main():
         if argv[:1] == ["--"]: argv = argv[1:]
         if not argv: print("devraid heavy -- <command>   (gradle, next build, docker build, full test suites)"); return
         lp = "/tmp/devraid-heavy.lock"                      # machine-wide: dev agents and the root node share the queue
-        lock = open(lp, "a")
-        try: os.chmod(lp, 0o666)
-        except OSError: pass
+        try:
+            lock = open(lp, "a")
+            try: os.chmod(lp, 0o666)
+            except OSError: pass
+        except PermissionError:                             # fs.protected_regular: another user's file in /tmp
+            lock = open(lp, "r")                            # flock works on a read-only fd too
         try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("devraid heavy: another heavy job is running on this machine, waiting for it...", flush=True)
