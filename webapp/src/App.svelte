@@ -13,6 +13,7 @@
   import Diff from "./lib/Diff.svelte";
   import Palette from "./lib/Palette.svelte";
   import Icon from "./lib/Icon.svelte";
+  import PrInbox from "./lib/PrInbox.svelte";
   import ConfirmButton from "./lib/ConfirmButton.svelte";
 
   onMount(startPolling);
@@ -46,6 +47,7 @@
       else if (S.term) closeTerm();
       else if (S.drawer) S.drawer = false;
       else if (S.view === "activity") S.view = "chat";
+      else if (S.page === "prs") S.page = "chat";
       else return;
       e.preventDefault();
     }
@@ -54,10 +56,14 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="app" data-view={S.view} class:drawer={S.drawer} class:has-term={!!S.term}>
+<div class="app" data-view={S.view} class:drawer={S.drawer} class:prs={S.page === "prs"} class:has-term={!!S.term}>
   <aside class="side"><Sidebar /></aside>
 
   <main class="center">
+    {#if S.page === "prs"}
+    <Approvals />
+    <PrInbox />
+    {:else}
     <header class="top">
       <button class="icon-btn phone-only" aria-label="Projects" onclick={() => (S.view = "list")}>
         <Icon name="back" />{#if pending}<span class="dot-badge"></span>{/if}
@@ -83,6 +89,7 @@
     <Approvals />
     {#if proj && S.tab === "live"}<Live />{:else}<Feed />{/if}
     <Composer />
+    {/if}
   </main>
 
   <aside class="act">

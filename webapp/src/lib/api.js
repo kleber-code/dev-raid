@@ -4,7 +4,7 @@ export const base = location.pathname.replace(/[^/]*$/, "");
 async function handle(r) {
   const j = await r.json().catch(() => ({ error: `unexpected answer (${r.status})` }));
   if (r.status === 401 && j.login) { location.href = j.login; throw new Error("login"); }
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(j.error || j.message || `HTTP ${r.status}`), { status: r.status });
   return j;
 }
 

@@ -1,6 +1,6 @@
 <script>
   // The left list: #main (Luna), every project's channel (leader state, workers, open tasks, unread), #deploy.
-  import { S, GENERAL, DEPLOY, select, unread, setTheme, statusOf, STATUS_TEXT } from "./store.svelte.js";
+  import { S, GENERAL, DEPLOY, select, unread, setTheme, statusOf, STATUS_TEXT, openPrs } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
 
   const pending = $derived(S.requests.length + S.privileges.length);
@@ -18,7 +18,14 @@
 </div>
 
 <nav class="chan-list" aria-label="Channels">
-  <button class="chan" class:sel={S.channel === GENERAL} onclick={() => select(GENERAL)}>
+  <button class="chan" class:sel={S.page === "prs"} aria-current={S.page === "prs" ? "page" : undefined} onclick={openPrs}>
+    <span class="chan-ico"><Icon name="pr" size={18} /></span>
+    <span class="chan-main"><span class="chan-name">Pull requests</span>
+      <span class="chan-sub">{S.prsState === "missing" ? "not available yet" : !S.prs ? "your inbox" : S.prs.length ? "waiting for an answer" : "nothing open"}</span></span>
+    {#if S.prs?.length}<span class="pill" title="open pull requests">{S.prs.length}</span>{/if}
+  </button>
+
+  <button class="chan" class:sel={S.page === "chat" && S.channel === GENERAL} onclick={() => select(GENERAL)}>
     <span class="dot master"></span>
     <span class="chan-main"><span class="chan-name">#main</span><span class="chan-sub">Luna · the master</span></span>
     {#if pending}<span class="pill warn" title="waiting for you">{pending}</span>{/if}
@@ -26,7 +33,7 @@
 
   <div class="chan-section">Projects</div>
   {#each S.projects as p (p.project)}
-    <button class="chan" class:sel={S.channel === p.project} onclick={() => select(p.project)} title={p.project}>
+    <button class="chan" class:sel={S.page === "chat" && S.channel === p.project} onclick={() => select(p.project)} title={p.project}>
       <span class="dot {statusOf(p)}" title="leader: {STATUS_TEXT[statusOf(p)]}"></span>
       <span class="chan-main">
         <span class="chan-name">#{p.alias}{#if p.alias !== p.project}<span class="chan-full">{p.project}</span>{/if}</span>
@@ -40,14 +47,14 @@
   {/each}
 
   <div class="chan-section">Ops</div>
-  <button class="chan" class:sel={S.channel === DEPLOY} onclick={() => select(DEPLOY)}>
+  <button class="chan" class:sel={S.page === "chat" && S.channel === DEPLOY} onclick={() => select(DEPLOY)}>
     <span class="dot deploy"></span>
     <span class="chan-main"><span class="chan-name">#deploy</span><span class="chan-sub">every deploy of every app</span></span>
   </button>
 
   <div class="chan-section">Super agents</div>
   {#each S.supers as x (x.channel)}
-    <button class="chan" class:sel={S.channel === x.channel} onclick={() => select(x.channel)} title={x.what}>
+    <button class="chan" class:sel={S.page === "chat" && S.channel === x.channel} onclick={() => select(x.channel)} title={x.what}>
       <span class="dot {x.session === 'running' ? 'working' : x.online ? 'idle' : 'none'}"></span>
       <span class="chan-main">
         <span class="chan-name">#{x.target}</span>
