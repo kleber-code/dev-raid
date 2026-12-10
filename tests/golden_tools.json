@@ -75,6 +75,46 @@
   "name": "ci_status"
  },
  {
+  "description": "The leader working live: its words, tool lines and diffs since offset (0 = the latest part; keep the returned offset/transcript for the next call; reset=true: drop what you had) and its state. Secrets masked",
+  "inputSchema": {
+   "properties": {
+    "limit": {
+     "type": "integer"
+    },
+    "offset": {
+     "type": "integer"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "transcript": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "live_events"
+ },
+ {
+  "description": "Open pull requests of the project's GitHub repo: number, title, author, branch, link, draft, review, CI (passed|failed|running|none)",
+  "inputSchema": {
+   "properties": {
+    "limit": {
+     "type": "integer"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "prs"
+ },
+ {
   "description": "List panes/agents, AI sessions and subagents of a project",
   "inputSchema": {
    "properties": {
@@ -616,6 +656,20 @@
   "name": "crew_status"
  },
  {
+  "description": "EVERYTHING about /dev/raid on the VPS in one call (start here): each project (@alias, leader awake or asleep, workers, open tasks, last activity), the machines (VPS root node, Kleber's PC node: online?), the super agents @root/@home, model locks, Kleber's Claude plan usage and what waits for his approval. The crew runs on the VPS 24/7: Kleber's PC being off does NOT mean the crew is offline.",
+  "inputSchema": {
+   "properties": {
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "crew_overview"
+ },
+ {
   "description": "Satela PaaS: your apps (state, addresses, branch, live version) and which /dev/raid project each is linked to",
   "inputSchema": {
    "properties": {
@@ -718,6 +772,54 @@
   "name": "satela_logs"
  },
  {
+  "description": "Satela PaaS: the app's environment variables: all names, values only of config vars (keys/secrets/tokens/passwords always hidden)",
+  "inputSchema": {
+   "properties": {
+    "app": {
+     "description": "Satela app slug (optional when the project is linked to one)",
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "satela_env"
+ },
+ {
+  "description": "Satela PaaS: overwrite or remove the app's environment variables (write-only; the app builds a new version). set={NAME: value}; from_secret={NAME: PROJECT_SECRET} copies a Project secret without you seeing it; unset=[NAME]. SATELA_* vars are protected. Announced in #deploy.",
+  "inputSchema": {
+   "properties": {
+    "app": {
+     "description": "Satela app slug (optional when the project is linked to one)",
+     "type": "string"
+    },
+    "from_secret": {
+     "type": "object"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "set": {
+     "type": "object"
+    },
+    "unset": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "satela_env_set"
+ },
+ {
   "description": "Satela PaaS: build and publish the current version again (asks the human)",
   "inputSchema": {
    "properties": {
@@ -759,7 +861,7 @@
   "name": "satela_rollback"
  },
  {
-  "description": "EVERYTHING about /dev/raid on the VPS in one call (start here): each project (@alias, leader awake or asleep, workers, open tasks, last activity), the machines (VPS root node, Kleber's PC node: online?), the super agents @root/@home, model locks, Kleber's Claude plan usage and what waits for his approval. The crew runs on the VPS 24/7: Kleber's PC being off does NOT mean the crew is offline.",
+  "description": "Connectors (google, github, proton-mail, proton-pass, whatsapp): logged in or not, account, detail and the login command. Read-only, never returns tokens",
   "inputSchema": {
    "properties": {
     "project": {
@@ -770,58 +872,7 @@
    "required": [],
    "type": "object"
   },
-  "name": "crew_overview"
- },
- {
-  "description": "WORKERS: report your task (this is your result; your terminal closes after it). status done|partial|failed|blocked, result (what you did, at most 6 lines), evidence (tests run, commands, links), verdict (review workers: approve | changes_requested, with changes = the list), next (what is left). The project's checks run first when status=done; a failing check comes back to you to fix",
-  "inputSchema": {
-   "properties": {
-    "changes": {
-     "items": {
-      "type": "string"
-     },
-     "type": "array"
-    },
-    "evidence": {
-     "items": {
-      "type": "string"
-     },
-     "type": "array"
-    },
-    "next": {
-     "type": "string"
-    },
-    "project": {
-     "description": "/dev/raid project name (optional if the cwd is inside one)",
-     "type": "string"
-    },
-    "result": {
-     "type": "string"
-    },
-    "status": {
-     "enum": [
-      "done",
-      "partial",
-      "failed",
-      "blocked"
-     ],
-     "type": "string"
-    },
-    "verdict": {
-     "enum": [
-      "approve",
-      "changes_requested"
-     ],
-     "type": "string"
-    }
-   },
-   "required": [
-    "status",
-    "result"
-   ],
-   "type": "object"
-  },
-  "name": "task_report"
+  "name": "connectors_status"
  },
  {
   "description": "Google Calendar: events of the next days (default 7)",
@@ -1023,6 +1074,43 @@
   "name": "mail_draft"
  },
  {
+  "description": "Approvals waiting for Kleber for calendar_create / whatsapp_send: id, tool, args, who, expires_in (s). Show each as an approval card",
+  "inputSchema": {
+   "properties": {
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "approvals_pending"
+ },
+ {
+  "description": "Answer one pending calendar_create / whatsapp_send approval with Kleber's choice (approve true/false). Only those requests; never secrets, shells or deploys",
+  "inputSchema": {
+   "properties": {
+    "approve": {
+     "type": "boolean"
+    },
+    "id": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "approve"
+   ],
+   "type": "object"
+  },
+  "name": "approval_decide"
+ },
+ {
   "description": "Send a WhatsApp message through the hub (asks the human)",
   "inputSchema": {
    "properties": {
@@ -1049,95 +1137,165 @@
   "name": "whatsapp_send"
  },
  {
-  "name": "connectors_status",
-  "description": "Connectors (google, github, proton-mail, proton-pass, whatsapp): logged in or not, account, detail and the login command. Read-only, never returns tokens",
+  "description": "Events that need Kleber, for his phone (Luna only): deployed, approval, ready_to_test, blocked, decision, incident. since_id= the last id you have. Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked}], last_id}",
   "inputSchema": {
-   "type": "object",
    "properties": {
-    "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    }
-   },
-   "required": []
-  }
- },
- {
-  "name": "live_events",
-  "description": "The leader working live: its words, tool lines and diffs since offset (0 = the latest part; keep the returned offset/transcript for the next call; reset=true: drop what you had) and its state. Secrets masked",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    },
-    "offset": {
+    "limit": {
      "type": "integer"
     },
-    "transcript": {
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
      "type": "string"
     },
-    "limit": {
+    "since_id": {
      "type": "integer"
     }
    },
-   "required": []
-  }
+   "required": [],
+   "type": "object"
+  },
+  "name": "notify_events"
  },
  {
-  "name": "prs",
-  "description": "Open pull requests of the project's GitHub repo: number, title, author, branch, link, draft, review, CI (passed|failed|running|none)",
+  "description": "Luna has stored/pushed this event (Luna only): the desktop fallback stays quiet for it",
   "inputSchema": {
-   "type": "object",
+   "properties": {
+    "id": {
+     "type": "integer"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "type": "object"
+  },
+  "name": "notify_ack"
+ },
+ {
+  "description": "LEADERS and Luna: set YOUR OWN profile icon, shown beside your messages in every client: icon = one emoji or symbol (max 8 characters), image_url = optional https picture (never fetched by dev raid). Both empty = back to your initial. Your colour does not change",
+  "inputSchema": {
+   "properties": {
+    "icon": {
+     "type": "string"
+    },
+    "image_url": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "icon"
+   ],
+   "type": "object"
+  },
+  "name": "set_profile"
+ },
+ {
+  "description": "Profile icons of the agents and Kleber: {name: {icon, image_url, color slot, updated}}; a name not listed shows its first letter in its colour",
+  "inputSchema": {
    "properties": {
     "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    },
-    "limit": {
-     "type": "integer"
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
     }
    },
-   "required": []
-  }
+   "required": [],
+   "type": "object"
+  },
+  "name": "get_profiles"
  },
  {
-  "name": "pr_inbox",
+  "description": "WORKERS: report your task (this is your result; your terminal closes after it). status done|partial|failed|blocked, result (what you did, at most 6 lines), evidence (tests run, commands, links), verdict (review workers: approve | changes_requested, with changes = the list), next (what is left). The project's checks run first when status=done; a failing check comes back to you to fix",
+  "inputSchema": {
+   "properties": {
+    "changes": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "evidence": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "next": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "result": {
+     "type": "string"
+    },
+    "status": {
+     "enum": [
+      "done",
+      "partial",
+      "failed",
+      "blocked"
+     ],
+     "type": "string"
+    },
+    "verdict": {
+     "enum": [
+      "approve",
+      "changes_requested"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "status",
+    "result"
+   ],
+   "type": "object"
+  },
+  "name": "task_report"
+ },
+ {
   "description": "The PR inbox: open pull requests of ALL crew projects with summary, CI, review, risk (low|normal|high), whether a merge deploys and whether Luna may approve it (project= to see one project)",
   "inputSchema": {
-   "type": "object",
    "properties": {
     "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
     }
    },
-   "required": []
-  }
+   "required": [],
+   "type": "object"
+  },
+  "name": "pr_inbox"
  },
  {
-  "name": "pr_action",
   "description": "LUNA ONLY: act on a pull request. approve (merge; only low-risk PRs with CI passed that do not deploy; it never deploys), fix (comment required: the project's leader sends a worker to the same branch) or reject (close it)",
   "inputSchema": {
-   "type": "object",
    "properties": {
-    "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    },
-    "number": {
-     "type": "integer"
-    },
     "action": {
-     "type": "string",
      "enum": [
       "approve",
       "fix",
       "reject"
-     ]
+     ],
+     "type": "string"
     },
     "comment": {
+     "type": "string"
+    },
+    "number": {
+     "type": "integer"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
      "type": "string"
     }
    },
@@ -1145,119 +1303,9 @@
     "project",
     "number",
     "action"
-   ]
-  }
- },
- {
-  "name": "approvals_pending",
-  "description": "Approvals waiting for Kleber for calendar_create / whatsapp_send: id, tool, args, who, expires_in (s). Show each as an approval card",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    }
-   },
-   "required": []
-  }
- },
- {
-  "name": "approval_decide",
-  "description": "Answer one pending calendar_create / whatsapp_send approval with Kleber's choice (approve true/false). Only those requests; never secrets, shells or deploys",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    },
-    "id": {
-     "type": "string"
-    },
-    "approve": {
-     "type": "boolean"
-    }
-   },
-   "required": [
-    "id",
-    "approve"
-   ]
-  }
- },
- {
-  "name": "notify_events",
-  "description": "Events that need Kleber, for his phone (Luna only): deployed, approval, ready_to_test, blocked, decision, incident. since_id= the last id you have. Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked}], last_id}",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    },
-    "since_id": {
-     "type": "integer"
-    },
-    "limit": {
-     "type": "integer"
-    }
-   },
-   "required": []
-  }
- },
- {
-  "name": "notify_ack",
-  "description": "Luna has stored/pushed this event (Luna only): the desktop fallback stays quiet for it",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    },
-    "id": {
-     "type": "integer"
-    }
-   },
-   "required": [
-    "id"
-   ]
-  }
- },
- {
-  "name": "set_profile",
-  "description": "LEADERS and Luna: set YOUR OWN profile icon, shown beside your messages in every client: icon = one emoji or symbol (max 8 characters), image_url = optional https picture (never fetched by dev raid). Both empty = back to your initial. Your colour does not change",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    },
-    "icon": {
-     "type": "string"
-    },
-    "image_url": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "icon"
-   ]
-  }
- },
- {
-  "name": "get_profiles",
-  "description": "Profile icons of the agents and Kleber: {name: {icon, image_url, color slot, updated}}; a name not listed shows its first letter in its colour",
-  "inputSchema": {
-   "type": "object",
-   "properties": {
-    "project": {
-     "type": "string",
-     "description": "/dev/raid project name (optional if the cwd is inside one)"
-    }
-   },
-   "required": []
-  }
+   ],
+   "type": "object"
+  },
+  "name": "pr_action"
  }
 ]
