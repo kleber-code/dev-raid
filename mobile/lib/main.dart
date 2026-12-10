@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'hub_client.dart';
 import 'raid.dart';
+import 'ssh_link.dart';
+import 'terminal_view.dart';
 
 // Paleta do /dev/raid no celular: fundo quase preto, cartões escuros, brasa como cor de ação.
 const kBg = Color(0xFF07090C), kCard = Color(0xFF0E1318), kCard2 = Color(0xFF141B22), kLine = Color(0xFF222C36);
@@ -61,7 +63,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: r,
         builder: (context, _) {
-          final Widget body = Hub.I.token.isEmpty
+          final Widget body = !Hub.I.configured
               ? const SetupView()
               : switch (r.view) { RaidView.home => const HomeView(), RaidView.project => const SessionView(), RaidView.orchestrator => const ChatView() };
           return PopScope(
@@ -70,7 +72,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               if (!did) r.goHome();
             },
             child: Scaffold(
-              body: SafeArea(child: AnimatedSwitcher(duration: const Duration(milliseconds: 160), child: KeyedSubtree(key: ValueKey(Hub.I.token.isEmpty ? 'setup' : r.view), child: body))),
+              body: SafeArea(child: AnimatedSwitcher(duration: const Duration(milliseconds: 160), child: KeyedSubtree(key: ValueKey(!Hub.I.configured ? 'setup' : r.view), child: body))),
             ),
           );
         },
@@ -109,6 +111,7 @@ class PcChip extends StatelessWidget {
         : (Raid.I.raidError ?? '${on?.name ?? 'PC'}${pc['carga'] != null ? ' · CPU ${pc['carga']}%' : ''}${pc['memoria'] != null ? ' · RAM ${pc['memoria']}%' : ''}');
     return GestureDetector(
       onTap: () => Hub.I.refresh(scan: true),
+      onLongPress: () => Navigator.push(context, MaterialPageRoute(builder: (c) => const Scaffold(body: SafeArea(child: SetupView())))),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(20), border: Border.all(color: good ? kLine : kBad)),
@@ -128,6 +131,7 @@ class VoiceToggles extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = Raid.I;
+    if (Hub.I.overSsh) return const SizedBox.shrink();
     Widget b(IconData on, IconData off, bool v, String tip, VoidCallback tap) => IconButton(
           tooltip: tip,
           visualDensity: VisualDensity.compact,
@@ -242,13 +246,19 @@ class TopBar extends StatelessWidget {
         child: Row(children: [
           if (back) IconButton(onPressed: Raid.I.goHome, icon: const Icon(Icons.arrow_back, color: kText)),
           Expanded(child: title),
+          if (back && Hub.I.overSsh && Raid.I.view == RaidView.project && Raid.I.sel != null)
+            IconButton(
+              tooltip: 'Terminal (tmux)',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TerminalScreen(Raid.I.sel!))),
+              icon: const Icon(Icons.terminal, color: kEmber),
+            ),
           ...actions,
           const VoiceToggles(),
         ]),
       );
 }
 
-// ---------------------------------------------------------------- primeira vez: token
+// ---------------------------------------------------------------- ligação: servidor por SSH (ou o PC na rede local)
 class SetupView extends StatefulWidget {
   const SetupView({super.key});
   @override
@@ -256,44 +266,98 @@ class SetupView extends StatefulWidget {
 }
 
 class _SetupState extends State<SetupView> {
-  final c = TextEditingController();
+  final host = TextEditingController(text: SshLink.I.host);
+  final port = TextEditingController(text: '${SshLink.I.port}');
+  final user = TextEditingController(text: SshLink.I.user.isEmpty ? 'dev' : SshLink.I.user);
+  final token = TextEditingController();
+  String key = '', note = '';
+  bool busy = false;
+
+  Widget _field(TextEditingController c, String label, {TextInputType? type}) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: TextField(
+          controller: c,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: type,
+          style: const TextStyle(color: kText, fontFamily: 'monospace'),
+          decoration: InputDecoration(labelText: label, filled: true, fillColor: kCard, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kLine))),
+        ),
+      );
+
+  Future<void> _showKey() async {
+    final k = await SshLink.I.publicKey();
+    await Clipboard.setData(ClipboardData(text: k));
+    setState(() {
+      key = k;
+      note = 'Copiada. Cole no ~/.ssh/authorized_keys do usuário no servidor.';
+    });
+  }
+
+  Future<void> _connect() async {
+    final p = int.tryParse(port.text.trim());
+    if (host.text.trim().isEmpty || user.text.trim().isEmpty || p == null || p < 1 || p > 65535) {
+      return setState(() => note = 'Preencha servidor, porta e usuário.');
+    }
+    setState(() {
+      busy = true;
+      note = 'conectando…';
+    });
+    await SshLink.I.configure(host.text, p, user.text);
+    await Hub.I.refresh();
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      note = Hub.I.problem ?? 'conectado';
+    });
+    if (Hub.I.problem == null) {
+      Raid.I.loadProjects();
+      if (Navigator.canPop(context)) Navigator.pop(context);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => ListView(
         padding: const EdgeInsets.all(24),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+        children: [
           const Text('/dev/raid', style: TextStyle(color: kText, fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: 1)),
           const SizedBox(height: 10),
-          const Text('Falta o token do PC. No PC, rode:', style: TextStyle(color: kDim, fontSize: 16)),
-          const SizedBox(height: 8),
-          const SelectableText('cat ~/.config/wt-copilot/hub.token', style: TextStyle(color: kEmber, fontFamily: 'monospace', fontSize: 14)),
-          const SizedBox(height: 18),
-          TextField(
-            controller: c,
-            autocorrect: false,
-            style: const TextStyle(color: kText, fontFamily: 'monospace'),
-            decoration: InputDecoration(
-                hintText: 'cole o token aqui',
-                filled: true,
-                fillColor: kCard,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kLine))),
-          ),
+          const Text('Ligue ao seu servidor por SSH.', style: TextStyle(color: kDim, fontSize: 16)),
+          const SizedBox(height: 16),
+          _field(host, 'servidor (domínio ou IP)', type: TextInputType.url),
+          _field(port, 'porta', type: TextInputType.number),
+          _field(user, 'usuário'),
+          OutlinedButton.icon(onPressed: _showKey, icon: const Icon(Icons.key), label: const Text('Copiar a chave pública deste celular')),
+          if (key.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText(key, style: const TextStyle(color: kEmber, fontFamily: 'monospace', fontSize: 12))),
           const SizedBox(height: 14),
           SizedBox(
-            width: double.infinity,
             height: 52,
             child: FilledButton(
-              onPressed: () async {
-                if (c.text.trim().isEmpty) return;
-                await Hub.I.saveToken(c.text);
-                Raid.I.loadProjects();
-              },
+              onPressed: busy ? null : _connect,
               style: FilledButton.styleFrom(backgroundColor: kEmber, foregroundColor: Colors.black),
               child: const Text('CONECTAR', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 2)),
             ),
           ),
-          const SizedBox(height: 14),
-          const Text('O celular precisa estar no mesmo Wi-Fi do PC.', style: TextStyle(color: kDim, fontSize: 13)),
-        ]),
+          if (note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(note, style: const TextStyle(color: kWarn, fontSize: 13.5))),
+          const SizedBox(height: 18),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Usar o PC na rede local (token do hub)', style: TextStyle(color: kDim, fontSize: 13.5)),
+            children: [
+              _field(token, 'token do hub'),
+              TextButton(
+                onPressed: () async {
+                  if (token.text.trim().isEmpty) return;
+                  await SshLink.I.forget();
+                  await Hub.I.saveToken(token.text);
+                  Raid.I.loadProjects();
+                  if (context.mounted && Navigator.canPop(context)) Navigator.pop(context);
+                },
+                child: const Text('Conectar pela rede local'),
+              ),
+            ],
+          ),
+        ],
       );
 }
 

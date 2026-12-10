@@ -27,6 +27,7 @@
   raidpoint up [project ...|--all]      start (detached) the sessions that should be running, with their startup panes
   raidpoint startup <project> [entry ...|--clear]   what `up` opens in a project: agent preset names or commands
   raidpoint service install|remove|status           run `raidpoint up` at boot (systemd user unit + linger)
+  raidpoint rpc                         (phone app over ssh: one JSON request on stdin, one JSON answer)
   raidpoint approvals [--watch]         requests from agents waiting for you (the app shows a dialog instead)
   raidpoint approve|deny <id>           answer one
   raidpoint config [section.key [value]]   read or change ~/.raid_point/config.toml (e.g. secrets.backend file)
@@ -786,6 +787,9 @@ def main():
         r = core.check_update(apply="--check" not in a)
         print(f"[{r['status']}] {r['msg']}"); sys.exit(1 if r["status"] == "error" else 0)
     elif c == "ls": cmd_ls()
+    elif c == "rpc":
+        from raidpoint import mobile
+        mobile.main()
     elif c == "resume": cmd_resume(a[1:])
     elif c == "pin": cmd_pin(a[1:], True)
     elif c == "unpin": cmd_pin(a[1:], False)
