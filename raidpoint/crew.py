@@ -1781,12 +1781,32 @@ def sync_workspaces(force=False):
             warned.pop(project, None)
             core.team_post(project, "crew", "all", f"↓ pulled {behind} commit(s) from GitHub: {subj[:120]}", kind="crew")
             did.append(f"{project}: pulled {behind}")
-            if core.REPO in _g(d, "remote", "get-url", "origin").stdout:          # /dev/raid itself
-                did.append(self_update(d, project))
+            # /dev/raid itself is installed by self_update_from_github (its own clean clone), after this loop
         except Exception as e:
             did.append(f"{project}: sync {str(e)[:100]}")
+    try:
+        r = self_update_from_github()
+        if r: did.append(r)
+    except Exception as e:
+        did.append(f"self-update: {str(e)[:120]}")
     CREWDIR.mkdir(parents=True, exist_ok=True); core.write_json_atomic(_sync_file(), st)
     return did
+
+def self_update_from_github():
+    """/dev/raid updates itself from its OWN clean clone (data/selfupdate-src), never from a project checkout a leader
+    may be editing: a dirty dev-raid workspace once blocked every update of the system"""
+    if core.install_mode() == "git": return ""
+    d = core.DATA / "selfupdate-src"
+    if not (d / ".git").exists():
+        r = subprocess.run(["git", "clone", "-q", f"https://github.com/{core.REPO}.git", str(d)], capture_output=True, text=True, timeout=300)
+        if r.returncode: return f"self-update clone failed: {r.stderr.strip()[-120:]}"
+    if _g(str(d), "fetch", "-q", "origin").returncode: return ""
+    head = _g(str(d), "rev-parse", "origin/main").stdout.strip()
+    try: cur = (core.APP_ROOT / "COMMIT").read_text().strip()
+    except OSError: cur = ""
+    if not head or head == cur: return ""
+    _g(str(d), "reset", "-q", "--hard", "origin/main")
+    return self_update(str(d), "dev-raid" if "dev-raid" in core.load_projects() else None)
 
 def _versions_dir(): return core.APP_ROOT.parent / "devraid.versions"
 
