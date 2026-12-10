@@ -806,9 +806,13 @@ def chat(channel, text, who=core.HUMAN):
             r = ask_master(text, who) if cfg().get("master") else ""
             return "to everyone: " + ", ".join("@" + alias_of(t) for t in woke) + (" and Luna" if r else "")
         targets = mentions(text)
+        luna_too = channel == GENERAL and re.search(r"(?<![\w@])@(" + "|".join(MASTERS) + r")\b", text, re.I)
         if targets:
             for t in targets: enable(t); wake(t, who, text)
-            return "woke " + ", ".join("@" + alias_of(t) for t in targets)
+            done = "woke " + ", ".join("@" + alias_of(t) for t in targets)
+            if luna_too and cfg().get("master"):                       # "@shadow ... @luna ...": Luna is asked as well
+                ask_master(text, who); done += " and asked Luna"
+            return done
         if proj:
             enable(proj); r = wake(proj, who, text)
             return f"to @{alias_of(proj)}: {r['delivery']}"

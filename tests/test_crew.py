@@ -484,6 +484,14 @@ class Crew(unittest.TestCase):
         self.assertIn("@scm", r); self.assertIn("@oth", r)
         self.assertTrue(crew.inbox("demo") and crew.inbox("other"))
         n = len(crew.inbox("demo")); crew.chat(crew.GENERAL, "good night everyone"); self.assertEqual(len(crew.inbox("demo")), n)
+        from raidpoint import orchestrator
+        asked = []
+        class FakeLuna:
+            def send(self, text, on_delta=None, session=None): asked.append(text); return "ok, I will explain"
+        old = orchestrator.get_provider; orchestrator.get_provider = lambda *a, **k: FakeLuna()
+        self.addCleanup(setattr, orchestrator, "get_provider", old); self.conf["crew"]["master"] = "orchestrator"
+        r = crew.chat(crew.GENERAL, "@oth yes, @luna explain the rules to it")             # a leader AND Luna
+        self.assertIn("asked Luna", r); self.assertTrue(asked and "explain the rules" in asked[-1])
 
     def test_overview_for_luna_in_one_call(self):
         crew.set_alias("scm", "demo"); crew.enable("demo")
