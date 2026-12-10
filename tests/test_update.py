@@ -1,6 +1,7 @@
 import sys, os, json, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core
 
 A, B = "a" * 40, "b" * 40

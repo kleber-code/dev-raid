@@ -2,8 +2,8 @@
 import json, os, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
-os.environ.setdefault("RAIDPOINT_HOME", tempfile.mkdtemp(prefix="devraid-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core, crew, hub, mobile, prs, tools, web   # noqa: E402
 
 

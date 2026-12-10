@@ -4,9 +4,8 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ["RAIDPOINT_HOME"] = tempfile.mkdtemp(prefix="rp-ctools-")
-os.environ["RAIDPOINT_SECRETS"] = "file"
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core, connectors, connector_tools as ct, hub, tools, web   # noqa: E402
 
 TOKEN = "ya29.super-secret-token"

@@ -6,6 +6,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core, crew, luna_deploy as ld, mobile   # noqa: E402
 
 OLD, NEW = "a" * 40, "b" * 40
@@ -76,6 +77,7 @@ class LunaDeploy(unittest.TestCase):
                 (core, "DATA", self.tmp), (core, "HOME", self.tmp), (core, "EVENTS", self.tmp / "ev.jsonl"),
                 (core, "load_config", lambda: self.conf), (ld, "_run", self.fake.run), (ld, "_health", lambda url: True),
                 (ld, "HEALTH_WAIT_S", 0), (ld, "HEALTH_TRIES", 2),
+                (ld, "HEAVY_LOCK", str(self.tmp / "heavy.lock")),   # the real one is held when the suite runs under `devraid heavy`
                 (crew, "hub_rpc", lambda hub, path, body: self.sent.append(body["text"]))):
             p = mock.patch.object(target, name, value); p.start(); self.addCleanup(p.stop)
 

@@ -1,9 +1,8 @@
 import os, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
-os.environ.setdefault("RAIDPOINT_HOME", tempfile.mkdtemp(prefix="rp-notify-"))   # never the real channels
-os.environ.setdefault("RAIDPOINT_SECRETS", "file")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core, notify, hub
 
 
