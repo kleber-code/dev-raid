@@ -210,9 +210,9 @@ def phone_tests(seen):
         m = re.search(r"READY TO TEST\s+(v?\d+\.\d+\.\d+[\w.-]*)", c.get("text") or "")
         if m and c.get("from") not in ("you", "human") and m.group(1) not in seen.setdefault("tested", []):
             seen["tested"].append(m.group(1)); seen["tested"] = seen["tested"][-50:]
-            notify("dev raid · phone test", f"Testing Luna Launcher {m.group(1)} on your phone (2 min)")
-            subprocess.Popen([str(Path.home() / ".local/bin/phone-test"), m.group(1)], start_new_session=True,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # never take over the phone by surprise (it drove Kleber's screen while he was using it): ask him
+            notify("dev raid · launcher ready to test", f"Luna Launcher {m.group(1)} is ready. When the phone is free, "
+                   f"run: phone-test {m.group(1)}  (it uses the phone for ~2 min)")
 
 def main():
     if len(sys.argv) > 1:
