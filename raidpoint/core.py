@@ -1357,24 +1357,28 @@ def pending_requests(max_age=130):
         if isinstance(r, dict) and r.get("status") == "pending" and time.time() - r.get("ts", 0) <= max_age: out.append(r)
     return sorted(out, key=lambda r: r.get("ts", 0))
 
-def answer_request(rid, ok):
-    """approve/deny a pending request by id (or a unique prefix of it). Returns the request, or None if there is no such one"""
-    hit = [r for r in pending_requests() if str(r.get("id", "")).startswith(rid)] if re.fullmatch(r"[0-9a-f]{1,10}", rid or "") else []
+def answer_request(rid, ok, kinds=None, by=None):
+    """approve/deny a pending request by id (or a unique prefix of it). kinds= only those kinds may be answered.
+    Returns the request, or None if there is no such one"""
+    hit = [r for r in pending_requests() if str(r.get("id", "")).startswith(rid)
+           and (kinds is None or r.get("kind") in kinds)] if re.fullmatch(r"[0-9a-f]{1,10}", rid or "") else []
     if len(hit) != 1: return None
     r = hit[0]; f = REQDIR / f"{r['id']}.json"
     try:
         if json.loads(f.read_text()).get("status") != "pending": return None       # someone (the app) answered first
-        r["status"] = "approved" if ok else "denied"; f.write_text(json.dumps(r))
+        r["status"] = "approved" if ok else "denied"
+        if by: r["by"] = by
+        f.write_text(json.dumps(r))
     except Exception: return None
     return r
 
-def ask_approval(kind, project, detail, timeout=120):
+def ask_approval(kind, project, detail, timeout=120, **extra):
     """ask the human for approval: a dialog in the /dev/raid app, or `devraid approvals` on a machine without the app.
-    Nobody answering = denied."""
+    Nobody answering = denied. extra (tool, args, who) is stored with the request for the cards that show it."""
     rid = uuid.uuid4().hex[:10]
     f = REQDIR / f"{rid}.json"
-    f.write_text(json.dumps({"id": rid, "kind": kind, "project": project, "detail": detail,
-                             "status": "pending", "ts": time.time()}))
+    f.write_text(json.dumps({**extra, "id": rid, "kind": kind, "project": project, "detail": detail,
+                             "status": "pending", "ts": time.time(), "timeout": timeout}))
     t0 = time.time()
     while time.time() - t0 < timeout:
         try: st = json.loads(f.read_text()).get("status")

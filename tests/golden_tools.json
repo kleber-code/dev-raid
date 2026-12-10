@@ -1147,5 +1147,42 @@
     "action"
    ]
   }
+ },
+ {
+  "name": "approvals_pending",
+  "description": "Approvals waiting for Kleber for calendar_create / whatsapp_send: id, tool, args, who, expires_in (s). Show each as an approval card",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "approval_decide",
+  "description": "Answer one pending calendar_create / whatsapp_send approval with Kleber's choice (approve true/false). Only those requests; never secrets, shells or deploys",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    },
+    "id": {
+     "type": "string"
+    },
+    "approve": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "approve"
+   ]
+  }
  }
 ]
