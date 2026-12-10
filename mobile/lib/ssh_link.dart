@@ -130,7 +130,7 @@ class SshLink {
   }
 
   Future<SshReply> _rpc(String path, Map<String, dynamic>? body) async {
-    final s = await (await client()).execute('$_env exec "\$HOME/.local/bin/raidpoint" rpc');
+    final s = await (await client()).execute('$_env exec "\$HOME/.local/bin/devraid" rpc');
     final out = s.stdout.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
     s.stderr.drain<void>();
     s.stdin.add(Uint8List.fromList(utf8.encode(jsonEncode({'path': path, 'body': body}))));
