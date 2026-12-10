@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Luna auto-deploy (off by default):** `devraid luna-deploy status|now|enable|disable` on the root node. It deploys a new
+  `suna-v2` main commit only with green GitHub checks, runs the tests in the new image, keeps the container's settings,
+  and goes back to the old container by itself when the new one is not healthy.
 - **Live progress for @root / @home:** while a super session runs, its node sends what is new about every 30 s (from the
   Claude transcript, or the screen for other models) to `#_root` / `#_home`: what it says and the tools it runs, never
   tool output, secrets masked, shown dimmed. After 5 quiet minutes it says it is still working. Update the server and
