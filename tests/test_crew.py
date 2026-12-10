@@ -1,7 +1,7 @@
 """The crew: model chains with the rail of locks, how each link starts, the permanent leader (respawned and resumed), a
 quota limit on screen -> lock + handover, workers, and `think` falling through locked providers. Private tmux + temp data;
 the agents are harmless shell commands (cmd: links)."""
-import os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
+import re, os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
 import json, os, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
@@ -512,6 +512,54 @@ class Crew(unittest.TestCase):
         self.assertEqual([x["name"] for x in a["workers"]], [w["name"]])
         ov = {r["project"]: r for r in crew.overview()}
         self.assertEqual(ov["demo"]["workers"], 1); self.assertGreater(ov["demo"]["last_ts"], 0)
+
+    def test_super_progress_offset_cap_heartbeat(self):
+        base = self.tmp / "claude"; os.environ["CLAUDE_CONFIG_DIR"] = str(base)
+        self.addCleanup(os.environ.pop, "CLAUDE_CONFIG_DIR", None)
+        folder = os.path.realpath(self.dir); d = base / "projects" / re.sub(r"[^A-Za-z0-9]", "-", folder); d.mkdir(parents=True)
+        say = lambda *c: json.dumps({"type": "assistant", "message": {"content": list(c)}}) + "\n"
+        log = d / "a.jsonl"
+        log.write_text(say({"type": "text", "text": "Checking the disk."},
+                           {"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": "df -h"}})
+                       + json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "OUTPUT"}]}}) + "\n")
+        st = {"id": "x", "folder": folder, "link": "claude:opus", "session": "none", "started": 1000.0}
+        sent = []; rpc = lambda path, body: sent.append(body["lines"])
+        def down(path, body): raise RuntimeError("no network")
+        with self.assertRaises(RuntimeError): crew.node_progress(st, "n", down, now=1010)
+        self.assertNotIn("offsets", st)                                          # nothing moved: it is sent again
+        crew.node_progress(st, "n", rpc, now=1020)
+        self.assertEqual(sent, [["Checking the disk.", "▸ $ df -h"]])              # never the tool's output
+        crew.node_progress(st, "n", rpc, now=1030); crew.node_progress(st, "n", rpc, now=1100)
+        self.assertEqual(len(sent), 1)                                           # nothing new: nothing sent
+        crew.node_progress(st, "n", rpc, now=1330)
+        self.assertEqual(sent[-1], ["still working (no new output for 5 min)"])
+        crew.node_progress(st, "n", rpc, now=1400); self.assertEqual(len(sent), 2)       # at most one every 5 min
+        crew.node_progress(st, "n", rpc, now=1640); self.assertIn("10 min", sent[-1][0])
+        with open(log, "a") as f: f.write(say({"type": "text", "text": "\n".join(f"line {i}" for i in range(40))}) + '{"partial')
+        crew.node_progress(st, "n", rpc, now=1700)
+        self.assertEqual((len(sent[-1]), sent[-1][0], sent[-1][-1]), (15, "… 26 more", "line 39"))
+        big = crew.cap_progress(["y" * 900] * 10)
+        self.assertLessEqual(len("\n".join(big)), crew.PROGRESS_CHARS); self.assertTrue(big[0].endswith("more"))
+
+    def test_super_progress_endpoint(self):
+        from raidpoint import mobile
+        raid = mobile.Raid(core); call = lambda **body: mobile.handle(raid, {"path": "/raid/crew/progress", "body": body})
+        names, get = core.secret_names, core.secret_get
+        self.addCleanup(lambda: (setattr(core, "secret_names", names), setattr(core, "secret_get", get)))
+        core.secret_names = lambda p: ["TOKEN"] if p == "demo" else []; core.secret_get = lambda p, n: "hunter2-very-secret"
+        rid = crew.request_super("root", "look", by=core.HUMAN, allowed=True)["request"]
+        self.assertEqual(call(id=rid, node="vps", lines=["a"])[0], 400)                      # not claimed yet
+        crew.claim_privilege("vps", ("root",))
+        self.assertEqual(call(id=rid, node="other", lines=["a"])[0], 400)                    # another node
+        self.assertEqual(call(id=rid, node="vps", lines="a")[0], 400)
+        code, _ = call(id=rid, node="vps", lines=["key hunter2-very-secret", "$ curl hunter2-ve…"])
+        self.assertEqual(code, 200)
+        m = core.team_read("_root")[-1]
+        self.assertEqual((m["kind"], m["from"], m["to"]), ("progress", "@root", "all"))
+        self.assertEqual(m["text"], "key «secret»\n$ curl «secret»…")
+        self.assertEqual(crew.feed("_root")[-1]["type"], "progress")
+        crew.report_privilege(rid, "done", node="vps")
+        self.assertEqual(call(id=rid, node="vps", lines=["late"])[0], 400)                   # the session is over
 
     def test_super_agents_root_and_home(self):
         from raidpoint import mobile
