@@ -22,6 +22,7 @@
   devraid node run [--hub <ssh alias>] [--once] | report <id> <text> | service install --hub <alias>
                                  the PC node: privileged workers for the hub's leaders, only after /allow
   devraid luna-deploy status | now [--retry] | enable [--repo <path>] [--user <name>] | disable
+  devraid root-deploy status | now <name> | enable <name> | disable <name>      (root node; satela; off by default)
                                  root node only: deploy Luna (suna-v2 main with green checks), roll back if unhealthy
   devraid crew status | say @alias <msg> | alias <alias> <project> | inbox|sleep @alias | on|off|up <project> | watch | lock|unlock <provider>
                                  the crew: permanent leaders per project, workers, model chains and the rail of locks
@@ -558,6 +559,10 @@ def cmd_node(a):
                 from raidpoint import luna_deploy                      # off unless [luna_deploy] enabled, root node only
                 luna_deploy.node_hook(hub, wait="--once" in a)
             except Exception as e: print(time.strftime("%H:%M:%S"), "luna-deploy:", e, flush=True)
+            try:
+                from raidpoint import root_deploy                      # off unless [root_deploy.<name>] enabled, root only
+                root_deploy.node_hook(hub, wait="--once" in a)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "root-deploy:", e, flush=True)
             if "--once" in a: return
             time.sleep(15)
     print(__doc__)
@@ -1133,6 +1138,9 @@ def main():
     elif c == "luna-deploy":
         from raidpoint import luna_deploy
         sys.exit(luna_deploy.cli(a[1:]))
+    elif c == "root-deploy":
+        from raidpoint import root_deploy
+        sys.exit(root_deploy.cli(a[1:]))
     elif c == "crew":
         try: cmd_crew(a[1:])
         except KeyboardInterrupt: pass

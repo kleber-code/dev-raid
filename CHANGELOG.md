@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Root deploy runner (off by default):** `devraid root-deploy status|now|enable|disable <name>` on the root node, first
+  job `satela`. A new `main` commit with green GitHub checks runs the app's own deploy script; a commit that adds a
+  database migration waits for Kleber. Kleber and the project's leader get the result. Update the server and the node.
 - **PR inbox:** `devraid prs` lists the open pull requests of every crew project with risk, CI and review; `devraid pr
   <project> <number> approve|fix|reject` decides. Also `/api/prs`, `/api/pr-action`, `/raid/prs`, `/raid/pr-action` and
   the tools `pr_inbox` / `pr_action`. Luna may approve only low-risk PRs, and her approval never deploys. A project says
