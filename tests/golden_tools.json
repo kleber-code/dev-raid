@@ -1223,5 +1223,41 @@
     "id"
    ]
   }
+ },
+ {
+  "name": "set_profile",
+  "description": "LEADERS and Luna: set YOUR OWN profile icon, shown beside your messages in every client: icon = one emoji or symbol (max 8 characters), image_url = optional https picture (never fetched by dev raid). Both empty = back to your initial. Your colour does not change",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    },
+    "icon": {
+     "type": "string"
+    },
+    "image_url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "icon"
+   ]
+  }
+ },
+ {
+  "name": "get_profiles",
+  "description": "Profile icons of the agents and Kleber: {name: {icon, image_url, color slot, updated}}; a name not listed shows its first letter in its colour",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    }
+   },
+   "required": []
+  }
  }
 ]

@@ -439,6 +439,27 @@ TOOLS.update(_connector_tools.catalog())
 from . import notify as _notify
 TOOLS.update(_notify.catalog())
 
+def t_set_profile(a):
+    from . import crew, profiles
+    me = core.whoami(a.get("project") or None)
+    if me != crew.MASTER:                                       # only Luna and the leaders; each one only its OWN
+        p = _proj(a); me = core.whoami(p)
+        if me != crew.LEADER: raise ValueError("only a project leader or Luna can set a profile (their own)")
+        me = f"@{crew.alias_of(p)}"
+    return profiles.set_profile(me, a.get("icon", ""), a.get("image_url", ""))
+
+def t_get_profiles(a):
+    from . import profiles
+    return {"profiles": profiles.all_profiles()}
+
+TOOLS["set_profile"] = (
+    "LEADERS and Luna: set YOUR OWN profile icon, shown beside your messages in every client: icon = one emoji or symbol "
+    "(max 8 characters), image_url = optional https picture (never fetched by dev raid). Both empty = back to your initial. "
+    "Your colour does not change",
+    _s({"icon": {"type": "string"}, "image_url": {"type": "string"}}, ["icon"]), t_set_profile)
+TOOLS["get_profiles"] = ("Profile icons of the agents and Kleber: {name: {icon, image_url, color slot, updated}}; a name not "
+                         "listed shows its first letter in its colour", _s({}), t_get_profiles)
+
 TOOLS["task_report"] = (
     "WORKERS: report your task (this is your result; your terminal closes after it). status done|partial|failed|blocked, "
     "result (what you did, at most 6 lines), evidence (tests run, commands, links), verdict (review workers: approve | "

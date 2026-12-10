@@ -5,6 +5,7 @@
   import { tick } from "svelte";
   import { S, isProject, label, projectOf, select, openDiff, openCompare } from "./store.svelte.js";
   import { parts } from "./mentions.js";
+  import Avatar from "./Avatar.svelte";
 
   let box = $state(), atBottom = $state(true), expanded = $state({}), newBelow = $state(false);
   const CLAMP = 600;
@@ -161,8 +162,9 @@
         {@const toOne = c.to && c.to !== "all" && c.to !== "you"}
         <article class="card c-{c.color || 'system'} t-{c.type} k-{display(c).kind}" class:question={display(c).highlight === "question"} class:mine class:cont={r.cont} title={mine ? hm(c.ts) : undefined}>
           {#if mine}<span class="sr-only">you, {hm(c.ts)}</span>{/if}
-          {#if !r.cont && (!mine || toOne || typeLabel[c.type] || statusOf(c))}
+          {#if !r.cont}
             <header class="card-head">
+              {#if c.icon}<Avatar icon={c.icon} url={c.image_url} />{/if}
               {#if !mine}<span class="who">{c.from}</span>{/if}
               {@render via(c)}
               {#if toOne}<span class="to">→ {c.to}</span>{/if}

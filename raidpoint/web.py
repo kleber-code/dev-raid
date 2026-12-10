@@ -26,7 +26,7 @@ KEYS = {"enter": "Enter", "esc": "Escape", "up": "Up", "down": "Down", "left": "
 MAX_TEXT = 4000
 MAX_BODY = 64_000
 MAX_UPLOAD = 8 * 1024 * 1024                     # bytes of the image itself (the JSON carries it as base64)
-CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; "
+CSP = ("default-src 'self'; img-src 'self' data: blob: https:; style-src 'self'; script-src 'self'; connect-src 'self'; "
        "manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 # the live terminal is its own page in a frame of the app: xterm.js writes inline styles (cell metrics, 24-bit colors),
 # so only that page allows them; the app, where every agent message is shown, keeps the strict policy
@@ -625,6 +625,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/prs":
                 from . import prs
                 return self._send(200, prs.fetch())
+            if path == "/api/profiles":
+                from . import profiles
+                return self._send(200, {"profiles": profiles.all_profiles()})
             if path in ("/api/overview", "/api/feed", "/api/activity"):              # the crew view model (same as the TUI)
                 from . import crew
                 if path == "/api/overview": return self._send(200, {"projects": _with_live(crew.overview()), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
