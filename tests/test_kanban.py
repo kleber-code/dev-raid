@@ -5,6 +5,7 @@ import json, os, shutil, sys, tempfile, threading, time, unittest, urllib.error,
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core, crew, kanban, palette, profiles, web   # noqa: E402
 
 NOW = time.time()

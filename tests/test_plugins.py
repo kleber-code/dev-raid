@@ -3,10 +3,9 @@ import json, os, shutil, subprocess, sys, tempfile, textwrap, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("RAIDPOINT_HOME", tempfile.mkdtemp(prefix="devraid-test-"))   # core reads it once, at import
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core, plugins                 # noqa: E402
-HOME = str(core.HOME)                               # whatever home core actually adopted (shared across test modules)
 
 # an MCP server whose behaviour tests can steer: tools "echo" (read-only), "write", "env", "evil"
 FIXTURE = textwrap.dedent('''
@@ -30,24 +29,24 @@ FIXTURE = textwrap.dedent('''
 ''')
 
 def make(name, extra="", command=None, body=FIXTURE):
-    d = Path(HOME, "plugins", name); d.mkdir(parents=True, exist_ok=True)
+    d = Path(core.HOME, "plugins", name); d.mkdir(parents=True, exist_ok=True)
     (d / "server.py").write_text(body)
     (d / "plugin.toml").write_text(f'name = "{name}"\nversion = "1.0"\ncommand = {json.dumps(command or [sys.executable, "./server.py"])}\n{extra}')
     return d
 
 def reset():
-    shutil.rmtree(Path(HOME, "plugins"), ignore_errors=True); Path(HOME, "plugins.json").unlink(missing_ok=True)
+    shutil.rmtree(Path(core.HOME, "plugins"), ignore_errors=True); Path(core.HOME, "plugins.json").unlink(missing_ok=True)
 
 class Base(unittest.TestCase):
     def setUp(self): reset(); self.addCleanup(reset)
 
 class ManifestAndState(Base):
     def test_rejects_bad_manifests(self):
-        make("good"); (Path(HOME, "plugins", "good", "plugin.toml")).write_text('name = "other"\ncommand = ["x"]\n')
+        make("good"); (Path(core.HOME, "plugins", "good", "plugin.toml")).write_text('name = "other"\ncommand = ["x"]\n')
         with self.assertRaisesRegex(plugins.PluginError, "must match"): plugins.read_manifest("good")
-        (Path(HOME, "plugins", "good", "plugin.toml")).write_text('name = "good"\n')
+        (Path(core.HOME, "plugins", "good", "plugin.toml")).write_text('name = "good"\n')
         with self.assertRaisesRegex(plugins.PluginError, "command"): plugins.read_manifest("good")
-        (Path(HOME, "plugins", "good", "plugin.toml")).write_text('name = "good"\ncommand = ["x"]\nenv_passthrough = ["lower"]\n')
+        (Path(core.HOME, "plugins", "good", "plugin.toml")).write_text('name = "good"\ncommand = ["x"]\nenv_passthrough = ["lower"]\n')
         with self.assertRaisesRegex(plugins.PluginError, "env_passthrough"): plugins.read_manifest("good")
         for bad in ("../x", "Bad", "a b", ""):
             with self.assertRaises(plugins.PluginError): plugins.read_manifest(bad)
@@ -111,7 +110,7 @@ class McpEndToEnd(Base):
         make("p"); plugins.enable("p")
         proc = subprocess.Popen([sys.executable, str(ROOT / "bin" / "raidpoint"), "mcp"], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                env={**os.environ, "RAIDPOINT_HOME": HOME})
+                                env={**os.environ, "RAIDPOINT_HOME": str(core.HOME)})
         def rpc(i, method, params=None):
             proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params or {}}) + "\n"); proc.stdin.flush()
             return json.loads(proc.stdout.readline())["result"]
@@ -125,7 +124,7 @@ class McpEndToEnd(Base):
 
 class ExamplePlugin(Base):
     def test_shipped_example_works(self):
-        shutil.copytree(ROOT / "examples" / "plugins" / "hello", Path(HOME, "plugins", "hello"))
+        shutil.copytree(ROOT / "examples" / "plugins" / "hello", Path(core.HOME, "plugins", "hello"))
         plugins.enable("hello"); h = plugins.Host(); h.load(); self.addCleanup(h.close)
         self.assertEqual(set(h.index), {"hello__echo", "hello__note"})
         self.assertIn("echo: hi", h.call("hello__echo", {"text": "hi"})["content"][0]["text"])

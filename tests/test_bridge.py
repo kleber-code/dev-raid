@@ -3,8 +3,8 @@ import json, os, socket, subprocess, sys, tempfile, threading, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ["RAIDPOINT_HOME"] = tempfile.mkdtemp(prefix="devraid-bridge-")
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import bridge, core
 
 class Bridge(unittest.TestCase):

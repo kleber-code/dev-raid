@@ -5,6 +5,7 @@ import sys, tempfile, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core, crew   # noqa: E402
 
 RESULT = """RESULT done

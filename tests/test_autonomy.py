@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_crew                                    # noqa: E402  (its setUp: private tmux socket, temp data)
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import autonomy, core, crew          # noqa: E402
 
 NOON = time.mktime(time.strptime("2026-12-09 12:00", "%Y-%m-%d %H:%M"))

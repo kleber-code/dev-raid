@@ -2,8 +2,8 @@
 import os, sys, tempfile, unittest
 from pathlib import Path
 
-os.environ.setdefault("RAIDPOINT_HOME", tempfile.mkdtemp(prefix="devraid-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core   # noqa: E402
 
 class Announce(unittest.TestCase):

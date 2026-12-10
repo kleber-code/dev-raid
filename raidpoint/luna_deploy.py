@@ -18,12 +18,13 @@ DEFAULTS = {"enabled": False, "repo": "", "branch": "main", "check_every": 300, 
             # in a throwaway container of the new image
             "test_cmd": "pip install --user -q pytest pytest-asyncio && python -m pytest -q -p no:cacheprovider"}
 HEALTH_TRIES, HEALTH_WAIT_S = 30, 2
+HEAVY_LOCK = "/tmp/devraid-heavy.lock"      # same file as `devraid heavy`
 
 
 @contextmanager
 def _heavy_lock():
     """the same machine-wide queue as `devraid heavy`: a Luna build never runs next to an agent's gradle/next build"""
-    lp = "/tmp/devraid-heavy.lock"
+    lp = HEAVY_LOCK
     try:
         f = open(lp, "a")
         try: os.chmod(lp, 0o666)

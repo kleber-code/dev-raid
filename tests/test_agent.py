@@ -4,10 +4,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ["RAIDPOINT_HOME"] = tempfile.mkdtemp(prefix="devraid-agent-test-")
 os.environ["OPENROUTER_API_KEY"] = "sk-or-test-key-123456"
-os.environ["RAIDPOINT_SECRETS"] = "file"          # never touch the real keyring
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import agent, core, llm   # noqa: E402
 
 

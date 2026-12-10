@@ -1,5 +1,7 @@
 import sys, os, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core
 
 S = "api\t3\t1\t1000\t1990\nold\t1\t0\t900\t100\nwork\t2\t0\t950\t1995\n"
