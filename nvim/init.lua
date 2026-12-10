@@ -302,15 +302,34 @@ local function load_feed(id)
 end
 
 -- ---------------------------------------------------------------- the agent terminal of a project (its crew session)
+-- the main window may be gone (a :q in it, a plugin): put a new one to the right of the list instead of erroring
+local function ensure_main()
+  if S.main_win and vim.api.nvim_win_is_valid(S.main_win) then return S.main_win end
+  if S.in_win and vim.api.nvim_win_is_valid(S.in_win) then pcall(vim.api.nvim_win_close, S.in_win, true) end   -- reopened below the new main
+  S.in_win = nil
+  if S.side_win and vim.api.nvim_win_is_valid(S.side_win) then
+    vim.api.nvim_set_current_win(S.side_win); vim.cmd("rightbelow vnew")
+    S.main_win = vim.api.nvim_get_current_win(); vim.api.nvim_win_set_width(S.side_win, 26)
+  else
+    vim.cmd("silent! only"); S.main_win = vim.api.nvim_get_current_win()
+  end
+  S.in_win = (S.in_win and vim.api.nvim_win_is_valid(S.in_win)) and S.in_win or nil
+  return S.main_win
+end
+
 local function term_buf(c)
   local b = S.term[c.id]
   if b and vim.api.nvim_buf_is_valid(b) then return b end
-  b = vim.api.nvim_create_buf(false, false); S.term[c.id] = b
-  if not (S.main_win and vim.api.nvim_win_is_valid(S.main_win)) then return b end
-  vim.api.nvim_win_set_buf(S.main_win, b)
+  local w = ensure_main()
+  b = vim.api.nvim_create_buf(false, false)
+  vim.api.nvim_win_set_buf(w, b)
   local cmd = { "env", "-u", "TMUX", "tmux", "-L", SOCKET, "new-session", "-A", "-s", c.session, "-c", c.dir or "~" }
-  if vim.fn.has("nvim-0.11") == 1 then vim.fn.jobstart(cmd, { term = true }) else vim.fn.termopen(cmd) end
-  vim.bo[b].bufhidden = "hide"
+  -- the terminal starts in the CURRENT buffer: run it inside the main window, whatever window has the focus (a click on
+  -- the left list used to start it in the list -> "requires unmodified buffer")
+  vim.api.nvim_win_call(w, function()
+    if vim.fn.has("nvim-0.11") == 1 then vim.fn.jobstart(cmd, { term = true }) else vim.fn.termopen(cmd) end
+  end)
+  vim.bo[b].bufhidden = "hide"; S.term[c.id] = b
   return b
 end
 
@@ -480,21 +499,6 @@ end)
 
 -- ---------------------------------------------------------------- opening channels
 local function statusline() vim.cmd("redrawstatus") end
-
--- the main window may be gone (a :q in it, a plugin): put a new one to the right of the list instead of erroring
-local function ensure_main()
-  if S.main_win and vim.api.nvim_win_is_valid(S.main_win) then return S.main_win end
-  if S.in_win and vim.api.nvim_win_is_valid(S.in_win) then pcall(vim.api.nvim_win_close, S.in_win, true) end   -- reopened below the new main
-  S.in_win = nil
-  if S.side_win and vim.api.nvim_win_is_valid(S.side_win) then
-    vim.api.nvim_set_current_win(S.side_win); vim.cmd("rightbelow vnew")
-    S.main_win = vim.api.nvim_get_current_win(); vim.api.nvim_win_set_width(S.side_win, 26)
-  else
-    vim.cmd("silent! only"); S.main_win = vim.api.nvim_get_current_win()
-  end
-  S.in_win = (S.in_win and vim.api.nvim_win_is_valid(S.in_win)) and S.in_win or nil
-  return S.main_win
-end
 
 local function open(id, view)
   ensure_main()
