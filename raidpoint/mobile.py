@@ -222,6 +222,10 @@ def handle(raid, req):
             from raidpoint import luna_deploy
             luna_deploy.announce(raid.core, str(b.get("projeto", "")), str(b.get("text", ""))[:1000])
             return 200, {"ok": True}
+        if url.path == "/raid/node/deploy-report":       # deploys genéricos do nó root: canal, Kleber e o líder
+            from raidpoint import root_deploy
+            root_deploy.announce(raid.core, str(b.get("projeto", "")), str(b.get("text", ""))[:1000], b.get("wake") is True)
+            return 200, {"ok": True}
         if url.path == "/raid/tasks":                    # quadro de tarefas: GET lista, com body.text enfileira uma
             proj = str(b.get("projeto") or q.get("projeto", ""))
             if proj not in raid.core.load_projects():
