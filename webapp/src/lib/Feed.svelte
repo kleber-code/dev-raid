@@ -4,7 +4,7 @@
   // parsed by crew.parse_message. Every text is inserted as text (links are made only from http(s) URLs).
   import { tick } from "svelte";
   import { S, isProject, label, projectOf, select, openDiff, openCompare } from "./store.svelte.js";
-  import { parts } from "./mentions.js";
+  import { parts, recipients } from "./mentions.js";
   import Avatar from "./Avatar.svelte";
 
   let box = $state(), atBottom = $state(true), expanded = $state({}), newBelow = $state(false);
@@ -71,7 +71,7 @@
     : S.channel === "_deploy" ? "Deploys of every app show up here." : `Write to @${label(S.channel)} below: a plain message wakes the leader.`);
 </script>
 
-{#snippet linked(text)}{#each parts(text) as p}{#if p.url}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.t}</a>{:else if p.all}<mark class="at-all">{p.t}</mark>{:else}{p.t}{/if}{/each}{/snippet}
+{#snippet linked(text)}{#each parts(text) as p}{#if p.url}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.t}</a>{:else if p.all}<mark class="at-all">{p.t}</mark>{:else if p.mention}<mark class="mention">{p.t}</mark>{:else}{p.t}{/if}{/each}{/snippet}
 
 <!-- a line mirrored to #main: the project it was said in; a click opens that channel -->
 {#snippet via(c)}
@@ -159,7 +159,7 @@
         {@const c = r.c}
         {@const rv = reviewOf(c)}
         {@const mine = c.from === "you"}
-        {@const toOne = c.to && c.to !== "all" && c.to !== "you"}
+        {@const rc = recipients(c.to, mine)}
         <article class="card c-{c.color || 'system'} t-{c.type} k-{display(c).kind}" class:question={display(c).highlight === "question"} class:mine class:cont={r.cont} title={mine ? hm(c.ts) : undefined}>
           {#if mine}<span class="sr-only">you, {hm(c.ts)}</span>{/if}
           {#if !r.cont}
@@ -167,11 +167,13 @@
               {#if c.icon}<Avatar icon={c.icon} url={c.image_url} />{/if}
               {#if !mine}<span class="who">{c.from}</span>{/if}
               {@render via(c)}
-              {#if toOne}<span class="to">→ {c.to}</span>{/if}
+              {#if rc.length}<span class="rcpt" aria-label="to {rc.join(', ')}">{#each rc as x}<span class="rcpt-chip">{x}</span>{/each}</span>{/if}
               {#if typeLabel[c.type]}<span class="tag">{typeLabel[c.type]}{#if c.task} {c.task}{/if}</span>{/if}
               {#if statusOf(c)}<span class="badge status {statusClass(statusOf(c))}">{statusOf(c)}</span>{/if}
               {#if !mine}<time>{hm(c.ts)}</time>{/if}
             </header>
+          {:else if rc.length}
+            <span class="rcpt" aria-label="to {rc.join(', ')}">{#each rc as x}<span class="rcpt-chip">{x}</span>{/each}</span>
           {/if}
           {@render body(c)}
           {#if rv}
