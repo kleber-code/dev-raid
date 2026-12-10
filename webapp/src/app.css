@@ -174,6 +174,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 5px; border: 1px solid
   font-size: 13px; color: var(--text-3); }
 .sys-text { flex: 1; overflow-wrap: anywhere; }
 .sys-line time { font-size: 11.5px; }
+.sys-line.progress .sys-text { white-space: pre-wrap; }
 .new-below { position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); z-index: 5; padding: 6px 14px; border: 0;
   border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-weight: 700; font-size: 13px; box-shadow: var(--shadow); }
 

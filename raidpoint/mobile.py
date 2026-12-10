@@ -203,6 +203,9 @@ def handle(raid, req):
         if url.path == "/raid/crew/messages":            # mensagens para uma sessão de super agente em andamento
             from raidpoint import crew
             return 200, {"ok": True, "mensagens": crew.super_messages(str(b.get("id", "")))}
+        if url.path == "/raid/crew/progress":            # linhas ao vivo de uma sessão de super agente
+            from raidpoint import crew
+            return 200, crew.super_progress(str(b.get("id", "")), str(b.get("node", "")), b.get("lines"))
         if url.path == "/raid/crew/report":              # o nó do PC devolve o fim do worker privilegiado
             from raidpoint import crew
             return 200, crew.report_privilege(str(b.get("id", "")), str(b.get("text", "")), str(b.get("status") or "completed"),

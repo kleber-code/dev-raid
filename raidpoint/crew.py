@@ -14,7 +14,7 @@ resets (the "rail of locks") and the next link is used:
 
 Override them in config.toml [crew] (leader / worker / thinker = ["provider:model", ...]); [crew] yolo = true starts the
 agents without permission prompts. Locks live in data/locks.json; the roster in data/crew.json. Stdlib only."""
-import json, os, re, shlex, shutil, subprocess, sys, time, uuid
+import difflib, json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 from . import core
 
@@ -915,7 +915,7 @@ def _nick(project, frm):
 
 def feed(channel, since=0.0, limit=300):
     """the conversation of a project (or #main/#deploy) as typed cards, oldest first:
-    {type: msg|reply|result|task|deploy|system|privilege|think, from, ts, text, status, id}"""
+    {type: msg|reply|result|task|deploy|system|privilege|think|progress, from, ts, text, status, id}"""
     out = []
     for m in core.team_read(channel, since=since, limit=limit):
         kind, text = m.get("kind", "msg"), m.get("text", "")
@@ -931,7 +931,7 @@ def feed(channel, since=0.0, limit=300):
             card["type"] = "deploy"
             card["status"] = "failed" if "FAILED" in text else ("live" if "live" in text else ("building" if "building" in text else "info"))
         elif kind in ("privilege", "think"): card["type"] = kind
-        elif kind == "reply": card["type"] = "reply"
+        elif kind in ("reply", "progress"): card["type"] = kind
         else: card["type"] = "msg"
         out.append(card)
     return out
@@ -1292,6 +1292,104 @@ def report_privilege(rid, text, status="completed", node=""):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- live progress of a super session (node -> hub channel)
+PROGRESS_EVERY_S = 30            # the node sends what is new about this often
+PROGRESS_QUIET_S = 300           # nothing new: one "still working" line at most this often
+PROGRESS_LINES = 15
+PROGRESS_CHARS = 3000
+PROGRESS_LINE = 500
+
+def _all_secrets():
+    """every secret value this machine's keyring holds, to mask them out of progress lines"""
+    vals = []
+    for p in [*core.load_projects(), GENERAL]:
+        try: vals += [core.secret_get(p, n) or "" for n in core.secret_names(p)]
+        except Exception: pass
+    return vals
+
+def mask_progress(text, values):
+    """core.redact, plus the start of a secret left at the end of a line that was shortened ("…")"""
+    out = []
+    for l in core.redact(text, values).split("\n"):
+        if l.endswith("…"):
+            body = l[:-1]
+            n = max((n for v in values if v for n in range(6, min(len(v), len(body) + 1)) if body.endswith(v[:n])), default=0)
+            if n: l = body[:-n] + "«secret»…"
+        out.append(l)
+    return "\n".join(out)
+
+def cap_progress(lines, max_lines=PROGRESS_LINES, max_chars=PROGRESS_CHARS):
+    """one batch: the newest lines that fit; what was cut is said in a first "… N more" line"""
+    lines = [l if len(l) <= PROGRESS_LINE else l[:PROGRESS_LINE - 1] + "…" for l in (str(x).rstrip() for x in lines) if l]
+    if len(lines) <= max_lines and sum(len(l) + 1 for l in lines) <= max_chars: return lines
+    kept, size = [], 20                                           # room for the "… N more" line
+    for l in reversed(lines):
+        if len(kept) >= max_lines - 1 or size + len(l) + 1 > max_chars: break
+        kept.append(l); size += len(l) + 1
+    return [f"… {len(lines) - len(kept)} more"] + kept[::-1]
+
+def super_progress(rid, node, lines):
+    """the node of a running super session says what is new: masked, on its channel, as kind="progress" (nobody is woken)"""
+    r = next((i for i in privileges() if i["id"] == rid), None)
+    if not r or r.get("kind") != "super" or r["status"] != "running": raise ValueError("no running super session with that id")
+    if r.get("node", "") != node: raise ValueError("that session runs on another node")
+    if not isinstance(lines, list): raise ValueError("lines must be a list")
+    batch = cap_progress(mask_progress("\n".join(str(l) for l in lines[:200]), _all_secrets()).split("\n"))
+    if batch: core.team_post(super_channel(r["target"]), f"@{r['target']}", "all", "\n".join(batch), kind="progress")
+    return {"ok": True, "linhas": len(batch)}
+
+def _progress_transcript(st):
+    """new lines of the session's Claude transcript(s) since the byte offsets in st -> (lines, offsets, found)"""
+    from . import live
+    folder = os.path.realpath(st.get("folder") or "")
+    base = live.projects_root() / re.sub(r"[^A-Za-z0-9]", "-", folder)
+    files = sorted((f for f in base.glob("*.jsonl") if f.is_file()), key=lambda f: f.stat().st_mtime)
+    offsets, out = dict(st.get("offsets") or {}), []
+    for path in files:
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            start = offsets.get(path.name, 0)
+            if start > size: start = 0
+            end = min(size, start + live.CHUNK_BYTES)
+            rows, off = live._lines(f, start, end)
+            if not rows and end - start >= live.CHUNK_BYTES: off = live._skip_line(f, start, size)
+        offsets[path.name] = off
+        for pos, raw in rows:
+            try: e = json.loads(raw)
+            except ValueError: continue
+            for x in live.entry_events(e, pos, folder):          # what it says and does; never tool output
+                if x["kind"] == "text": out += x["text"].splitlines()
+                elif x["kind"] in ("tool", "diff"): out.append("▸ " + x["summary"])
+                elif x["kind"] == "question": out += ("? " + x["text"]).splitlines()
+    return [l for l in out if l.strip()], offsets, bool(files)
+
+def _progress_pane(st):
+    """no transcript (not Claude): the lines of the screen that were not there last time -> (lines, screen)"""
+    r = core.tmux_local("capture-pane", "-p", "-J", "-S", "-300", "-t", f"={st['session']}:")
+    cur = [l for l in clean_screen(r.stdout or "").splitlines() if l.strip()]
+    key = lambda l: re.sub(r"\d+", "0", l)                       # a ticking timer is not news
+    sm = difflib.SequenceMatcher(a=[key(l) for l in st.get("pane") or []], b=[key(l) for l in cur], autojunk=False)
+    return [cur[j] for tag, _, _, j1, j2 in sm.get_opcodes() if tag in ("insert", "replace") for j in range(j1, j2)], cur
+
+def node_progress(st, node, rpc, now=None):
+    """send what is new of one super session (state kept in st). st only moves forward when the hub took the batch, so a
+    network error is simply retried on the next tick."""
+    now = time.time() if now is None else now
+    if now - st.get("progress_at", 0) < PROGRESS_EVERY_S: return
+    upd = {}
+    lines, offsets, found = _progress_transcript(st)
+    if found: upd["offsets"] = offsets
+    elif not str(st.get("link", "")).startswith("claude:") or now - st.get("started", now) > 120:
+        lines, upd["pane"] = _progress_pane(st)
+    if lines:
+        batch = cap_progress(mask_progress("\n".join(lines), _all_secrets()).split("\n")); upd["last_new"] = now
+    else:
+        quiet = now - st.get("last_new", st.get("started", now)); batch = []
+        if quiet >= PROGRESS_QUIET_S and now - st.get("beat_at", 0) >= PROGRESS_QUIET_S:
+            batch = [f"still working (no new output for {int(quiet // 60)} min)"]; upd["beat_at"] = now
+    if batch: rpc("/raid/crew/progress", {"id": st["id"], "node": node, "lines": batch})
+    st.update(upd); st["progress_at"] = now
+
 # ---------------------------------------------------------------- the PC node: lends privileged workers to the hub
 NODE_DIR = core.DATA / "node"
 
@@ -1432,6 +1530,8 @@ def node_tick(hub, rpc=None):
             for m in rpc("/raid/crew/messages", {"id": rid}).get("mensagens", []):
                 core.tmux_local("send-keys", "-t", f"={st['session']}:", "-l", "--", " ".join(f"[{m['from']}] {m['text']}".split()))
                 time.sleep(0.25); core.tmux_local("send-keys", "-t", f"={st['session']}:", "Enter")
+            try: node_progress(st, name, rpc)                                                    # live lines on its channel
+            except Exception as e: did.append(f"{rid}: progress not sent ({e})")                 # never ends the session
         if rep.exists():
             r = json.loads(rep.read_text())
             rpc("/raid/crew/report", {"id": rid, "text": r["text"] + (_audit(st) if sup else ""), "status": r["status"], "node": name})
