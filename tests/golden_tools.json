@@ -1047,5 +1047,19 @@
    "type": "object"
   },
   "name": "whatsapp_send"
+ },
+ {
+  "name": "connectors_status",
+  "description": "Connectors (google, github, proton-mail, proton-pass, whatsapp): logged in or not, account, detail and the login command. Read-only, never returns tokens",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "string",
+     "description": "/dev/raid project name (optional if the cwd is inside one)"
+    }
+   },
+   "required": []
+  }
  }
 ]

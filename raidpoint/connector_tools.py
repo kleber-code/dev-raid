@@ -386,11 +386,18 @@ def _tool(fn):
     return run
 
 
+def t_connectors_status(a):
+    """every connector: ok, account, detail and the command that logs it in (read-only, fast: checked in parallel)"""
+    return {"connectors": [{**c, "login": f"devraid connect login {c['name']}"} for c in connectors.overview()]}
+
+
 def catalog():
     from .tools import _s
     s, n = {"type": "string"}, {"type": "integer"}
     mail = {"to": s, "subject": s, "body": s, "reply_to_id": s}
     return {
+        "connectors_status": ("Connectors (google, github, proton-mail, proton-pass, whatsapp): logged in or not, account, "
+                              "detail and the login command. Read-only, never returns tokens", _s({}), t_connectors_status),
         "calendar_list": ("Google Calendar: events of the next days (default 7)",
                           _s({"days": n, "calendar": s}), _tool(t_calendar_list)),
         "calendar_create": ("Google Calendar: create an event (asks the human). start/end: YYYY-MM-DD or ISO date-time with "

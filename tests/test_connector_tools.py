@@ -196,12 +196,20 @@ class WhatsAppAndAccess(Base):
             self.assertIn("not workers", call("whatsapp_send", {"to": "55119999", "text": "x"})["error"])
         self.assertEqual((self.asked, self.sent), ([], []))
         names = set(ct.catalog())
-        self.assertEqual(len(names), 9)
+        self.assertEqual(len(names), 10)
         self.assertLessEqual(names, hub.HUB_TOOLS)
         r = hub.handle(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params":
                                    {"name": "whatsapp_send", "arguments": {"to": "55119999", "text": "x"}}}))
         self.assertFalse(r["result"]["isError"])
         self.assertTrue(self.asked[0].startswith("luna: "))
+
+    def test_connectors_status(self):
+        fake = [{"name": "github", "description": "d", "cli": "gh", "ok": True, "detail": "logged in", "account": "kleber-code"}]
+        with mock.patch.object(connectors, "overview", lambda: fake):
+            with mock.patch.object(core, "whoami", lambda project=None: "w-x"):          # read-only: workers may look too
+                r = call("connectors_status", {})
+        self.assertEqual(r["connectors"][0]["login"], "devraid connect login github")
+        self.assertTrue(r["connectors"][0]["ok"])
 
     def test_inbound_webhook(self):
         srv = web.make_server(port=0, no_auth=True)
