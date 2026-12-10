@@ -445,6 +445,32 @@ TOOLS["task_report"] = (
         "changes": {"type": "array", "items": {"type": "string"}}, "next": {"type": "string"}}, ["status", "result"]), t_task_report)
 
 
+def t_pr_inbox(a):
+    from . import prs
+    d = prs.fetch()
+    p = a.get("project")
+    if not p: return d
+    from . import crew
+    p = crew.project_of(p) or p
+    return {k: [x for x in v if x["project"] == p] for k, v in d.items()}
+
+def t_pr_action(a):
+    from . import prs
+    if core.CALLER.get() != prs.LUNA:                   # leaders and workers never decide on a PR
+        return {"ok": False, "error": "only Kleber and Luna can act on pull requests (Kleber: devraid pr ...)"}
+    r = prs.act(a.get("project", ""), a.get("number"), a.get("action"), prs.LUNA, a.get("comment", ""))
+    return r if r["ok"] else {**r, "error": r["message"]}
+
+TOOLS["pr_inbox"] = (
+    "The PR inbox: open pull requests of ALL crew projects with summary, CI, review, risk (low|normal|high), whether a "
+    "merge deploys and whether Luna may approve it (project= to see one project)", _s({}), t_pr_inbox)
+TOOLS["pr_action"] = (
+    "LUNA ONLY: act on a pull request. approve (merge; only low-risk PRs with CI passed that do not deploy; it never "
+    "deploys), fix (comment required: the project's leader sends a worker to the same branch) or reject (close it)",
+    _s({"number": {"type": "integer"}, "action": {"type": "string", "enum": ["approve", "fix", "reject"]},
+        "comment": {"type": "string"}}, ["project", "number", "action"]), t_pr_action)
+
+
 def mcp_dispatch(m, allow=None, plugin_host=None, instructions=MCP_INSTRUCTIONS):
     """one JSON-RPC message -> response dict (None for notifications). Used by `devraid mcp` and by the bridge.
     allow: set of tool names this client may see/call (None = all); plugin_host: callable -> plugins.Host or None"""
