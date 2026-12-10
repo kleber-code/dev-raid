@@ -38,6 +38,8 @@ hl("RaidTool", { fg = C.sub }); hl("RaidToolIcon", { fg = C.blue }); hl("RaidToo
 hl("RaidToolErr", { fg = C.red }); hl("RaidResult", { fg = C.ov }); hl("RaidAdd", { fg = C.green, bg = "#26332b" })
 hl("RaidDel", { fg = C.red, bg = "#3a2630" }); hl("RaidHunk", { fg = C.blue }); hl("RaidCode", { fg = C.text, bg = C.crust })
 hl("RaidQuestion", { fg = C.red, bold = true }); hl("RaidWorking", { fg = C.green, italic = true })
+hl("RaidAsk", { fg = C.yellow, bg = "#3a3426", bold = true }); hl("RaidField", { fg = C.ov, bold = true })
+hl("RaidReact", { fg = C.ov, italic = true }); hl("RaidInfo", { fg = C.blue, bold = true }); hl("Folded", { fg = C.sub })
 
 vim.o.number = false; vim.o.relativenumber = false; vim.o.signcolumn = "no"; vim.o.showmode = false
 vim.o.laststatus = 3; vim.o.mouse = "a"; vim.o.fillchars = "vert:│,eob: "; vim.o.cmdheight = 1
@@ -132,48 +134,116 @@ local function chat_buf(id)
   local b = S.chat[id]
   if b and vim.api.nvim_buf_is_valid(b) then return b end
   b = scratch("raid://" .. id); vim.bo[b].modifiable = false; vim.bo[b].filetype = "raidchat"
+  vim.keymap.set("n", "<CR>", "<cmd>silent! normal! za<cr>", { buffer = b })     -- open / close a long message (as za)
   S.chat[id] = b; S.last[id] = 0; S.chat_prev = S.chat_prev or {}; S.chat_prev[id] = nil
   return b
 end
 
+local STATUS = { done = { "✓", "RaidOk" }, completed = { "✓", "RaidOk" }, failed = { "✗", "RaidBad" },
+                 blocked = { "⚠", "RaidWarn" }, partial = { "⚠", "RaidWarn" }, ["need-decision"] = { "⚠", "RaidWarn" },
+                 working = { "…", "RaidInfo" }, idle = { "○", "RaidTime" } }
+
+-- one card -> lines, highlights, folds ({first, last, label}, rows in `out`). How it reads is c.display (crew.parse_message)
 local function card_lines(c, prev)
   local t = os.date("%H:%M", math.floor(c.ts))
-  local out, hls = {}, {}
+  local out, hls, folds = {}, {}, {}
   local typ, who = c.type, c.from or "?"
   local body = c.text or ""
+  local d = c.display or { kind = "text" }
+  local function add(l, g, s, e) table.insert(out, l); if g then table.insert(hls, { #out - 1, s or 0, e or -1, g }) end end
+  local function value(text, indent, g)                              -- a (multi-line) value under a header
+    for l in (text .. "\n"):gmatch("([^\n]*)\n") do
+      add(indent .. l, g)
+      for s, m in (indent .. l):gmatch("()(@[%w%-_]+)") do table.insert(hls, { #out - 1, s - 1, s - 1 + #m, "RaidMention" }) end
+    end
+  end
+  local function fold(text, label, indent, g)                        -- closed by default: Enter / za opens it
+    local first = #out
+    value(text, indent, g)
+    table.insert(folds, { first, #out - 1, indent .. "▸ " .. label .. "  (Enter)" })
+  end
+  local function field(name, v, ask)
+    if not v or v == "" then return end
+    local first = #out
+    local head, rest = v:match("^([^\n]*)\n?(.*)$")
+    add("    " .. name .. ": " .. head, "RaidField", 4, 5 + #name)
+    if rest ~= "" then value(rest, "      ") end
+    if ask then for i = first, #out - 1 do table.insert(hls, { i, 4, -1, "RaidAsk" }) end end
+  end
+  local function header(extra)
+    add(""); add(who .. "  " .. t .. (extra or ""))
+    table.insert(hls, { #out - 1, 0, #who, nick_hl(who) }); table.insert(hls, { #out - 1, #who + 2, -1, "RaidTime" })
+  end
   if typ == "system" then
-    table.insert(out, "        ── " .. body:gsub("\n", " ")); table.insert(hls, { #out - 1, 0, -1, "RaidSys" })
-    return out, hls
+    if d.collapsed then
+      fold(body, "── " .. d.preview, "        ", "RaidSys")
+    else
+      add("        ── " .. body:gsub("\n", " "), "RaidSys")
+    end
+    return out, hls, folds
   end
   if typ == "progress" then                                          -- a super session at work: dimmed
     for l in body:gmatch("[^\n]+") do
       table.insert(out, (#out == 0 and (t .. "   ") or "        ") .. l); table.insert(hls, { #out - 1, 0, -1, "RaidSys" })
     end
-    return out, hls
+    return out, hls, folds
   end
-  if typ == "result" or typ == "deploy" or typ == "task" then
-    local st = c.status or ""
-    local good = st == "completed" or st == "live" or st == "done"
-    local bad = st == "failed" or st == "stalled" or st == "blocked"
+  if d.kind == "reaction" then                                       -- only when there is no message to hang it on
+    add("        " .. who .. ": " .. d.word .. " " .. (d.text or ""), "RaidReact")
+    return out, hls, folds
+  end
+  if d.kind == "report" or d.kind == "worker" then
+    header()
+    local st = STATUS[d.status] or { "…", "RaidWarn" }
+    local title = d.kind == "worker" and ("Worker " .. d.worker .. " " .. d.status) or d.title or d.status
+    if d.kind == "report" and d.title then title = d.status .. ": " .. title end
+    add("  " .. st[1] .. " " .. title, st[2])
+    if d.kind == "worker" then
+      if d.summary ~= "" then value(d.summary, "    ") end
+      field("PR", d.pr_url); field("Branch", d.branch .. (d.uncommitted and " (uncommitted changes!)" or "")); field("Next", d.next)
+      local extra = vim.trim((d.task or "") .. "\n" .. (d.evidence or ""))
+      if extra ~= "" then fold(extra, "task and checks", "    ", "RaidSys") end
+    else
+      if d.body and d.body ~= "" then value(d.body, "    ") end
+      field("Did", d.did); field("Next", d.next); field("Need", d.need, true); field("Ref", d.ref)
+      if d.ask and d.ask ~= "" then add("  ? " .. d.ask:gsub("\n", " "), "RaidAsk", 2) end
+    end
+    return out, hls, folds
+  end
+  local noticed = typ == "result" or typ == "deploy" or typ == "task"
+  local same = not noticed and not d.collapsed and not d.highlight and prev and prev.from == who
+    and (prev.type == "msg" or prev.type == "reply") and (c.ts - prev.ts) < 180
+  if noticed then
+    local s = c.status or ""
+    local good = s == "completed" or s == "live" or s == "done"
+    local bad = s == "failed" or s == "stalled" or s == "blocked"
     local icon, g = good and "✓" or (bad and "✗" or "…"), good and "RaidOk" or (bad and "RaidBad" or "RaidWarn")
     local first, rest = body:match("^([^\n]*)\n?(.*)$")
-    table.insert(out, ""); table.insert(out, t .. "  " .. icon .. " " .. first)
+    add(""); add(t .. "  " .. icon .. " " .. (d.collapsed and d.preview or first))
     table.insert(hls, { #out - 1, 0, 5, "RaidTime" }); table.insert(hls, { #out - 1, 7, -1, g })
-    for l in (rest or ""):gmatch("[^\n]+") do if #out < 9 then table.insert(out, "         " .. l); table.insert(hls, { #out - 1, 0, -1, "RaidSys" }) end end
-    return out, hls
+    if d.collapsed then fold(body, "whole message", "         ", "RaidSys")
+    else for l in (rest or ""):gmatch("[^\n]+") do if #out < 9 then add("         " .. l, "RaidSys") end end end
+  else
+    if not same then header() end
+    if d.collapsed then fold(body, d.preview, "  ")
+    else value(body, "  ", d.highlight == "question" and "RaidAsk" or nil) end
   end
-  local same = prev and prev.from == who and (prev.type == "msg" or prev.type == "reply") and (c.ts - prev.ts) < 180
-  if not same then
-    table.insert(out, "")
-    table.insert(out, who .. "  " .. t)
-    table.insert(hls, { #out - 1, 0, #who, nick_hl(who) }); table.insert(hls, { #out - 1, #who + 2, -1, "RaidTime" })
-  end
-  for l in (body .. "\n"):gmatch("([^\n]*)\n") do
-    table.insert(out, "  " .. l)
-    local row = #out - 1
-    for s, m in ("  " .. l):gmatch("()(@[%w%-_]+)") do table.insert(hls, { row, s - 1, s - 1 + #m, "RaidMention" }) end
-  end
-  return out, hls
+  if d.collapsed and d.ask then add("  ? " .. d.ask:gsub("\n", " "), "RaidAsk", 2) end
+  return out, hls, folds
+end
+
+-- long messages are manual folds (an expr fold does not update while you are typing in the message box)
+local folds = {}                                                     -- buffer -> first line -> { last line, label }
+function _G.RaidFoldText()
+  local f = (folds[vim.api.nvim_get_current_buf()] or {})[vim.v.foldstart]
+  return f and f[2] or vim.fn.getline(vim.v.foldstart)
+end
+local function apply_folds(b, w)                                     -- the ones this window does not have yet, closed
+  vim.api.nvim_win_call(w, function()
+    for first, f in pairs(folds[b] or {}) do
+      if vim.fn.foldlevel(first) == 0 then vim.cmd(first .. "," .. f[1] .. "fold") end
+    end
+  end)
 end
 
 local function append_cards(id, cards)
@@ -181,21 +251,43 @@ local function append_cards(id, cards)
   local lines, hls, base = {}, {}, vim.api.nvim_buf_line_count(b)
   if base == 1 and vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] == "" then base = 0 end
   local prev = S.chat_prev[id]
+  local reacts = {}
+  S.host = S.host or {}; folds[b] = folds[b] or {}
   for _, c in ipairs(cards) do
-    local l, h = card_lines(c, prev)
-    for _, x in ipairs(h) do table.insert(hls, { x[1] + #lines, x[2], x[3], x[4] }) end
-    vim.list_extend(lines, l); prev = c; S.last[id] = math.max(S.last[id] or 0, c.ts)
+    local d = c.display or {}
+    S.last[id] = math.max(S.last[id] or 0, c.ts)
+    if d.kind == "reaction" and S.host[id] then                      -- dimmed, at the end of the message before it
+      local note = "  ↳ " .. (d.word == "HEARTBEAT_OK" and "no news" or d.word) .. " " .. (c.from or "?")
+      if d.text and d.text ~= "" then note = note .. ": " .. vim.fn.strcharpart(d.text, 0, 60) end
+      table.insert(reacts, { S.host[id], note })
+    else
+      local l, h, f = card_lines(c, prev)
+      for _, x in ipairs(h) do table.insert(hls, { x[1] + #lines, x[2], x[3], x[4] }) end
+      for _, x in ipairs(f) do
+        folds[b][base + #lines + x[1] + 1] = { base + #lines + x[2] + 1, x[3] }
+      end
+      if c.type ~= "system" and c.type ~= "progress" then            -- its first line that is not blank
+        S.host[id] = base + #lines + (l[1] == "" and 1 or 0)
+      end
+      vim.list_extend(lines, l); prev = c
+    end
   end
   S.chat_prev[id] = prev
-  if #lines == 0 then return end
-  vim.bo[b].modifiable = true
-  vim.api.nvim_buf_set_lines(b, base, -1, false, lines)
-  vim.bo[b].modifiable = false
+  if #lines > 0 then
+    vim.bo[b].modifiable = true
+    vim.api.nvim_buf_set_lines(b, base, -1, false, lines)
+    vim.bo[b].modifiable = false
+  end
   for _, x in ipairs(hls) do
     local row = base + x[1]; local text = vim.api.nvim_buf_get_lines(b, row, row + 1, false)[1] or ""
-    pcall(vim.api.nvim_buf_set_extmark, b, ns, row, x[2], { end_col = x[3] >= 0 and math.min(x[3], #text) or #text, hl_group = x[4] })
+    pcall(vim.api.nvim_buf_set_extmark, b, ns, row, math.min(x[2], #text), { end_col = x[3] >= 0 and math.min(x[3], #text) or #text, hl_group = x[4] })
   end
+  for _, r in ipairs(reacts) do
+    pcall(vim.api.nvim_buf_set_extmark, b, ns, r[1], 0, { virt_text = { { r[2], "RaidReact" } }, virt_text_pos = "eol" })
+  end
+  if #lines == 0 then return end
   for _, w in ipairs(vim.fn.win_findbuf(b)) do                       -- follow the bottom, like a chat
+    apply_folds(b, w)
     vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
   end
 end
@@ -406,6 +498,9 @@ local function open(id, view)
     local b = chat_buf(id); vim.api.nvim_win_set_buf(S.main_win, b)
     local w = S.main_win
     vim.wo[w].wrap = true; vim.wo[w].linebreak = true; vim.wo[w].breakindent = true; vim.wo[w].cursorline = false
+    vim.wo[w].foldmethod = "manual"; vim.wo[w].foldtext = "v:lua.RaidFoldText()"
+    vim.wo[w].foldminlines = 0; vim.wo[w].foldenable = true
+    apply_folds(b, w)
     if (S.last[id] or 0) == 0 then load_feed(id) end
     input_show(true); vim.api.nvim_set_current_win(S.in_win); vim.cmd("startinsert!")
   end
@@ -458,6 +553,7 @@ local function help()
     "  Enter (left list)     open        Alt+j / Alt+k  next / previous channel",
     "  Alt+c                 a project: its agent → live → chat",
     "  Alt+e                 interrupt the leader (Esc in its pane)     Enter on a tool line: its detail",
+    "  Enter / za (chat)     open or close a long message",
     "  Esc Esc               leave the agent terminal (then Ctrl+w h: the list)",
     "  in the agent: tmux keys (prefix Ctrl+a, n/p windows)   :q  quit",
   }, "\n"))

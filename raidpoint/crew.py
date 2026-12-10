@@ -913,9 +913,86 @@ def _nick(project, frm):
     if frm == LEADER and project and not project.startswith("_"): return f"@{alias_of(project)}"
     return frm
 
+# ---------------------------------------------------------------- the readable shape of a channel message (all renderers)
+# Agents keep writing the same protocol; this only says how to SHOW it. Web, Neovim and TUI draw the same `display`.
+COLLAPSE_CHARS, COLLAPSE_LINES, PREVIEW_CHARS, REACTION_CHARS = 400, 6, 160, 240
+_PREFIX = re.compile(r"^(?:(?:@[\w-]+[:,]?|\(answer to you\))\s+)+")          # "@raid ...", "(answer to you) ..."
+_REPORT = re.compile(r"(?:(RESULT)[ \t]+((?i:done|failed|blocked|partial))|(STATUS)[ \t]+((?i:working|idle)))[ \t.]*(?=\n|$)")
+_CEO = re.compile(r"\[([\w@. -]{1,30})\][ \t]+(DONE|BLOCKED|NEED-DECISION)\b:?[ \t]*([^\n]*)")
+_REACTION = re.compile(r"(ACK|WILCO|UNABLE|SAY AGAIN|HEARTBEAT_OK)(?![\w-])[ \t:,.!—-]*([^\n]*)((?:\n(?:REF|NEXT):[^\n]*)*)")
+_WORKER = re.compile(r"\[worker (\S+) (\w+)\]")
+_WORKER_FIELD = re.compile(r"(task|branch|summary|its last screen \(end\)|review of|verdict|evidence|checks|next|diff vs [^:\n]+|group):[ \t]*(.*)")
+_PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+_NOTHING = ("", "-", "—", "none", "no", "nothing", "n/a")
+
+def _value(v):
+    v = (v or "").strip()
+    return "" if v.lower().rstrip(".") in _NOTHING else v
+
+def _preview(text):
+    line = next((l.strip() for l in text.split("\n") if l.strip()), "")
+    return line if len(line) <= PREVIEW_CHARS else line[:PREVIEW_CHARS - 1].rstrip() + "…"
+
+def _fields(lines, pattern):
+    """"NAME: value" lines with their continuation lines -> ({name: value}, the lines before the first name)"""
+    out, before, cur = {}, [], None
+    for l in lines:
+        m = pattern.match(l)
+        if m: cur = m.group(1); out[cur] = [m.group(2)]
+        elif cur: out[cur].append(l)
+        else: before.append(l)
+    return {k: "\n".join(v).strip() for k, v in out.items()}, "\n".join(before).strip()
+
+def _worker(text, m):
+    lines = text.split("\n")[1:]
+    if lines and re.fullmatch(r"\([^()\n]*, \d+s\)", lines[-1].strip()): lines = lines[:-1]        # "(model, 363s)"
+    f, _ = _fields(lines, _WORKER_FIELD)
+    branch = f.get("branch", "").replace("(uncommitted changes!)", "").strip()
+    pr = _PR_URL.search(f.get("summary", "")) or _PR_URL.search("\n".join(v for k, v in f.items() if k != "task"))
+    proof = [f.get("evidence", "")] + [f"{k}: {v}" for k, v in f.items() if k in ("checks", "verdict") or k.startswith("diff vs")]
+    if f.get("its last screen (end)"): proof.append("last screen:\n" + f["its last screen (end)"])
+    return {"kind": "worker", "worker": m.group(1), "status": m.group(2).lower(), "task": _preview(f.get("task", "")),
+            "summary": f.get("summary", ""), "branch": branch, "uncommitted": "(uncommitted changes!)" in f.get("branch", ""),
+            "pr_url": pr.group(0) if pr else "", "evidence": "\n".join(x for x in proof if x), "next": _value(f.get("next", ""))}
+
+def parse_message(text, kind="msg", frm=""):
+    """one channel message -> how to show it. Pure; anything that does not match is plain text.
+    {kind: report|worker|reaction|text, ... [highlight: "question"], [ask], [collapsed, preview]}"""
+    text = str(text or "").replace("\r\n", "\n").strip()
+    body = _PREFIX.sub("", text)
+    if kind == "progress": return {"kind": "text"}
+    m = _WORKER.match(body)
+    if m: return _worker(body, m)
+    m = _REPORT.match(body)
+    if m:
+        f, extra = _fields(body[m.end():].strip("\n").split("\n"), re.compile(r"(DID|NEXT|NEED|REF):[ \t]*(.*)"))
+        d = {"kind": "report", "status": (m.group(2) or m.group(4)).lower(), "did": _value(f.get("DID")),
+             "next": _value(f.get("NEXT")), "need": _value(f.get("NEED")), "ref": _value(f.get("REF")), "body": extra}
+        if d["need"]: d["highlight"] = "question"
+        return d
+    m = _CEO.match(body)
+    if m:
+        f, rest = _fields(body[m.end():].strip("\n").split("\n"), re.compile(r"(ASK):[ \t]*(.*)"))
+        d = {"kind": "report", "status": m.group(2).lower(), "alias": m.group(1), "title": m.group(3).strip(), "body": rest,
+             "ask": _value(f.get("ASK"))}
+        if d["ask"] or d["status"] == "need-decision": d["highlight"] = "question"
+        return d
+    m = _REACTION.fullmatch(body)
+    if m and len(body) <= REACTION_CHARS:
+        return {"kind": "reaction", "word": m.group(1), "text": " ".join((m.group(2) + " " + m.group(3)).split())}
+    d = {"kind": "text"}
+    asks = [v for v in (_value(a) for a in re.findall(r"^(?:ASK|NEED):[ \t]*(.*)$", body, re.M)) if v]
+    if asks: d["ask"] = " ".join(asks)
+    request = kind == "ask" or (kind == "privilege" and re.match(r"ask(s|ed) for ", body))
+    if asks or request or re.search(r"\bNEED-DECISION\b:", body.split("\n", 1)[0]): d["highlight"] = "question"
+    if not request and (len(text) > COLLAPSE_CHARS or text.count("\n") >= COLLAPSE_LINES):
+        d.update(collapsed=True, preview=_preview(text))
+    return d
+
 def feed(channel, since=0.0, limit=300):
     """the conversation of a project (or #main/#deploy) as typed cards, oldest first:
-    {type: msg|reply|result|task|deploy|system|privilege|think|progress, from, ts, text, status, id}"""
+    {type: msg|reply|result|task|deploy|system|privilege|think|progress, from, ts, text, status, id, display}
+    (display: parse_message above)"""
     out = []
     for m in core.team_read(channel, since=since, limit=limit):
         kind, text = m.get("kind", "msg"), m.get("text", "")
@@ -933,6 +1010,7 @@ def feed(channel, since=0.0, limit=300):
         elif kind in ("privilege", "think"): card["type"] = kind
         elif kind in ("reply", "progress"): card["type"] = kind
         else: card["type"] = "msg"
+        card["display"] = parse_message(text, kind, card["from"])
         out.append(card)
     return out
 
