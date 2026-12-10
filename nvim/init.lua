@@ -30,6 +30,7 @@ hl("RaidSleep", { fg = C.ov, bg = C.mantle }); hl("RaidOff", { fg = C.red, bg = 
 hl("RaidWait", { fg = C.yellow, bg = C.mantle }); hl("RaidAttn", { fg = C.red, bg = C.mantle, bold = true })
 hl("RaidTime", { fg = C.ov }); hl("RaidSys", { fg = C.ov, italic = true }); hl("RaidMention", { fg = C.blue, bold = true })
 hl("RaidOk", { fg = C.green, bold = true }); hl("RaidBad", { fg = C.red, bold = true }); hl("RaidWarn", { fg = C.yellow, bold = true })
+hl("RaidAll", { fg = C.peach, bold = true }); hl("RaidTag", { fg = C.sub, bg = C.s0, bold = true })
 hl("RaidInput", { fg = C.text, bg = C.s0 }); hl("RaidPrompt", { fg = C.mauve, bg = C.s0, bold = true })
 hl("RaidStatusCh", { fg = C.base, bg = C.mauve, bold = true }); hl("RaidStatusDim", { fg = C.ov, bg = C.mantle })
 hl("RaidStatusWarn", { fg = C.base, bg = C.peach, bold = true })
@@ -153,6 +154,16 @@ local STATUS = { done = { "✓", "RaidOk" }, completed = { "✓", "RaidOk" }, fa
                  blocked = { "⚠", "RaidWarn" }, partial = { "⚠", "RaidWarn" }, ["need-decision"] = { "⚠", "RaidWarn" },
                  working = { "…", "RaidInfo" }, idle = { "○", "RaidTime" } }
 
+local TEAM = { ["@all"] = true, ["@team"] = true, ["@crew"] = true }  -- they wake everyone (crew.chat)
+local function team_mentions(l)                                       -- -> {{from, to}} byte columns
+  local found = {}
+  for s, m, e in l:gmatch("()(@%a+)()") do
+    local after, before = l:sub(e, e), s > 1 and l:sub(s - 1, s - 1) or ""
+    if TEAM[m:lower()] and not before:match("[%w_@]") and not after:match("[%w_]") then table.insert(found, { s - 1, e - 1 }) end
+  end
+  return found
+end
+
 -- one card -> lines, highlights, folds ({first, last, label}, rows in `out`). How it reads is c.display (crew.parse_message)
 local function card_lines(c, prev)
   local t = os.date("%H:%M", math.floor(c.ts))
@@ -160,6 +171,14 @@ local function card_lines(c, prev)
   local typ, who = c.type, c.from or "?"
   local body = c.text or ""
   local d = c.display or { kind = "text" }
+  local tag = c.via and ("[" .. (c.via_alias or c.via) .. "] ") or ""  -- mirrored to #main: where it was said
+  local function tagged()
+    if tag == "" then return end
+    for i, l in ipairs(out) do
+      local s = l:find(tag, 1, true)
+      if s then table.insert(hls, { i - 1, s - 1, s + #tag - 2, "RaidTag" }); return end
+    end
+  end
   local function add(l, g, s, e) table.insert(out, l); if g then table.insert(hls, { #out - 1, s or 0, e or -1, g }) end end
   local function value(text, indent, g)                              -- a (multi-line) value under a header
     for l in (text .. "\n"):gmatch("([^\n]*)\n") do
@@ -207,7 +226,7 @@ local function card_lines(c, prev)
     local st = STATUS[d.status] or { "…", "RaidWarn" }
     local title = d.kind == "worker" and ("Worker " .. d.worker .. " " .. d.status) or d.title or d.status
     if d.kind == "report" and d.title then title = d.status .. ": " .. title end
-    add("  " .. st[1] .. " " .. title, st[2])
+    add("  " .. st[1] .. " " .. tag .. title, st[2])
     if d.kind == "worker" then
       if d.summary ~= "" then value(d.summary, "    ") end
       field("PR", d.pr_url); field("Branch", d.branch .. (d.uncommitted and " (uncommitted changes!)" or "")); field("Next", d.next)
@@ -218,10 +237,11 @@ local function card_lines(c, prev)
       field("Did", d.did); field("Next", d.next); field("Need", d.need, true); field("Ref", d.ref)
       if d.ask and d.ask ~= "" then add("  ? " .. d.ask:gsub("\n", " "), "RaidAsk", 2) end
     end
+    tagged()
     return out, hls, folds
   end
   local noticed = typ == "result" or typ == "deploy" or typ == "task"
-  local same = not noticed and not d.collapsed and not d.highlight and prev and prev.from == who
+  local same = not noticed and not d.collapsed and not d.highlight and prev and prev.from == who and prev.via == c.via
     and (prev.type == "msg" or prev.type == "reply") and (c.ts - prev.ts) < 180
   if noticed then
     local s = c.status or ""
@@ -235,10 +255,11 @@ local function card_lines(c, prev)
     else for l in (rest or ""):gmatch("[^\n]+") do if #out < 9 then add("         " .. l, "RaidSys") end end end
   else
     if not same then header() end
-    if d.collapsed then fold(body, d.preview, "  ")
-    else value(body, "  ", d.highlight == "question" and "RaidAsk" or nil) end
+    if d.collapsed then fold(body, tag .. d.preview, "  ")
+    else value(tag .. body, "  ", d.highlight == "question" and "RaidAsk" or nil) end
   end
   if d.collapsed and d.ask then add("  ? " .. d.ask:gsub("\n", " "), "RaidAsk", 2) end
+  tagged()
   return out, hls, folds
 end
 
@@ -267,7 +288,7 @@ local function append_cards(id, cards)
     local d = c.display or {}
     S.last[id] = math.max(S.last[id] or 0, c.ts)
     if d.kind == "reaction" and S.host[id] then                      -- dimmed, at the end of the message before it
-      local note = "  ↳ " .. (d.word == "HEARTBEAT_OK" and "no news" or d.word) .. " " .. (c.from or "?")
+      local note = "  ↳ " .. (c.via and ("[" .. (c.via_alias or c.via) .. "] ") or "") .. (d.word == "HEARTBEAT_OK" and "no news" or d.word) .. " " .. (c.from or "?")
       if d.text and d.text ~= "" then note = note .. ": " .. vim.fn.strcharpart(d.text, 0, 60) end
       table.insert(reacts, { S.host[id], note })
     else
@@ -291,6 +312,11 @@ local function append_cards(id, cards)
   for _, x in ipairs(hls) do
     local row = base + x[1]; local text = vim.api.nvim_buf_get_lines(b, row, row + 1, false)[1] or ""
     pcall(vim.api.nvim_buf_set_extmark, b, ns, row, math.min(x[2], #text), { end_col = x[3] >= 0 and math.min(x[3], #text) or #text, hl_group = x[4] })
+  end
+  for i, l in ipairs(lines) do
+    for _, m in ipairs(team_mentions(l)) do
+      pcall(vim.api.nvim_buf_set_extmark, b, ns, base + i - 1, m[1], { end_col = m[2], hl_group = "RaidAll", priority = 5000 })
+    end
   end
   for _, r in ipairs(reacts) do
     pcall(vim.api.nvim_buf_set_extmark, b, ns, r[1], 0, { virt_text = { { r[2], "RaidReact" } }, virt_text_pos = "eol" })
@@ -495,7 +521,18 @@ end
 S.in_buf = vim.api.nvim_create_buf(false, true)
 vim.bo[S.in_buf].buftype = "prompt"; vim.bo[S.in_buf].bufhidden = "hide"
 vim.fn.prompt_setprompt(S.in_buf, " › ")
+local hint_ns = vim.api.nvim_create_namespace("raid_input_hint")
+local function input_hint()                                           -- #main, nothing typed: who reads what
+  vim.api.nvim_buf_clear_namespace(S.in_buf, hint_ns, 0, -1)
+  local last = vim.api.nvim_buf_line_count(S.in_buf) - 1
+  local typed = vim.api.nvim_buf_get_lines(S.in_buf, last, last + 1, false)[1] or ""
+  if S.cur ~= "_general" or vim.trim(typed) ~= "›" and typed ~= "" then return end
+  pcall(vim.api.nvim_buf_set_extmark, S.in_buf, hint_ns, last, 0,
+    { virt_text = { { " No @ = Luna only · @name = that agent · @all = everyone", "RaidTime" } }, virt_text_pos = "eol" })
+end
+vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, { buffer = S.in_buf, callback = input_hint })
 vim.fn.prompt_setcallback(S.in_buf, function(text)
+  vim.schedule(input_hint)
   text = vim.trim(text or "")
   if text == "" then return end
   local id = S.cur
@@ -516,6 +553,7 @@ local function open(id, view)
   S.inbox = false
   local c = chan(id); if not c then return end
   S.cur = id; S.seen[id] = os.time()
+  vim.schedule(input_hint)
   view = view or S.mode[id] or (c.kind == "project" and "term" or "chat"); S.mode[id] = view
   if view == "term" and c.kind == "project" then
     input_show(false)
