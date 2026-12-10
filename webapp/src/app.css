@@ -155,7 +155,11 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 var(--space-1); border
   border: 2px solid transparent; border-radius: var(--radius-3xl); background: var(--who-bg, var(--color-surface-2));
   animation: rise var(--motion-slow) var(--motion-ease-out); }
 .card.cont { margin-top: var(--space-1); }
-.card.mine { margin-left: auto; color: var(--color-on-bubble); }
+.card.mine { margin-left: auto; color: var(--color-on-bubble); background: var(--color-bubble);
+  border-color: color-mix(in srgb, var(--color-accent, #f0883e) 55%, transparent); }   /* always readable: own surface + text */
+.card.mine .card-text, .card.mine .lv-p, .card.mine .who { color: var(--color-on-bubble); }
+.card.mine .mention, .card.mine .at-all { color: var(--color-on-bubble); background: color-mix(in srgb, var(--color-accent, #f0883e) 28%, transparent);
+  border-radius: 6px; padding: 0 4px; }
 .card.mine .to, .card.mine .tag, .card.mine .card-head time, .card.mine .lv-time, .card.mine .sending { color: var(--color-on-bubble); }
 .card.pending { border: 2px dashed var(--color-border-control); }
 .sending { display: block; margin-top: 2px; font-size: var(--font-size-xs); color: var(--color-text-muted); }
