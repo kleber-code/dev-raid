@@ -9,6 +9,8 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { PredictiveEchoAddon } from "xterm-zerolag-input";
 import { InputQueue, chunks, frameBatcher, heartbeat, isReply, withCtrl, KEYS } from "./lib/termio.js";
+import "./design/tokens.css";
+import "./design/fonts.css";
 import "./term.css";
 
 const q = new URLSearchParams(location.search);
@@ -18,12 +20,16 @@ const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}
 const box = document.getElementById("term"), statusEl = document.getElementById("status");
 const keysEl = document.getElementById("keys"), ctrlBtn = document.getElementById("ctrl");
 
-const THEME = { background: "#11111b", foreground: "#cdd6f4", cursor: "#f5e0dc", cursorAccent: "#11111b", selectionBackground: "#585b70",
+// The terminal is dark in both app themes (term.html says data-theme="dark"): agents draw for a dark screen.
+const token = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const THEME = { background: token("--color-bg"), foreground: token("--color-text"), cursor: token("--color-primary"),
+  cursorAccent: token("--color-bg"), selectionBackground: "#585b70",
   black: "#45475a", red: "#f38ba8", green: "#a6e3a1", yellow: "#f9e2af", blue: "#89b4fa", magenta: "#f5c2e7", cyan: "#94e2d5", white: "#bac2de",
   brightBlack: "#585b70", brightRed: "#f38ba8", brightGreen: "#a6e3a1", brightYellow: "#f9e2af", brightBlue: "#89b4fa",
   brightMagenta: "#f5c2e7", brightCyan: "#94e2d5", brightWhite: "#a6adc8" };
 
-const term = new Terminal({ fontFamily: '"JetBrains Mono", "Fira Code", "DejaVu Sans Mono", ui-monospace, Menlo, monospace',
+const FALLBACK = 'ui-monospace, "DejaVu Sans Mono", Menlo, monospace';
+const term = new Terminal({ fontFamily: FALLBACK,
   fontSize: 14, theme: THEME, scrollback: 0, cursorBlink: false, allowProposedApi: false, cols: 80, rows: 24 });
 term.open(box);
 const echo = new PredictiveEchoAddon({ foregroundColor: THEME.foreground, backgroundColor: THEME.background });
@@ -53,7 +59,10 @@ function doFit() {
   if (next !== fs) { term.options.fontSize = next; echo.refreshFont(); if (++fitPass < 3) fitRaf = requestAnimationFrame(doFit); }
 }
 new ResizeObserver(fit).observe(box);
-document.fonts?.ready.then(fit);
+// xterm measures its cells when the family is set: switch to Geist Mono only once the font is really there.
+document.fonts?.load('14px "Geist Mono"').then(() => {
+  term.options.fontFamily = token("--font-mono"); echo.refreshFont(); fit();
+}).catch(() => {});
 
 // every key: queued with a seq (kept until the server ACKs it), sent now if the socket is up
 function send(d) {

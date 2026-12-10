@@ -5,6 +5,7 @@
   import { tick } from "svelte";
   import { S, label, projectOf, statusOf, interrupt } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
+  import ConfirmButton from "./ConfirmButton.svelte";
 
   let box = $state(), atBottom = $state(true), open = $state({}), newBelow = $state(false);
 
@@ -129,7 +130,7 @@
   {/if}
   {#if working}
     <div class="lv-working"><span class="lv-dots"><i></i><i></i><i></i></span> @{label(S.channel)} is working…
-      <button class="btn small bad" onclick={() => interrupt()} title="Send Esc to the leader">Interrupt</button></div>
+      {#key S.channel}<ConfirmButton class="btn small bad" ask="Tap again to interrupt" title="Send Esc to the leader" onconfirm={() => interrupt()}>Interrupt</ConfirmButton>{/key}</div>
   {:else if st === "waiting"}
     <div class="lv-waiting">@{label(S.channel)} is waiting for your answer.</div>
   {/if}

@@ -1,19 +1,24 @@
-html, body { margin: 0; height: 100%; background: #11111b; color: #cdd6f4; overflow: hidden;
-  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+/* The live terminal page: always the dark tokens (term.html says data-theme="dark"). */
+html { font-size: 100%; }
+html, body { margin: 0; height: 100%; background: var(--color-bg); color: var(--color-text); overflow: hidden;
+  font: var(--font-size-md)/var(--font-line-snug) var(--font-sans); }
 body { display: flex; flex-direction: column; }
-#term { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 4px; }
+#term { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: var(--space-1); }
 #term .xterm { padding: 0; }
-#term .xterm-viewport { overflow: hidden !important; background: #11111b !important; }
-.status { position: fixed; right: 10px; bottom: 10px; padding: 4px 10px; border-radius: 8px; background: #313244;
-  color: #cdd6f4; font-size: 12px; font-weight: 600; }
-.status.big { inset: 0; display: grid; place-items: center; border-radius: 0; background: rgba(17, 17, 27, .85); font-size: 15px; }
+#term .xterm-viewport { overflow: hidden !important; background: var(--color-bg) !important; }
+.status { position: fixed; right: var(--space-3); bottom: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md);
+  background: var(--color-surface-2); border: 1px solid var(--color-border); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold);
+  box-shadow: var(--shadow-md); }
+.status.big { inset: 0; display: grid; place-items: center; border: 0; border-radius: 0; background: var(--color-overlay); font-size: var(--font-size-lg); }
 .status[hidden] { display: none; }
-.keys { display: flex; gap: 4px; padding: 6px 4px; padding-bottom: max(6px, env(safe-area-inset-bottom)); background: #181825;
-  border-top: 1px solid #313244; overflow-x: auto; }
+.keys { display: flex; gap: var(--space-1); padding: var(--space-2) var(--space-1); padding-bottom: max(var(--space-2), env(safe-area-inset-bottom));
+  background: var(--color-surface); border-top: 1px solid var(--color-border); overflow-x: auto; }
 .keys[hidden] { display: none; }
-.keys button { flex: 1 1 0; min-width: 0; padding: 0; min-height: 44px; border: 1px solid #45475a; border-radius: 10px;
-  background: #313244; color: #cdd6f4; font: 600 14px system-ui, sans-serif; }
-.keys button:active, .keys button.on { background: #cba6f7; color: #11111b; border-color: #cba6f7; }
+.keys button { flex: 1 1 0; min-width: 0; padding: 0; min-height: var(--space-touch); border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-md); background: var(--color-surface-2); color: var(--color-text);
+  font: var(--font-weight-semibold) var(--font-size-sm) var(--font-sans); }
+.keys button:active, .keys button.on { background: var(--color-primary); color: var(--color-on-primary); border-color: var(--color-primary); }
+.keys button:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .keys { touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .keys button { touch-action: manipulation; }
 .keys button.enter { flex-grow: 1.4; }
