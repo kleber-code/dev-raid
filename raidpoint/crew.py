@@ -818,7 +818,11 @@ def chat(channel, text, who=core.HUMAN):
             r = request_super(tgt, task, minutes=60, by=who, allowed=True)
             return f"@{tgt} starts for 60 min (its machine picks it up in a few seconds): {r['request']}"
         if sup_m or sup_ch:                                        # to a running super agent (@root / @home, or its channel)
-            return super_say(sup_m.group(1) if sup_m else sup_ch, who, (sup_m.group(2) if sup_m else text) or text)
+            said = (sup_m.group(2) if sup_m else text) or text
+            if (who != core.HUMAN or not is_human()) and _session(privileges(), tgt):    # not Kleber: he approves it first
+                request_super(tgt, said, by=who, project=proj)
+                return f"waiting for Kleber to approve before it reaches @{tgt}"
+            return super_say(tgt, who, said)
         if re.search(r"(?<![\w@])@(" + "|".join(MASTERS) + r")\b", text, re.I) and channel != GENERAL:   # @suna: the master, from anywhere
             core.team_post(GENERAL, who, MASTER, f"(from #{channel_name(channel)}) {text}")
             return ask_master(f"(from #{channel_name(channel)}) {text}", who)
@@ -1280,7 +1284,10 @@ def process_reviews(limit=2):
 
 # ---------------------------------------------------------------- privileged workers on the PC (behind /allow)
 PRIV = CREWDIR / "privileges.json"
-PRIV_STATES = ("pending", "allowed", "denied", "running", "done")
+PRIV_STATES = ("pending", "allowed", "denied", "running", "done", "sent", "replaced", "expired")
+SUPER_KINDS = ("super", "followup")      # a super session, and a new task for a running one: both wait for Kleber
+PENDING_MAX_S = 24 * 3600                # no request waits longer: an old task must never start later
+RUN_GRACE_S = 600                        # a "running" session this long past its time limit is gone (its node died)
 
 def is_human():
     """True when the caller is a person, not an agent: outside tmux, or in a pane that is not an agent's. An agent that
@@ -1313,7 +1320,57 @@ class _Priv:
 def privileges(status=None):
     try: items = json.loads(PRIV.read_text())
     except Exception: return []
-    return [i for i in items if not status or i.get("status") == status]
+    now = time.time()
+    return [i for i in items if not status or (i.get("status") == status and not _stale(i, items, now))]
+
+def _ttl(r): return min(int(r.get("minutes") or 0) * 60 or PENDING_MAX_S, PENDING_MAX_S)
+
+def _live(r, now):
+    """a super session that is on: approved (waiting for its node) or running"""
+    if r.get("kind") != "super": return False
+    if r["status"] == "allowed": return now - r.get("answered_at", r["ts"]) <= _ttl(r)
+    return r["status"] == "running" and now - r.get("claimed_at", r["ts"]) <= r.get("minutes", 60) * 60 + RUN_GRACE_S
+
+def _stale(r, items, now):
+    """a super request or follow-up that is too old to act on (an expired one counts, before and after it is closed)"""
+    if r.get("kind") == "super":
+        if r["status"] == "pending": return now - r["ts"] > _ttl(r)
+        return r["status"] == "allowed" and not _live(r, now)
+    if r.get("kind") == "followup" and r["status"] == "pending":
+        return now - r["ts"] > PENDING_MAX_S or not any(s["id"] == r["session"] and _live(s, now) for s in items)
+    return False
+
+def _session(items, target):
+    now = time.time()
+    return next((i for i in reversed(items) if i.get("target") == target and _live(i, now)), None)
+
+def _asker(r):
+    """who asked, as Kleber reads it: the project's @alias, else the name (luna)"""
+    return f"@{alias_of(r['project'])}" if r.get("project", GENERAL) != GENERAL else r.get("by", "")
+
+def _tell_asker(r, text):
+    """the asker hears the answer: a leader is woken with it, Luna reads it on #main"""
+    try:
+        if r["project"] != GENERAL: wake(r["project"], "crew", text)
+        else: core.team_post(GENERAL, "crew", MASTER if r.get("by") == MASTER else core.HUMAN, text, kind="privilege")
+    except Exception as e:
+        core.log_event({"event": "SuperAskerError", "message": f"{r['id']}: {e}"[:300]})
+
+def expire_privileges():
+    """close what is too old: a request nobody answered, an approval no node picked up, a follow-up whose session ended"""
+    now = time.time(); gone = []
+    seen = privileges()
+    if not any(_stale(i, seen, now) for i in seen): return []       # nothing to close: no write
+    with _Priv() as items:
+        for i in [x for x in items if _stale(x, items, now)]:
+            i.update(status="expired", ended_at=now); gone.append(dict(i))
+    for r in gone:
+        text = (f"Your @{r['target']} request {r['id']} EXPIRED without running"
+                + (" (the session ended before Kleber answered)" if r["kind"] == "followup" else "")
+                + f". Ask again with request_super only if it is still needed. Task: {r['task'][:200]}")
+        core.team_post(super_channel(r["target"]), "crew", "all", f"expired: @{r['target']}: {r['task'][:200]}", kind="privilege")
+        _tell_asker(r, text)
+    return gone
 
 def request_privilege(project, task, why, by=LEADER, folder=""):
     task = (task or "").strip()
@@ -1329,31 +1386,84 @@ def super_channel(target): return f"_{target}"
 
 def request_super(target, task, why="", minutes=60, by=core.HUMAN, project=None, allowed=False):
     """ask for a super agent session (@root: the whole VPS as root, @home: Kleber's PC) for one task and at most `minutes`.
-    Only Kleber's /allow starts it; when Kleber asks for it himself (/super) it is allowed at once."""
+    Only Kleber's approval starts it; when Kleber asks for it himself (/super) it is allowed at once. While a session is
+    on, the request is a FOLLOW-UP: the task is typed into that session only after Kleber approves it."""
     target = (target or "").strip().lstrip("@").lower()
     if target not in SUPER: raise ValueError(f"super agents: {', '.join('@' + t for t in SUPER)}")
     task = (task or "").strip()
     if not task: raise ValueError("empty task")
     minutes = max(5, min(int(minutes or 60), 8 * 60))
     if allowed and not is_human(): raise PermissionError("only Kleber can start a super agent")
+    expire_privileges()
     r = {"id": core.uuid.uuid4().hex[:8], "kind": "super", "target": target, "project": project or GENERAL, "alias": target,
          "task": task[:2000], "why": (why or "").strip()[:500], "minutes": minutes, "folder": "", "by": by,
          "status": "allowed" if allowed else "pending", "ts": time.time(), "messages": []}
     if allowed: r.update(answered_by=by, answered_at=time.time())
-    with _Priv() as items: items.append(r)
+    with _Priv() as items:
+        live = None if allowed else _session(items, target)
+        if live:
+            r.update(kind="followup", session=live["id"], minutes=live["minutes"])
+            for i in items:                                   # one waiting follow-up per asker: the new one replaces it
+                if i.get("kind") == "followup" and i["status"] == "pending" and i["session"] == live["id"] \
+                        and (i["by"], i["project"]) == (r["by"], r["project"]): i["status"] = "replaced"
+        items.append(r)
     ch = super_channel(target)
+    what = "send to the running session" if live else f"{minutes} min"
     core.team_post(ch, by, core.HUMAN, (f"started @{target} for {minutes} min: {task[:300]}" if allowed else
-                   f"asks for @{target} ({SUPER[target]}) for {minutes} min: {task[:300]}" + (f" (why: {r['why']})" if r["why"] else "")
-                   + f" — answer /allow @{target} or /deny @{target}"), kind="privilege")
-    if project and project != GENERAL and not allowed:
-        core.team_post(project, by, core.HUMAN, f"asked for @{target}: {task[:200]} (Kleber answers /allow @{target})", kind="privilege")
-    return {"request": r["id"], "status": r["status"]}
+                   f"asks for @{target} ({SUPER[target]}), {what}: {task[:300]}" + (f" (why: {r['why']})" if r["why"] else "")
+                   + " — Approve or Decline in the app or on the phone"), kind="privilege")
+    if allowed: return {"request": r["id"], "status": r["status"]}
+    if project and project != GENERAL:
+        core.team_post(project, by, core.HUMAN, f"asked for @{target} ({what}): {task[:200]} (waiting for Kleber's approval)", kind="privilege")
+    from . import notify, phone
+    first = task.splitlines()[0]
+    notify.emit("approval", "urgent", "" if r["project"] == GENERAL else r["project"], f"[@{target}] {first}",
+                f"{_asker(r)} asks ({what})" + (f"\nwhy: {r['why']}" if r["why"] else "") + f"\n\n{r['task']}",
+                f"{phone.BASE}/#approvals")
+    return {"request": r["id"], "status": "pending", "kind": "followup" if live else "start",
+            "note": "Kleber approves or declines it; you will be told if he declines"}
+
+def super_pending():
+    """what waits for Kleber's Approve/Decline for @root/@home (web, phone, Luna), oldest first"""
+    items = privileges(); now = time.time(); out = []
+    for r in items:
+        if r.get("kind") not in SUPER_KINDS or r["status"] != "pending" or _stale(r, items, now): continue
+        live = _session(items, r["target"])
+        minutes = r["minutes"]
+        if live and live.get("claimed_at"): minutes = max(0, int(live["claimed_at"] + live["minutes"] * 60 - now) // 60)
+        out.append({"id": r["id"], "target": r["target"], "task": r["task"], "by": _asker(r), "why": r["why"],
+                    "minutes": minutes, "kind": "followup" if live else "start", "ts": r["ts"]})
+    return out
+
+def decide_super(rid, ok, via=""):
+    """Kleber's answer to one pending super request or follow-up. NO identity check here: every caller does it (a person
+    in chat or the web app, his paired phone, or Luna passing on his answer). via: how he answered, for the log."""
+    expire_privileges()
+    with _Priv() as items:
+        r = next((i for i in items if i["id"] == rid and i.get("kind") in SUPER_KINDS and i["status"] == "pending"), None)
+        if not r: raise ValueError(f"no pending @root/@home request {rid or '?'} (answered, replaced or expired)")
+        r.update(answered_by=core.HUMAN, answered_at=time.time(), via=via.strip())
+        live = _session(items, r["target"]) if ok else None   # a session is on: the task goes into it, no second one
+        if live:
+            r["status"] = "sent"
+            live.setdefault("messages", []).append({"from": _asker(r), "ts": time.time(), "sent": False, "text":
+                (f"New task, approved by Kleber{via}: {r['task']}" + (f" (why: {r['why']})" if r["why"] else ""))[:4000]})
+        else: r["status"] = "allowed" if ok else "denied"
+        r = dict(r)
+    t, ch = r["target"], super_channel(r["target"])
+    if live: core.team_post(ch, _asker(r), f"@{t}", r["task"], kind="msg")
+    how = "sent to the running session" if live else f"{r['minutes']} min"
+    msg = f"{'approved' if ok else 'declined'} by Kleber{via}: @{t}" + (f", {how}" if ok else "") + f": {r['task'][:200]}"
+    core.team_post(ch, "crew", "all", msg, kind="privilege")
+    if ok and r["project"] != GENERAL: core.team_post(r["project"], "crew", "all", msg, kind="privilege")
+    if not ok: _tell_asker(r, f"Your @{t} request {r['id']} was declined by Kleber{via}: {r['task'][:200]}")
+    return r
 
 def super_say(target, who, text):
-    """a message to a running super agent (Kleber or Luna); its node types it in"""
+    """a message to a running super agent (Kleber's own words, or a task he approved); its node types it in"""
     with _Priv() as items:
-        r = next((i for i in reversed(items) if i.get("kind") == "super" and i["target"] == target and i["status"] in ("allowed", "running")), None)
-        if not r: raise ValueError(f"no @{target} session is running (Kleber starts one with /super {target} <minutes> <task>)")
+        r = _session(items, target)
+        if not r: raise ValueError(f"no @{target} session is running (send request_super: Kleber approves it)")
         r.setdefault("messages", []).append({"from": who, "text": text[:4000], "ts": time.time(), "sent": False})
     core.team_post(super_channel(target), who, f"@{target}", text, kind="msg")
     return f"to @{target}"
@@ -1373,16 +1483,17 @@ def answer_privilege(target, ok, who=core.HUMAN):
     if not is_human(): raise PermissionError("only Kleber can /allow or /deny (agents cannot)")
     t = (target or "").strip().lstrip("@").lower()
     proj = project_of(t)
+    expire_privileges()
     with _Priv() as items:
         pend = [i for i in items if i["status"] == "pending" and (i["id"] == t or (t in SUPER and i.get("target") == t)
-                                                                  or (proj and i["project"] == proj and i.get("kind") != "super"))]
+                                                                  or (proj and i["project"] == proj and i.get("kind") not in SUPER_KINDS))]
         if not pend: raise ValueError(f"no pending privilege request for {target or '?'}")
-        r = pend[-1]; r.update(status="allowed" if ok else "denied", answered_by=who, answered_at=time.time())
+        r = pend[-1]
+        if r.get("kind") not in SUPER_KINDS:
+            r.update(status="allowed" if ok else "denied", answered_by=who, answered_at=time.time())
         r = dict(r)
-    if r.get("kind") == "super":
-        msg = (f"{who} ALLOWED @{r['target']} for {r['minutes']} min: {r['task'][:200]}" if ok else f"{who} denied @{r['target']}: {r['task'][:200]}")
-        core.team_post(super_channel(r["target"]), "crew", "all", msg, kind="privilege")
-        if r["project"] != GENERAL: core.team_post(r["project"], "crew", "all", msg, kind="privilege")
+    if r.get("kind") in SUPER_KINDS:
+        decide_super(r["id"], ok)
         return f"{'allowed' if ok else 'denied'} @{r['target']} ({r['id']})"
     msg = (f"{who} ALLOWED a privileged PC worker: {r['task'][:200]} — it starts when the PC node picks it up (the "
            "permission ends with that worker)") if ok else f"{who} denied the privileged worker: {r['task'][:200]}"
@@ -1416,8 +1527,9 @@ def supers():
     ns = nodes(); out = []
     for t, what in SUPER.items():
         node = next((n for n, v in ns.items() if t in v["targets"]), None)
-        r = next((i for i in reversed(privileges()) if i.get("kind") == "super" and i.get("target") == t
-                  and i["status"] in ("pending", "allowed", "running")), None)
+        items = privileges()
+        r = next((i for i in reversed(items) if i.get("kind") == "super" and i.get("target") == t
+                  and i["status"] in ("pending", "allowed", "running") and not _stale(i, items, time.time())), None)
         last = core.team_read(super_channel(t), limit=1)
         out.append({"target": t, "channel": super_channel(t), "what": what, "node": node,
                     "online": bool(node and ns[node]["online"]), "session": r["status"] if r else "",
@@ -1428,6 +1540,7 @@ def claim_privilege(node, targets=("pc",)):
     """a node takes one allowed request for one of its targets ("pc" workers, "root"/"home" super sessions):
     allowed -> running, atomically; None when there is none. Every call is also the node's heartbeat."""
     node_seen(node, targets)
+    expire_privileges()                                    # an old task never starts: the node's poll is the sweeper
     with _Priv() as items:
         for i in items:
             if i["status"] == "allowed" and (i.get("target") or "pc") in targets:
@@ -1442,6 +1555,7 @@ def report_privilege(rid, text, status="completed", node=""):
         r.update(status="done", result=status, ended_at=time.time()); r = dict(r)
     if r.get("kind") == "super":                                   # the session is over: its report and audit on #root/#home
         core.team_post(super_channel(r["target"]), f"@{r['target']}", "all", f"[session {status}] {text}"[:6000], kind="result")
+        expire_privileges()                                        # follow-ups for this session can't be sent any more
         if r["project"] != GENERAL and r.get("by") == LEADER:
             wake(r["project"], f"@{r['target']}", f"@{r['target']} session {status}: {text[:1500]}")
         return {"ok": True}

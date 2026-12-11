@@ -10,7 +10,7 @@ const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(KEY + k
 const save = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch { /* private mode */ } };
 
 export const S = $state({
-  projects: [], supers: [], requests: [], privileges: [], loaded: false,
+  projects: [], supers: [], requests: [], superRequests: [], privileges: [], loaded: false,
   channel: load("channel", GENERAL),
   cards: [], feedLoading: true,
   activity: null,
@@ -56,7 +56,7 @@ export const channels = () => [GENERAL, ...S.projects.map(p => p.project), DEPLO
 // waiting = its turn ended asking you something, working, idle, asleep, none (no leader)
 export function statusOf(p) {
   if (!p) return "none";
-  if (S.requests.some(r => r.project === p.project) || S.privileges.some(r => r.project === p.project)) return "attn";
+  if (S.requests.some(r => r.project === p.project) || S.superRequests.some(r => r.by === "@" + p.alias) || S.privileges.some(r => r.project === p.project)) return "attn";
   if (p.leader === "asleep" || p.leader === "none") return p.leader;
   if (p.live === "question") return "attn";
   if (p.live === "working" || p.leader === "working") return "working";
@@ -85,7 +85,7 @@ let feedToken = 0;
 export async function refreshOverview() {
   try {
     const o = await get("overview");
-    S.projects = o.projects || []; S.supers = o.supers || []; S.requests = o.requests || []; S.privileges = o.privileges || [];
+    S.projects = o.projects || []; S.supers = o.supers || []; S.requests = o.requests || []; S.superRequests = o.super_requests || []; S.privileges = o.privileges || [];
     S.offline = false;
     if (!S.loaded) {                                  // first load: nothing is "unread" yet, and a gone channel resets
       S.loaded = true;
@@ -298,6 +298,14 @@ export async function approve(id, ok) {
   refreshOverview();
 }
 
+// a @root/@home task: nothing to type, only Approve or Decline
+export async function decideSuper(id, ok) {
+  try {
+    const r = await post("approvals/decide", { id, approve: ok });
+    toast(!ok ? "declined" : r.status === "sent" ? "approved: sent to the running session" : "approved");
+  } catch (e) { toast(e.message, "error"); }
+  refreshOverview();
+}
 export async function answerPrivilege(r, ok) {
   await chat(`/${ok ? "allow" : "deny"} @${r.alias}`, r.project);
   refreshOverview();

@@ -560,7 +560,7 @@ class Raid(App):
             if j is None or j == 2: break
         for r in crew.privileges("pending"):
             any_ = True
-            j = await self.push_screen_wait(Pick(f"@{r['alias']} asks for a PRIVILEGED worker on your PC: {r['task'][:200]}"
+            j = await self.push_screen_wait(Pick((f"@{r['alias']}: approve this task? " if r.get("kind") in crew.SUPER_KINDS else f"@{r['alias']} asks for a PRIVILEGED worker on your PC: ") + r['task'][:200]
                                                  + (f" (why: {r['why']})" if r.get("why") else ""), ["Deny", "Allow", "Later"]))
             if j in (0, 1):
                 try: self.notify(crew.answer_privilege(r["id"], j == 1, core.HUMAN))

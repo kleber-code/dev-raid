@@ -56,8 +56,15 @@ APPROVABLE = ("connector",)
 
 
 def t_approvals_pending(a):
+    from . import crew
     now = time.time()
-    return {"approvals": [{"id": r["id"], "tool": r.get("tool", ""), "args": r.get("args", {}), "who": r.get("who", ""),
+    supers = [{"id": r["id"], "kind": "super", "tool": "super_session", "who": r["by"], "project": "",
+               "args": {k: r[k] for k in ("target", "task", "why", "minutes", "kind")},
+               "detail": f"@{r['target']} ({r['kind']}): {r['task']}",
+               "expires_in": max(0, int(r["ts"] + min(r["minutes"] * 60 or crew.PENDING_MAX_S, crew.PENDING_MAX_S) - now))
+               if r["kind"] == "start" else max(0, int(r["ts"] + crew.PENDING_MAX_S - now))}
+              for r in crew.super_pending()]
+    return {"approvals": supers + [{"id": r["id"], "tool": r.get("tool", ""), "args": r.get("args", {}), "who": r.get("who", ""),
                            "project": r.get("project", ""), "detail": r.get("detail", ""),
                            "expires_in": max(0, int(r.get("ts", now) + r.get("timeout", 120) - now))}
                           for r in core.pending_requests() if r.get("kind") in APPROVABLE]}
@@ -68,6 +75,12 @@ def t_approval_decide(a):
     if who not in ("luna", core.HUMAN):                         # a leader must never approve its own send
         return {"error": "only Luna (with Kleber's answer) or Kleber can answer approvals"}
     if not isinstance(ok, bool): return {"error": "approve must be true or false"}
+    from . import crew
+    if any(s["id"] == rid for s in crew.super_pending()):
+        if who != "luna" and not crew.is_human(): return {"error": "only Luna (with Kleber's answer) or Kleber can answer approvals"}
+        try: s = crew.decide_super(rid, ok, " via Luna" if who == "luna" else "")
+        except ValueError as e: return {"error": str(e)}
+        return {"ok": True, "id": rid, "status": "approved" if ok else "denied", "tool": "super_session", "request": s["status"]}
     r = core.answer_request(rid, ok, kinds=APPROVABLE, by=who)
     if not r: return {"error": f"no pending connector approval '{rid}' (already answered or expired)"}
     return {"ok": True, "id": r["id"], "status": r["status"], "tool": r.get("tool", "")}
@@ -438,10 +451,11 @@ def catalog():
         "mail_read": ("Proton Mail: headers and plain-text body of one inbox message", _s({"id": s}, ["id"]), _tool(t_mail_read)),
         "mail_draft": ("Proton Mail: save a DRAFT in Drafts (never sends); reply_to_id= a mail_search id",
                        _s(mail, ["to", "subject", "body"]), _tool(t_mail_draft)),
-        "approvals_pending": ("Approvals waiting for Kleber for calendar_create / whatsapp_send: id, tool, args, who, "
-                              "expires_in (s). Show each as an approval card", _s({}), _tool(t_approvals_pending)),
-        "approval_decide": ("Answer one pending calendar_create / whatsapp_send approval with Kleber's choice "
-                            "(approve true/false). Only those requests; never secrets, shells or deploys",
+        "approvals_pending": ("Approvals waiting for Kleber for calendar_create / whatsapp_send and for @root/@home "
+                              "(tool=super_session): id, tool, args, who, expires_in (s). Show each as an approval card", _s({}), _tool(t_approvals_pending)),
+        "approval_decide": ("Answer one pending calendar_create / whatsapp_send / super_session approval with Kleber's "
+                            "choice (approve true/false), only after his explicit answer to that request. Only those; never "
+                            "secrets, shells or deploys",
                             _s({"id": s, "approve": {"type": "boolean"}}, ["id", "approve"]), t_approval_decide),
         "whatsapp_send": ("Send a WhatsApp message through the hub (asks the human)",
                           _s({"to": s, "text": s, "channel": s}, ["to", "text"]), _tool(t_whatsapp_send)),

@@ -1,0 +1,207 @@
+"""@root/@home: Kleber never types, he approves or declines (web, paired phone, Luna). Follow-ups to a running session,
+stale tasks expire."""
+import os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
+import json, sys, threading, time, unittest, urllib.error, urllib.request
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
+from raidpoint import connector_tools as ct, core, crew, notify, phone, web   # noqa: E402
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        for f in [*core.DATA.glob("phone.*"), *core.TEAMDIR.glob("*.jsonl"), crew.PRIV, notify._file()]:
+            f.unlink(missing_ok=True)
+        d = core.DATA / "alpha-dir"; d.mkdir(parents=True, exist_ok=True)
+        core.update_projects(lambda db: db.__setitem__("alpha", {"dir": str(d), "alias": "al"}))
+        self.woken = []
+        p = mock.patch.object(crew, "wake", lambda project, frm, text, to=None: self.woken.append((project, text)))
+        p.start(); self.addCleanup(p.stop)
+        pane = _os.environ.pop("TMUX_PANE", None)                   # the tests act as a person unless they say otherwise
+        if pane: self.addCleanup(_os.environ.__setitem__, "TMUX_PANE", pane)
+
+    def ask(self, task, by=crew.LEADER, project="alpha", **kw):
+        return crew.request_super("root", task, kw.pop("why", "disk at 95%"), kw.pop("minutes", 60), by, project, **kw)
+
+    def session(self, task="old task"):
+        """an approved session, claimed by its node -> its id"""
+        rid = self.ask(task)["request"]
+        crew.decide_super(rid, True)
+        self.assertEqual(crew.claim_privilege("vps", ("root",))["task"], task)       # the node gets the approved text
+        return rid
+
+    def item(self, rid): return next(i for i in crew.privileges() if i["id"] == rid)
+
+    def age(self, rid, **fields):
+        with crew._Priv() as items:
+            next(i for i in items if i["id"] == rid).update(fields)
+
+
+class Requests(Base):
+    def test_start_request_emits_an_urgent_approval(self):
+        r = self.ask("free disk space\nthen report " + "x" * 1000)
+        self.assertEqual((r["status"], r["kind"]), ("pending", "start"))
+        ev = notify._read()[-1]
+        self.assertEqual((ev["kind"], ev["priority"], ev["project"], ev["title"]), ("approval", "urgent", "alpha", "[@root] free disk space"))
+        self.assertIn("x" * 1000, ev["body"]); self.assertIn("@al asks", ev["body"]); self.assertIn("why: disk at 95%", ev["body"])
+        self.assertEqual(ev["link"], "https://raid.satela.com.br/#approvals")
+        [p] = crew.super_pending()
+        self.assertEqual((p["target"], p["by"], p["minutes"], p["kind"]), ("root", "@al", 60, "start"))
+        self.assertIsNone(crew.claim_privilege("vps", ("root",)))                    # nothing runs before Kleber
+
+    def test_a_running_session_gets_a_follow_up_only_after_approval(self):
+        sess = self.session()
+        r = self.ask("new task")
+        self.assertEqual(r["kind"], "followup")
+        self.assertEqual(crew.super_pending()[0]["kind"], "followup")
+        self.assertEqual(notify._read()[-1]["title"], "[@root] new task")
+        self.assertEqual(crew.super_messages(sess), [])                              # never typed before the approval
+        self.assertIsNone(crew.claim_privilege("vps", ("root",)))
+        self.assertEqual(crew.decide_super(r["request"], True)["status"], "sent")
+        [m] = crew.super_messages(sess)
+        self.assertEqual(m["from"], "@al"); self.assertIn("approved by Kleber: new task", m["text"])
+        self.assertIsNone(crew.claim_privilege("vps", ("root",)))                    # no second session
+        with self.assertRaises(ValueError): crew.decide_super(r["request"], True)    # once only
+
+    def test_a_new_follow_up_replaces_the_askers_old_one(self):
+        self.session()
+        one = self.ask("one")["request"]
+        other = self.ask("from luna", by="luna", project=None)["request"]
+        two = self.ask("two")["request"]
+        self.assertEqual([p["id"] for p in crew.super_pending()], [other, two])
+        self.assertEqual(self.item(one)["status"], "replaced")
+        with self.assertRaises(ValueError): crew.decide_super(one, True)
+
+    def test_a_start_request_goes_into_a_session_that_began_meanwhile(self):
+        a = self.ask("a")["request"]; b = self.ask("b", by="luna", project=None)["request"]
+        crew.decide_super(a, True)
+        self.assertEqual([p["kind"] for p in crew.super_pending()], ["followup"])
+        self.assertEqual(crew.decide_super(b, True)["status"], "sent")
+
+    def test_decline_wakes_the_asker_and_types_nothing(self):
+        sess = self.session()
+        rid = self.ask("risky")["request"]
+        crew.decide_super(rid, False)
+        self.assertEqual(self.item(rid)["status"], "denied")
+        self.assertEqual(crew.super_messages(sess), [])
+        self.assertEqual(self.woken[-1][0], "alpha"); self.assertIn("declined by Kleber", self.woken[-1][1])
+        crew.decide_super(self.ask("x", by="luna", project=None)["request"], False)   # Luna reads it on #main
+        self.assertIn("declined by Kleber", core.team_read(crew.GENERAL)[-1]["text"])
+
+    def test_allow_and_deny_commands_still_work(self):
+        sess = self.session()
+        self.ask("typed way")
+        self.assertIn("allowed @root", crew.answer_privilege("root", True))
+        self.assertEqual(len(crew.super_messages(sess)), 1)
+
+    def test_only_kleber_types_into_a_running_session(self):
+        sess = self.session()
+        self.assertIn("waiting for Kleber", crew.chat(crew.super_channel("root"), "do it", who="luna"))
+        with mock.patch.object(crew, "is_human", lambda: False):              # an agent's shell: devraid crew say
+            self.assertIn("waiting for Kleber", crew.chat(crew.GENERAL, "@root rm it"))
+        self.assertEqual(crew.super_messages(sess), [])
+        self.assertEqual(crew.chat(crew.super_channel("root"), "check the logs"), "to @root")
+        self.assertEqual(len(crew.super_messages(sess)), 1)
+
+
+class Expiry(Base):
+    def test_an_unanswered_request_expires_after_its_session_length(self):
+        rid = self.ask("old", minutes=30)["request"]
+        self.age(rid, ts=time.time() - 31 * 60)
+        self.assertEqual(crew.super_pending(), []); self.assertEqual(crew.privileges("pending"), [])
+        with self.assertRaises(ValueError): crew.decide_super(rid, True)
+        self.assertEqual(self.item(rid)["status"], "expired")
+        self.assertIn("EXPIRED", self.woken[-1][1])
+
+    def test_an_approval_no_node_picked_up_never_starts_later(self):
+        rid = self.ask("old")["request"]; crew.decide_super(rid, True)
+        self.age(rid, answered_at=time.time() - 3601)
+        self.assertIsNone(crew.claim_privilege("vps", ("root",)))
+        self.assertEqual(self.item(rid)["status"], "expired")
+
+    def test_follow_up_expires_when_its_session_ends(self):
+        sess = self.session()
+        rid = self.ask("later")["request"]
+        crew.report_privilege(sess, "done", node="vps")
+        self.assertEqual(self.item(rid)["status"], "expired")
+        self.assertIn("session ended", self.woken[-1][1])
+        self.assertEqual(self.ask("again")["kind"], "start")
+
+    def test_a_session_whose_node_died_does_not_swallow_new_work(self):
+        sess = self.session()
+        self.age(sess, claimed_at=time.time() - 3600 - crew.RUN_GRACE_S - 1)
+        self.assertEqual(self.ask("again")["kind"], "start")
+
+
+class Routes(Base):
+    def setUp(self):
+        super().setUp()
+        phone._HITS.clear()
+        p = mock.patch.object(web, "check_session", lambda cookie, cfg, cached=True: "ok" if cookie == "sid=admin" else "login")
+        p.start(); self.addCleanup(p.stop)
+        self.srv = web.make_server(0)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close); self.addCleanup(self.srv.shutdown)
+        self.base = f"http://127.0.0.1:{self.srv.server_port}"
+
+    def req(self, path, body=None, headers=None):
+        h = {"Content-Type": "application/json"} if body is not None else {}
+        h.update(headers or {})
+        r = urllib.request.Request(self.base + path, data=None if body is None else json.dumps(body).encode(), headers=h)
+        try:
+            with urllib.request.urlopen(r, timeout=10) as res: return res.status, json.loads(res.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            with e: return e.code, json.loads(e.read() or b"{}")
+
+    def test_web_approve_and_decline(self):
+        a = self.ask("one")["request"]
+        body = {"id": a, "approve": True}
+        self.assertEqual(self.req("/api/approvals/decide", body)[0], 401)
+        self.assertEqual(self.req("/api/approvals/decide", body, {"Cookie": "sid=admin"})[0], 403)   # no X-Raid
+        owner = {"Cookie": "sid=admin", "X-Raid": "1"}
+        o = self.req("/api/overview", headers={"Cookie": "sid=admin"})[1]
+        self.assertEqual([r["task"] for r in o["super_requests"]], ["one"]); self.assertEqual(o["privileges"], [])
+        self.assertEqual(self.req("/api/approvals/decide", {"id": a, "approve": "yes"}, owner)[0], 400)
+        self.assertEqual(self.req("/api/approvals/decide", body, owner), (200, {"ok": True, "status": "allowed"}))
+        b = self.ask("two")["request"]
+        self.assertEqual(self.req("/api/approvals/decide", {"id": b, "approve": False}, owner)[1]["status"], "denied")
+
+    def test_only_a_paired_phone_lists_and_decides(self):
+        rid = self.ask("from the leader")["request"]
+        body = {"id": rid, "approve": True}
+        for h in ({}, {"Authorization": "Bearer nope"}, {"Cookie": "sid=admin", "X-Raid": "1"}):
+            self.assertEqual(self.req("/api/phone/approvals", headers=h)[0], 401)
+            self.assertEqual(self.req("/api/phone/approvals/decide", body, h)[0], 401)
+        dev = phone.claim(phone.create_code("Launcher")["code"], "Pixel 9")
+        h = {"Authorization": "Bearer " + dev["token"]}
+        code, r = self.req("/api/phone/approvals", headers=h)
+        self.assertEqual(code, 200)
+        self.assertEqual(set(r["approvals"][0]), {"id", "target", "task", "by", "why", "minutes", "kind", "ts"})
+        self.assertEqual(self.req("/api/phone/approvals/decide", body, h), (200, {"ok": True, "status": "allowed"}))
+        self.assertIn(f"approved by Kleber (phone: Pixel 9 #{dev['id']})", core.team_read("_root")[-1]["text"])
+        self.assertEqual(self.req("/api/phone/approvals/decide", body, h)[0], 400)
+        self.assertEqual(self.req("/api/phone/team", {"project": "general", "text": "@root go"}, h)[0], 403)   # still no typing
+
+
+class Luna(Base):
+    def test_luna_lists_and_passes_kleber_s_answer(self):
+        rid = self.ask("clean up")["request"]
+        reset = core.CALLER.set("luna"); self.addCleanup(core.CALLER.reset, reset)
+        [a] = ct.t_approvals_pending({})["approvals"]
+        self.assertEqual((a["id"], a["tool"], a["args"]["task"], a["who"]), (rid, "super_session", "clean up", "@al"))
+        self.assertGreater(a["expires_in"], 3500)
+        self.assertEqual(ct.t_approval_decide({"id": rid, "approve": True})["status"], "approved")
+        self.assertIn("approved by Kleber via Luna", core.team_read("_root")[-1]["text"])
+        self.assertIn("error", ct.t_approval_decide({"id": rid, "approve": True}))
+
+    def test_a_leader_cannot_approve_its_own_request(self):
+        rid = self.ask("clean up")["request"]
+        with mock.patch.object(core, "whoami", lambda project=None: crew.LEADER):
+            self.assertIn("error", ct.t_approval_decide({"id": rid, "approve": True}))
+        self.assertEqual(self.item(rid)["status"], "pending")
+
+
+if __name__ == "__main__":
+    unittest.main()

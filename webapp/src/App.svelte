@@ -36,7 +36,7 @@
   const proj = $derived(isProject(S.channel));
   const st = $derived(p ? statusOf(p) : null);
   const awake = $derived(!!S.activity?.leader.pane || st === "working");
-  const pending = $derived(S.requests.length + S.privileges.length);
+  const pending = $derived(S.requests.length + S.superRequests.length + S.privileges.length);
 
   function onKey(e) {
     const k = e.key;

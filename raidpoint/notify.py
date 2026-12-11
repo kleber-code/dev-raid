@@ -46,7 +46,7 @@ def emit(kind, priority, project, title, body="", link=""):
                 try: last = int(json.loads(l)["id"]); break
                 except (ValueError, KeyError, TypeError): continue
             ev = {"id": last + 1, "ts": time.time(), "priority": "urgent" if priority == "urgent" else "normal",
-                  "kind": kind, "project": project or "", "title": str(title)[:140], "body": str(body)[:600],
+                  "kind": kind, "project": project or "", "title": str(title)[:140], "body": str(body)[:2800 if kind == "approval" else 600],
                   "link": str(link)[:500], "acked": False}
             lines = (lines + [json.dumps(ev, ensure_ascii=False)])[-KEEP:]
             f.seek(0); f.truncate(); f.write("\n".join(lines) + "\n")

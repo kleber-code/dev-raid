@@ -59,6 +59,15 @@ Design agreed with Kleber on 2026-12-08, using patterns from Nous Research's Her
 - The PC node never accepts shell commands from the VPS, only "start a privileged worker for this allowed task";
   secrets and SSH keys never leave the PC. While the PC is off, the request waits ("waiting for PC").
 
+## @root and @home: Kleber only approves or declines
+
+- A leader or Luna calls `request_super(target, task, why, minutes)` at any time. With no session it is a request to
+  start one; with a session on it is a **follow-up**, typed into that session only after Kleber approves (a new
+  follow-up of the same asker replaces the waiting one).
+- Kleber taps **Approve** or **Decline** in the web app or the phone launcher ([phone-api.md](phone-api.md)), or tells
+  Luna, who answers with `approval_decide`. Nothing to type. A decline wakes the asker.
+- Old requests expire (session length, at most 24 h; a follow-up when its session ends), so an old task never starts late.
+
 ## Models: the rail of locks (built)
 
 Per-tier chains, a provider out of quota is locked until it resets (`raidpoint/crew.py`):

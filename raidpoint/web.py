@@ -217,6 +217,11 @@ def act(path, b):
     if path == "/api/pr-action":                                                # the logged-in person: Kleber
         from . import prs
         return prs.act(str(b.get("project", "")), b.get("number"), b.get("action"), core.HUMAN, b.get("comment", ""))
+    if path == "/api/approvals/decide":                                         # Approve / Decline a @root/@home request
+        from . import crew
+        if not crew.is_human(): raise PermissionError("only Kleber can approve or decline")
+        if not isinstance(b.get("approve"), bool): raise ValueError("approve must be true or false")
+        return {"ok": True, "status": crew.decide_super(str(b.get("id", "")), b["approve"])["status"]}
     if path == "/api/kanban/move":                                              # Kleber only (kanban.move refuses agents)
         from . import kanban
         return {"ok": True, "task": kanban.move(str(b.get("project", "")), str(b.get("id", "")), str(b.get("status", "")), core.HUMAN)}
@@ -539,8 +544,8 @@ class TermStream:
 
 
 # ---------------------------------------------------------------- HTTP
-PHONE_GET = ("/api/phone/projects", "/api/phone/team")           # a paired phone's own token (Bearer), never the cookie
-PHONE_POST = ("/api/phone/pair/claim", "/api/phone/team")        # (claim has no auth at all: the code is the proof)
+PHONE_GET = ("/api/phone/projects", "/api/phone/team", "/api/phone/approvals")   # a paired phone's own token (Bearer), never the cookie
+PHONE_POST = ("/api/phone/pair/claim", "/api/phone/team", "/api/phone/approvals/decide")   # (claim has no auth at all: the code is the proof)
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "devraid-web"
@@ -592,12 +597,13 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _phone_auth(self):
-        """Authorization: Bearer <device token>. Only the PHONE_* routes call this."""
+        """Authorization: Bearer <device token> -> that paired device. Only the PHONE_* routes call this."""
         from . import phone
         scheme, _, token = (self.headers.get("Authorization") or "").partition(" ")
-        if scheme.lower() == "bearer" and phone.check_token(token.strip()): return True
+        dev = phone.check_token(token.strip()) if scheme.lower() == "bearer" else None
+        if dev: return dev
         self._send(401, {"error": "unpaired"})
-        return False
+        return None
 
     def _client_address(self):
         """who is asking, for the rate limit: behind Caddy (loopback) the first X-Forwarded-For hop"""
@@ -610,6 +616,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not self._phone_auth(): return
             if path == "/api/phone/projects": return self._send(200, {"channels": phone.channels()})
+            if path == "/api/phone/approvals":
+                from . import crew
+                return self._send(200, {"approvals": crew.super_pending()})
             ch = phone.channel(q.get("project", ""), _proj)
             return self._send(200, {"messages": phone.messages(ch, q.get("since") or 0, q.get("limit") or 100)})
         except ValueError as e: return self._send(400, {"error": str(e)})
@@ -617,11 +626,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _phone_post(self, path):
         from . import crew, phone
-        claim = path == "/api/phone/pair/claim"
+        claim = path == "/api/phone/pair/claim"; dev = None
         try:
             if claim:
                 if not phone.allow_claim(self._client_address()): return self._send(429, {"error": "too many attempts"})
-            elif not self._phone_auth(): return
+            else:
+                dev = self._phone_auth()
+                if not dev: return
             if "application/json" not in (self.headers.get("Content-Type") or ""):     # a cross-site form can't send it
                 return self._send(415, {"error": "send application/json"})
             n = max(0, int(self.headers.get("Content-Length") or 0))
@@ -631,6 +642,10 @@ class Handler(BaseHTTPRequestHandler):
             if claim:
                 r = phone.claim(b.get("code"), b.get("device"))
                 return self._send(200, r) if r else self._send(400, {"error": "invalid or expired code"})
+            if path == "/api/phone/approvals/decide":          # Kleber's own paired device answers for @root/@home
+                if not isinstance(b.get("approve"), bool): raise ValueError("approve must be true or false")
+                r = crew.decide_super(str(b.get("id", "")), b["approve"], f" (phone: {dev['device']} #{dev['id']})")
+                return self._send(200, {"ok": True, "status": r["status"]})
             ch = phone.channel(str(b.get("project", "")), _proj)
             text = str(b.get("text") or "").strip()[:MAX_TEXT]
             if not text: raise ValueError("empty message")
@@ -703,7 +718,8 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/overview", "/api/feed", "/api/activity"):              # the crew view model (same as the TUI)
                 from . import crew
                 if path == "/api/overview": return self._send(200, {"projects": _with_live(crew.overview()), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
-                                                                    "requests": core.pending_requests(), "privileges": crew.privileges("pending")})
+                                                                    "requests": core.pending_requests(), "super_requests": crew.super_pending(),
+                                                                    "privileges": [r for r in crew.privileges("pending") if r.get("kind") not in crew.SUPER_KINDS]})
                 if path == "/api/feed":
                     ch = q.get("channel", "")
                     if ch not in (crew.GENERAL, crew.DEPLOY) and ch not in {crew.super_channel(t) for t in crew.SUPER}: ch = _proj(ch)

@@ -606,7 +606,7 @@ class Crew(unittest.TestCase):
         raid = mobile.Raid(core); rpc = lambda path, body: mobile.handle(raid, {"path": path, "body": body})[1]
         r = crew.request_super("root", "free disk space on the VPS", "disk at 95%", 30, by=crew.LEADER, project="demo")
         self.assertEqual(r["status"], "pending")
-        self.assertIn("/allow @root", core.team_read("_root")[-1]["text"])
+        self.assertIn("Approve or Decline", core.team_read("_root")[-1]["text"])
         crew.ensure_leader("demo"); time.sleep(0.5)
         os.environ["TMUX_PANE"] = crew._leader_pane("demo")["id"]
         try:

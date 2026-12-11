@@ -3,7 +3,7 @@
 Base URL `https://raid.satela.com.br` (the same paths also work under `/raid`). JSON in and out. Every POST needs
 `Content-Type: application/json`. Times are unix seconds (float). Errors are `{"error": "..."}`.
 
-A paired phone posts **as Kleber**, but only plain messages: text starting with `/` (commands) or mentioning `@root`/`@home` gets `403` (do those in the web app). Lost phone: revoke it.
+A paired phone posts **as Kleber**, but only plain messages: text starting with `/` (commands) or mentioning `@root`/`@home` gets `403`. For `@root`/`@home` the phone only approves or declines (below). Lost phone: revoke it.
 
 ## Pairing
 
@@ -36,7 +36,7 @@ The token appears only in this answer (the server keeps its sha256): store it in
 
 ## With the token
 
-Send `Authorization: Bearer <token>`. No cookie, no `X-Raid`. The token works only on the three requests below.
+Send `Authorization: Bearer <token>`. No cookie, no `X-Raid`. The token works only on the requests of this section.
 `401 {"error": "unpaired"}` means unknown or revoked: delete the token and pair again.
 
 ### Channels
@@ -88,6 +88,34 @@ POST /api/phone/team
 ```
 
 Same behaviour as typing in the web app: in a project it goes to its leader, in `general` to Luna.
+
+### Approve or decline `@root` / `@home`
+
+Leaders and Luna send tasks for the super agents; nothing runs until Kleber taps. These two routes are the only way a
+phone touches `@root`/`@home` (the paired phone is Kleber's own device). Nothing is typed.
+
+```
+GET /api/phone/approvals
+
+200 {"approvals": [
+  {"id": "1a2b3c4d", "target": "root", "task": "full task text", "by": "@raid", "why": "disk at 95%",
+   "minutes": 60, "kind": "start", "ts": 1796900000.0}
+]}
+
+POST /api/phone/approvals/decide
+{"id": "1a2b3c4d", "approve": true}
+
+200 {"ok": true, "status": "allowed" | "sent" | "denied"}
+400 {"error": "no pending @root/@home request ... (answered, replaced or expired)"}   // reload the list
+```
+
+- Oldest first; an empty list means nothing waits. `target`: `root` (the VPS) or `home` (Kleber's PC). `by`: `@alias` or `luna`.
+- `kind` `start`: approving starts a session of `minutes` minutes (`status: allowed`). `kind` `followup`: a session is
+  already running, approving types the task into it (`status: sent`); `minutes` is what is left of that session.
+- Show the whole `task` and `why`, one **Approve** and one **Decline** button (confirm Approve with a second tap).
+- A request expires after its session length (at most 24 h); a follow-up also expires when its session ends.
+- The decision is written on the `#root`/`#home` channel with the device: `approved by Kleber (phone: Pixel 9 #3)`.
+- New requests also arrive as an urgent `approval` event (title `[@root] <first line of the task>`).
 
 ## Manage phones (owner: web session, or the CLI)
 

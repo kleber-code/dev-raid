@@ -3,7 +3,7 @@
   import { S, GENERAL, DEPLOY, select, unread, setTheme, statusOf, STATUS_TEXT, openPrs, openKanban, openPhone } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
 
-  const pending = $derived(S.requests.length + S.privileges.length);
+  const pending = $derived(S.requests.length + S.superRequests.length + S.privileges.length);
   function sub(p) {
     const bits = [STATUS_TEXT[statusOf(p)]];
     if (p.workers) bits.push(`${p.workers} worker${p.workers > 1 ? "s" : ""}`);

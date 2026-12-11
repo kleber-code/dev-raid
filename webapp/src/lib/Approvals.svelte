@@ -1,23 +1,37 @@
 <script>
-  // A banner while something waits for you: agents' approval requests (/api/approve) and leaders asking for a
-  // privileged worker on your PC (/allow @alias or /deny @alias in that project's channel).
-  import { S, approve, answerPrivilege } from "./store.svelte.js";
+  // A banner while something waits for you: tasks for @root/@home (/api/approvals/decide), agents' approval requests
+  // (/api/approve) and leaders asking for a privileged worker on your PC (/allow @alias or /deny @alias).
+  import { S, approve, decideSuper, answerPrivilege } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
   import ConfirmButton from "./ConfirmButton.svelte";
 
-  let open = $state(!matchMedia("(max-width: 759px)").matches);   // folded on a phone (it would fill the screen)
-  const n = $derived(S.requests.length + S.privileges.length);
+  const wide = !matchMedia("(max-width: 759px)").matches;
+  let picked = $state(null);                 // what you chose; before that: folded on a phone, unless a @root task waits
+  const open = $derived(picked ?? (wide || S.superRequests.length > 0 || location.hash === "#approvals"));
+  const n = $derived(S.requests.length + S.superRequests.length + S.privileges.length);
 </script>
 
 {#if n}
   <section class="approvals" aria-label="Waiting for you">
-    <button class="ap-head" onclick={() => (open = !open)} aria-expanded={open}>
+    <button class="ap-head" onclick={() => (picked = !open)} aria-expanded={open}>
       <Icon name="alert" size={18} />
       <span>{n} {n > 1 ? "things wait" : "thing waits"} for you</span>
       <span class="ap-chev" class:open><Icon name="down" size={16} /></span>
     </button>
     {#if open}
       <div class="ap-list">
+        {#each S.superRequests as r (r.id)}
+          <div class="ap-item">
+            <div class="ap-body">
+              <div class="ap-what"><b>@{r.target}</b>{" · "}{r.by} asks{" · "}{r.kind === "followup" ? `new task for the running session (${r.minutes} min left)` : `start a session, ${r.minutes} min`}</div>
+              <pre class="ap-detail">{r.task}{#if r.why}{"\n"}why: {r.why}{/if}</pre>
+            </div>
+            <div class="ap-btns">
+              <ConfirmButton class="btn ok" ask="Tap again to approve" onconfirm={() => decideSuper(r.id, true)}>Approve</ConfirmButton>
+              <button class="btn bad" onclick={() => decideSuper(r.id, false)}>Decline</button>
+            </div>
+          </div>
+        {/each}
         {#each S.requests as r (r.id)}
           <div class="ap-item">
             <div class="ap-body">

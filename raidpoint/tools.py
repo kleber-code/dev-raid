@@ -445,7 +445,9 @@ TOOLS.update({
                           "PC folder", _s({"task": {"type": "string"}, "why": {"type": "string"}, "folder": {"type": "string"}},
                                           ["task", "why"]), t_request_privilege),
     "request_super": ("Ask Kleber for a SUPER agent session for one task: target='root' (the whole VPS as root) or 'home' "
-                      "(his PC); it starts only after his /allow and ends at the time limit (minutes, default 60)",
+                      "(his PC); it starts only after he approves and ends at the time limit (minutes, default 60). Send it any "
+                      "time: if a session is already running, the task is a follow-up, typed into it after he approves (your new "
+                      "follow-up replaces your waiting one). Do not ask him to type anything",
                       _s({"target": {"type": "string"}, "task": {"type": "string"}, "why": {"type": "string"},
                           "minutes": {"type": "integer"}}, ["target", "task", "why"]), t_request_super),
     "think": ("Ask the thinker chain (Claude Opus first, then the next one with quota) for a deeper answer: plans, reviews, "
