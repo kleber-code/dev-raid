@@ -25,6 +25,7 @@ test("expand does not change the cards it was given", () => {
 test("tool icons and the status chip", () => {
   assert.deepEqual(["$ ls", "Read x", "mcp__a__b {}", "ToolSearch {}"].map(toolIcon), ["term", "file", "plug", "tool"]);
   assert.equal(timeLeft(3700, 0), "1 h 2 min left");
+  assert.equal(timeLeft(3600, 0), "1 h left");
   assert.equal(chipOf({ session: "running", online: true, until: 600 }, 0).text, "running · 10 min left");
   assert.equal(chipOf({ session: "blocked", online: true }).cls, "warn");
   assert.equal(chipOf({ session: "", online: false }).text, "offline");

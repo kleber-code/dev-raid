@@ -29,7 +29,7 @@ export function toolIcon(summary) {
 
 export const timeLeft = (until, now) => {
   const m = Math.max(0, Math.ceil((until - now) / 60));
-  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min left` : `${m} min left`;
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min ` : ""}left` : `${m} min left`;
 };
 
 // the status chip of a super agent (crew.supers); now in seconds

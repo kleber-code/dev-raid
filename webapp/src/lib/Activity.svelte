@@ -1,11 +1,13 @@
 <script>
   // The right side: what is happening in the open channel's project now (leader, workers and their task, other
   // terminals, open tasks, the app); in #main the whole crew, in #deploy the apps. Click an agent to open its terminal.
-  import { S, GENERAL, DEPLOY, isProject, select, openTerm, chat, answerPrivilege } from "./store.svelte.js";
+  import { S, GENERAL, DEPLOY, isProject, superOf, select, openTerm, chat, answerPrivilege } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
+  import { chipOf } from "./supers.js";
   import ConfirmButton from "./ConfirmButton.svelte";
 
   const a = $derived(S.activity);
+  const sup = $derived(superOf(S.channel));
   const ago = ts => {
     if (!ts) return "";
     const s = Math.max(0, Date.now() / 1000 - ts);
@@ -20,7 +22,19 @@
 </script>
 
 <div class="act-scroll">
-  {#if isProject(S.channel)}
+  {#if sup}
+    {@const chip = chipOf(sup)}
+    <section class="act-sec">
+      <h3>Super agent</h3>
+      <div class="agent big">
+        <span class="dot {sup.session === 'running' ? 'working' : sup.session === 'blocked' ? 'waiting' : sup.online ? 'idle' : 'none'}"></span>
+        <span class="agent-main">
+          <span class="agent-name">@{sup.target} <span class="badge {chip.cls}">{chip.text}</span></span>
+          <span class="agent-sub">{sup.what} · {sup.node ? `${sup.node} ${sup.online ? "online" : "offline"}` : "no machine connected"}</span>
+        </span>
+      </div>
+    </section>
+  {:else if isProject(S.channel)}
     {#if !a}
       <p class="act-empty">Loading…</p>
     {:else}

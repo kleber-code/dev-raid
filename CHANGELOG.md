@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **@root / @home:** their channels look like a leader's (agent cards, compact tool rows, status chip with time left,
+  the current task). A session whose login expired or quota ran out is marked blocked, Kleber is told once (message and
+  urgent event) and the task is sent again to the next session. Update the server and restart the nodes.
 - **Phone API:** the Android launcher reads and posts to the channels with its own paired token (`/api/phone/*`,
   docs/phone-api.md). `devraid phone pair|list|revoke`. The web app has a "Connect a phone" panel (sidebar and Ctrl+K)
   that makes the code and lists or revokes phones. Update the server.
