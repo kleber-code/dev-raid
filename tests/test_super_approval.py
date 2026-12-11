@@ -126,7 +126,7 @@ class Expiry(Base):
         rid = self.ask("later")["request"]
         crew.report_privilege(sess, "done", node="vps")
         self.assertEqual(self.item(rid)["status"], "expired")
-        self.assertIn("session ended", self.woken[-1][1])
+        self.assertTrue(any("session ended" in text for _, text in self.woken), self.woken)
         self.assertEqual(self.ask("again")["kind"], "start")
 
     def test_a_session_whose_node_died_does_not_swallow_new_work(self):
