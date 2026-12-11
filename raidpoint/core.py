@@ -557,6 +557,9 @@ def up(names=None, everything=False, bare=False):
     on = alive(); out = []
     for n, p in load_projects().items():
         st = [] if bare else [e for e in (p.get("startup") or []) if str(e).strip()]
+        if p.get("crew"):                                  # the crew opens its own leader: an extra AI pane is a ghost
+            presets = {a["name"].lower() for a in agents_cfg() if a.get("cmd")}
+            st = [e for e in st if str(e).strip().lower() not in presets]
         if names:
             if n not in names: continue
         elif p.get("host") or not (everything or st or p.get("autostart")) or (p.get("term") and not st): continue
