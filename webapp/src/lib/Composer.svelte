@@ -3,7 +3,7 @@
   // commands and leaders. Images (attach or paste) are uploaded into the project and sent as "[image] <path>" lines,
   // so the leader can open them. The mic dictates live: the text builds in the box while you talk (server transcription).
   import { untrack } from "svelte";
-  import { S, isProject, label, chat, upload, toast } from "./store.svelte.js";
+  import { S, isProject, superOf, label, chat, upload, toast } from "./store.svelte.js";
   import { segmenter, wavB64 } from "./dictation.js";
   import { post } from "./api.js";
   import Icon from "./Icon.svelte";
@@ -49,8 +49,10 @@
   });
 
   const narrow = matchMedia("(max-width: 759px)").matches;
+  const sup = $derived(superOf(S.channel));
   const placeholder = $derived(isProject(S.channel) ? `Message @${label(S.channel)}` + (narrow ? "" : " — / for commands")
-    : S.channel === "_root" || S.channel === "_home" ? `Tell @${S.channel.slice(1)} what to do (starts a 60 min session)`
+    : sup ? (["running", "allowed"].includes(sup.session) ? `Message @${sup.target}`
+      : sup.session === "blocked" ? "Logged in again? Write to resend the task" : `Tell @${sup.target} what to do (starts a 60 min session)`)
     : S.channel === "_general" ? "Message the team room" : narrow ? "A note, or /redeploy @x" : "A note on #deploy, or /redeploy @alias");
 
   async function send() {

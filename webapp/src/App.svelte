@@ -5,6 +5,7 @@
   import { S, GENERAL, isProject, superOf, label, projectOf, step, closeTerm, startPolling, statusOf, STATUS_TEXT, setTab, interrupt, closeReview, closeTask, enableNotifications } from "./lib/store.svelte.js";
   import Sidebar from "./lib/Sidebar.svelte";
   import Feed from "./lib/Feed.svelte";
+  import SuperBar from "./lib/SuperBar.svelte";
   import Live from "./lib/Live.svelte";
   import Composer from "./lib/Composer.svelte";
   import Activity from "./lib/Activity.svelte";
@@ -27,8 +28,7 @@
 
   const p = $derived(projectOf(S.channel));
   const subtitle = $derived(S.channel === GENERAL ? "Luna · the master"
-    : superOf(S.channel) ? `${superOf(S.channel).what} · ${superOf(S.channel).online ? "online" : "offline"}`
-      + (superOf(S.channel).session ? ` · ${superOf(S.channel).session}` : " · no session")
+    : superOf(S.channel) ? superOf(S.channel).what
     : !isProject(S.channel) ? "deploys of every app"
     : p ? `${STATUS_TEXT[statusOf(p)]}${S.activity?.leader.model ? " · " + S.activity.leader.model : ""}`
       + (S.activity?.workers.length ? ` · ${S.activity.workers.length} workers` : "")
@@ -94,6 +94,7 @@
         onclick={() => { if (matchMedia("(max-width: 759px)").matches) S.view = "activity"; else S.drawer = !S.drawer; }}><Icon name="pulse" /></button>
     </header>
     <Approvals />
+    {#if superOf(S.channel)}{#key S.channel}<SuperBar />{/key}{/if}
     {#if proj && S.tab === "live"}<Live />{:else}<Feed />{/if}
     <Composer />
     {/if}
