@@ -442,6 +442,8 @@ from . import connector_tools as _connector_tools   # calendar_*, gmail_*, mail_
 TOOLS.update(_connector_tools.catalog())
 from . import notify as _notify
 TOOLS.update(_notify.catalog())
+from . import phone as _phone                 # phone_mint / phone_revoke (Luna only, through the hub)
+TOOLS.update(_phone.catalog())
 
 def t_set_profile(a):
     from . import crew, profiles

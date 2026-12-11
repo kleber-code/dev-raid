@@ -18,7 +18,7 @@ HUB_TOOLS = {"list_projects", "list_agents", "live_events", "prs", "read_output"
              "satela_apps", "satela_status", "satela_releases", "satela_deploy_log", "satela_logs", "request_super",
              "connectors_status", "calendar_list", "calendar_create", "gmail_search", "gmail_read", "gmail_draft",
              "mail_search", "mail_read", "mail_draft", "whatsapp_send",
-             "pr_inbox", "pr_action", "approvals_pending", "approval_decide", "notify_events", "notify_ack",
+             "pr_inbox", "pr_action", "approvals_pending", "approval_decide", "notify_events", "notify_ack", "phone_mint", "phone_revoke",
              "set_profile", "get_profiles"}
 INSTRUCTIONS = ("/dev/raid crew hub for Luna, Kleber's chief of staff (Kleber is the CEO; project leaders are managers, workers do one task each: give each leader work in its own project and let leaders delegate across projects). Start with crew_overview (everything in one call). The crew runs on the VPS 24/7; Kleber's PC being off only means PC-only work (@home) waits. Projects are channels and each has a LEADER with a short @alias "
                 "(crew_status lists them, asleep or awake, plus PC nodes and quota locks). To give a leader work, call "

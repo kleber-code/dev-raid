@@ -110,7 +110,8 @@ def check_token(token):
 
 
 def devices():
-    return [{k: dev[k] for k in ("id", "name", "device", "created", "last_used")} for dev in _load()["devices"]]
+    return [{**{k: dev[k] for k in ("id", "name", "device", "created", "last_used")}, "via_luna": bool(dev.get("luna_device_id"))}
+            for dev in _load()["devices"]]
 
 
 def revoke(device_id):
@@ -120,6 +121,66 @@ def revoke(device_id):
         found = len(keep) < len(d["devices"])
         d["devices"] = keep
     return found
+
+
+# ---------------------------------------------------------------- one pairing: Luna mints for her own paired phones
+BASE = "https://raid.satela.com.br"
+LUNA_ID_MAX = 80
+
+def _luna_id(value):
+    s = str(value if value is not None else "").strip()
+    if not s or len(s) > LUNA_ID_MAX or not s.isprintable(): raise ValueError("luna_device_id is required (max 80 characters)")
+    return s
+
+
+def mint(luna_device_id, device="", name=""):
+    """a device token for the phone Luna paired (no second code). One token per Luna device: minting again replaces it.
+    -> {"token", "id", "name", "base"} (the only time the token exists in clear)"""
+    lid = _luna_id(luna_device_id)
+    token = secrets.token_urlsafe(32)
+    with _state() as d:
+        d["devices"] = [x for x in d["devices"] if x.get("luna_device_id") != lid]
+        d["seq"] += 1
+        nm = _name(name, "Launcher (via Luna)")
+        d["devices"].append({"id": d["seq"], "name": nm, "device": _name(device, "unknown"), "hash": _hash(token),
+                             "created": time.time(), "last_used": 0, "luna_device_id": lid})
+        return {"token": token, "id": d["seq"], "name": nm, "base": BASE}
+
+
+def revoke_luna(luna_device_id):
+    """Luna disconnected that phone: its dev raid token stops working at once. True when there was one."""
+    lid = _luna_id(luna_device_id)
+    with _state() as d:
+        keep = [x for x in d["devices"] if x.get("luna_device_id") != lid]
+        found = len(keep) < len(d["devices"]); d["devices"] = keep
+    return found
+
+
+def _luna_only():
+    if core.whoami(None) != "luna": raise ValueError("phone_mint and phone_revoke are for Luna only (through the hub)")
+
+
+def t_phone_mint(a):
+    _luna_only()
+    return mint(a.get("luna_device_id"), a.get("device", ""), a.get("name", ""))
+
+
+def t_phone_revoke(a):
+    _luna_only()
+    return {"ok": revoke_luna(a.get("luna_device_id"))}
+
+
+def catalog():
+    from .tools import _s
+    return {
+        "phone_mint": ("Luna only: a dev raid phone token for a phone already paired with Luna (one pairing, no second code). "
+                       "luna_device_id = Luna's own device id; minting again for the same id replaces the old token. Returns "
+                       "{token, id, name, base}: give token+base to that phone only, never log it (docs/phone-api.md)",
+                       _s({"luna_device_id": {"type": "string"}, "device": {"type": "string"}, "name": {"type": "string"}},
+                          ["luna_device_id"]), t_phone_mint),
+        "phone_revoke": ("Luna only: Luna disconnected this device, so revoke its dev raid phone token at once. Returns {ok}",
+                         _s({"luna_device_id": {"type": "string"}}, ["luna_device_id"]), t_phone_revoke),
+    }
 
 
 # ---------------------------------------------------------------- what the phone reads

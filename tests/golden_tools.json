@@ -1176,6 +1176,50 @@
   "name": "notify_ack"
  },
  {
+  "description": "Luna only: a dev raid phone token for a phone already paired with Luna (one pairing, no second code). luna_device_id = Luna's own device id; minting again for the same id replaces the old token. Returns {token, id, name, base}: give token+base to that phone only, never log it (docs/phone-api.md)",
+  "inputSchema": {
+   "properties": {
+    "device": {
+     "type": "string"
+    },
+    "luna_device_id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "luna_device_id"
+   ],
+   "type": "object"
+  },
+  "name": "phone_mint"
+ },
+ {
+  "description": "Luna only: Luna disconnected this device, so revoke its dev raid phone token at once. Returns {ok}",
+  "inputSchema": {
+   "properties": {
+    "luna_device_id": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "luna_device_id"
+   ],
+   "type": "object"
+  },
+  "name": "phone_revoke"
+ },
+ {
   "description": "LEADERS and Luna: set YOUR OWN profile icon, shown beside your messages in every client: icon = one emoji or symbol (max 8 characters), image_url = optional https picture (never fetched by dev raid). Both empty = back to your initial. Your colour does not change",
   "inputSchema": {
    "properties": {
