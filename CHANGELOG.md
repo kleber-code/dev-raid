@@ -5,6 +5,9 @@
 - @root/@home: Kleber only approves or declines (web app, phone launcher, Luna). Leaders and Luna send work at any time;
   with a session running it is a follow-up, typed in only after approval. Old requests expire; agents can no longer type
   into a running super session on their own.
+- **@root / @home:** their channels look like a leader's (agent cards, compact tool rows, status chip with time left,
+  the current task). A session whose login expired or quota ran out is marked blocked, Kleber is told once (message and
+  urgent event) and a retry of the task waits for Approve. Update the server and restart the nodes.
 - **Phone API:** the Android launcher reads and posts to the channels with its own paired token (`/api/phone/*`,
   docs/phone-api.md). `devraid phone pair|list|revoke`. The web app has a "Connect a phone" panel (sidebar and Ctrl+K)
   that makes the code and lists or revokes phones. Update the server.

@@ -6,6 +6,8 @@
   import { S, isProject, label, projectOf, select, openDiff, openCompare } from "./store.svelte.js";
   import { parts, recipients } from "./mentions.js";
   import Avatar from "./Avatar.svelte";
+  import Icon from "./Icon.svelte";
+  import { expand, toolIcon } from "./supers.js";
 
   let box = $state(), atBottom = $state(true), expanded = $state({}), newBelow = $state(false);
   const CLAMP = 600;
@@ -33,13 +35,15 @@
   // is not a card: it becomes a small chip under the message before it
   const rows = $derived.by(() => {
     const out = []; let lastDay = "", prev = null, host = null;
-    for (const c of S.cards) {
+    for (const c of expand(S.cards)) {
       if (display(c).kind === "reaction" && host) { host.reactions.push(c); continue; }
       const d = day(c.ts);
       if (d !== lastDay) { out.push({ sep: d, key: "d" + d }); lastDay = d; prev = null; }
       const cont = prev && prev.from === c.from && prev.via === c.via && prev.type === c.type && STACK.has(c.type) && display(c).kind === "text" && c.ts - prev.ts < 300;
       const row = { c, cont, key: c.id || c.ts, reactions: [] };
-      out.push(row); prev = c;
+      out.push(row);
+      if (c.type === "tools") continue;                 // the tools between two messages do not break the stacking
+      prev = c;
       if (c.type !== "system" && c.type !== "progress" && display(c).kind !== "reaction") host = row;
     }
     return out;
@@ -136,6 +140,19 @@
   </div>
 {/snippet}
 
+<!-- the tools a super agent ran: the same compact rows as the leader's Live view; a long run folds to its last three -->
+{#snippet tools(c)}
+  {@const open = !!expanded[c.id]}
+  <div class="lv-tool tool-group">
+    {#if c.tools.length > 3}
+      <button class="link-btn" aria-expanded={open} onclick={() => (expanded[c.id] = !open)}>{open ? "show less" : `${c.tools.length - 3} earlier steps`}</button>
+    {/if}
+    {#each open ? c.tools : c.tools.slice(-3) as t}
+      <div class="lv-tool-row" title={t}><span class="lv-ico"><Icon name={toolIcon(t)} size={15} /></span><span class="lv-sum">{t}</span></div>
+    {/each}
+  </div>
+{/snippet}
+
 <div class="feed" bind:this={box} onscroll={onScroll} role="log" aria-live="polite">
   {#if S.feedLoading}
     <div class="feed-empty">Loading…</div>
@@ -151,6 +168,8 @@
           <span class="sys-text">{r.c.display?.collapsed && !expanded[r.c.id] ? r.c.display.preview : r.c.text}
             {#if r.c.display?.collapsed}{@render more(r.c, !!expanded[r.c.id])}{/if}</span><time>{hm(r.c.ts)}</time></div>
         {#if r.reactions.length}{@render chips(r.reactions)}{/if}
+      {:else if r.c.type === "tools"}
+        {@render tools(r.c)}
       {:else if r.c.type === "progress"}
         <div class="sys-line progress"><span class="sys-text">{r.c.text}</span><time>{hm(r.c.ts)}</time></div>
       {:else if r.c.display?.kind === "reaction"}

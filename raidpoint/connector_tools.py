@@ -58,12 +58,12 @@ APPROVABLE = ("connector",)
 def t_approvals_pending(a):
     from . import crew
     now = time.time()
+    waiting = {i["id"]: i for i in crew.privileges("pending")}
     supers = [{"id": r["id"], "kind": "super", "tool": "super_session", "who": r["by"], "project": "",
                "args": {k: r[k] for k in ("target", "task", "why", "minutes", "kind")},
                "detail": f"@{r['target']} ({r['kind']}): {r['task']}",
-               "expires_in": max(0, int(r["ts"] + min(r["minutes"] * 60 or crew.PENDING_MAX_S, crew.PENDING_MAX_S) - now))
-               if r["kind"] == "start" else max(0, int(r["ts"] + crew.PENDING_MAX_S - now))}
-              for r in crew.super_pending()]
+               "expires_in": max(0, int(r["ts"] + crew._ttl(waiting[r["id"]]) - now))}
+              for r in crew.super_pending() if r["id"] in waiting]
     return {"approvals": supers + [{"id": r["id"], "tool": r.get("tool", ""), "args": r.get("args", {}), "who": r.get("who", ""),
                            "project": r.get("project", ""), "detail": r.get("detail", ""),
                            "expires_in": max(0, int(r.get("ts", now) + r.get("timeout", 120) - now))}

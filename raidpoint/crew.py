@@ -1053,6 +1053,27 @@ def parse_message(text, kind="msg", frm=""):
         d.update(collapsed=True, preview=_preview(text))
     return d
 
+_PROGRESS_NOTE = re.compile(r"(still working \(.*\)|… \d+ more)$")
+
+def progress_parts(text, frm=""):
+    """a super session's live lines, shaped like a leader's conversation: what it SAID (with its display), the tools it
+    ran in a row ("▸ …" lines) and the notes (still working / … N more)"""
+    parts, said = [], []
+    def flush():
+        t = "\n".join(said).strip("\n"); said.clear()
+        if t.strip(): parts.append({"text": t, "display": parse_message(t, "reply", frm)})
+    for l in str(text or "").split("\n"):
+        if l.startswith("▸ "):
+            flush()
+            if not (parts and "tools" in parts[-1]): parts.append({"tools": []})
+            parts[-1]["tools"].append(l[2:].strip())
+        elif _PROGRESS_NOTE.match(l.strip()):
+            flush(); parts.append({"note": l.strip()})
+        elif l.strip() or said:
+            said.append(l)
+    flush()
+    return parts
+
 def feed(channel, since=0.0, limit=300):
     """the conversation of a project (or #main/#deploy) as typed cards, oldest first:
     {type: msg|reply|result|task|deploy|system|privilege|think|progress, from, ts, text, status, id, display}
@@ -1079,6 +1100,7 @@ def feed(channel, since=0.0, limit=300):
         elif kind in ("reply", "progress"): card["type"] = kind
         else: card["type"] = "msg"
         card["display"] = parse_message(text, kind, card["from"])
+        if kind == "progress": card["parts"] = progress_parts(text, card["from"])
         card["color"] = palette.slot(card["from"])          # same colour per agent in every client
         p = profiles.get(card["from"], saved)               # and the same icon
         card["icon"] = p["icon"]
@@ -1284,7 +1306,7 @@ def process_reviews(limit=2):
 
 # ---------------------------------------------------------------- privileged workers on the PC (behind /allow)
 PRIV = CREWDIR / "privileges.json"
-PRIV_STATES = ("pending", "allowed", "denied", "running", "done", "sent", "replaced", "expired")
+PRIV_STATES = ("pending", "allowed", "denied", "running", "done", "sent", "replaced", "expired", "blocked")
 SUPER_KINDS = ("super", "followup")      # a super session, and a new task for a running one: both wait for Kleber
 PENDING_MAX_S = 24 * 3600                # no request waits longer: an old task must never start later
 RUN_GRACE_S = 600                        # a "running" session this long past its time limit is gone (its node died)
@@ -1323,7 +1345,11 @@ def privileges(status=None):
     now = time.time()
     return [i for i in items if not status or (i.get("status") == status and not _stale(i, items, now))]
 
-def _ttl(r): return min(int(r.get("minutes") or 0) * 60 or PENDING_MAX_S, PENDING_MAX_S)
+def _ttl(r):
+    """how long a super request may wait (for his answer, then for its node). A follow-up, and the retry of a blocked
+    session (he has to log in first), may wait for his answer the full day"""
+    if r["status"] == "pending" and (r.get("retry") or r.get("kind") == "followup"): return PENDING_MAX_S
+    return min(int(r.get("minutes") or 0) * 60 or PENDING_MAX_S, PENDING_MAX_S)
 
 def _live(r, now):
     """a super session that is on: approved (waiting for its node) or running"""
@@ -1442,10 +1468,11 @@ def decide_super(rid, ok, via=""):
     with _Priv() as items:
         r = next((i for i in items if i["id"] == rid and i.get("kind") in SUPER_KINDS and i["status"] == "pending"), None)
         if not r: raise ValueError(f"no pending @root/@home request {rid or '?'} (answered, replaced or expired)")
-        r.update(answered_by=core.HUMAN, answered_at=time.time(), via=via.strip())
         live = _session(items, r["target"]) if ok else None   # a session is on: the task goes into it, no second one
+        if ok and not live and r["kind"] == "followup": raise ValueError("that session just ended: nothing was sent")
+        r.update(answered_by=core.HUMAN, answered_at=time.time(), via=via.strip())
         if live:
-            r["status"] = "sent"
+            r.update(status="sent", session=live["id"])
             live.setdefault("messages", []).append({"from": _asker(r), "ts": time.time(), "sent": False, "text":
                 (f"New task, approved by Kleber{via}: {r['task']}" + (f" (why: {r['why']})" if r["why"] else ""))[:4000]})
         else: r["status"] = "allowed" if ok else "denied"
@@ -1458,6 +1485,54 @@ def decide_super(rid, ok, via=""):
     if ok and r["project"] != GENERAL: core.team_post(r["project"], "crew", "all", msg, kind="privilege")
     if not ok: _tell_asker(r, f"Your @{t} request {r['id']} was declined by Kleber{via}: {r['task'][:200]}")
     return r
+
+# a super session whose CLI cannot work (login expired, quota used up). Only the CLI's own banner lines count (they START
+# with these words, on the last lines): a task ABOUT logins or limits must not block the session
+_BANNER = r"^[\s⎿●⏺│>*⚠!-]*"
+LOGIN_RE = re.compile(_BANNER + r"(login expired\b|invalid api key\b|not logged in\b|please run /login\b|api error: 401\b|"
+                      r"oauth (access )?token (has )?(expired|been revoked))", re.I)
+LIMIT_BANNER_RE = re.compile(_BANNER + r"(claude( ai)? usage limit reached|you('ve| have) (hit your|run out of|used up)|"
+                             r"((\d+-hour|weekly|session|usage) )?limit reached\b|you('re| are) out of (extra )?usage|"
+                             r"credit balance is too low|api error: 429)", re.I)
+
+def agent_error(lines):
+    """"login" | "limit" | "" from the last lines a super session said or shows"""
+    for l in [str(x) for x in lines if str(x).strip()][-6:]:
+        if len(l) > 400: continue
+        if LOGIN_RE.search(l): return "login"
+        if LIMIT_BANNER_RE.search(l) and SCREEN_LIMIT_RE.search(l): return "limit"
+    return ""
+
+def _blocked_message(target, kind):
+    if kind == "login":
+        where = "on the server (claude /login as root)" if target == "root" else "on your PC (claude /login)"
+        return f"[@{target}] cannot start: its login expired.\nLog in again {where}, then tap Approve on the retry."
+    return f"[@{target}] stopped: its usage limit is reached.\nWait until the limit resets, then tap Approve on the retry."
+
+def super_blocked(rid, kind):
+    """a session that cannot work ends as "blocked". Its task (and what was approved into it) becomes a RETRY request of
+    the same asker, which waits for Kleber's Approve like any other; he is told once"""
+    with _Priv() as items:
+        r = next((i for i in items if i["id"] == rid and i.get("kind") == "super" and i["status"] == "running"), None)
+        if not r: return ""
+        error = "its login expired" if kind == "login" else "its usage limit is reached"
+        r.update(status="blocked", error=error, ended_at=time.time())
+        also = [i["task"] for i in items if i["status"] == "sent" and i.get("session") == rid]
+        task = r["task"] + ("\n\nAlso approved for that session:\n- " + "\n- ".join(also) if also else "")
+        retry = {"id": core.uuid.uuid4().hex[:8], "kind": "super", "target": r["target"], "project": r["project"],
+                 "alias": r["target"], "task": task[:4000], "why": r.get("why", ""), "minutes": r.get("minutes", 60),
+                 "folder": "", "by": r["by"], "status": "pending", "ts": time.time(), "messages": [],
+                 "retry": rid, "error": error}
+        items.append(retry); r = dict(r)
+    t = r["target"]; msg = _blocked_message(t, kind)
+    core.team_post(super_channel(t), f"@{t}", core.HUMAN, msg, kind="privilege")
+    from . import notify, phone
+    notify.emit("approval", "urgent", "" if r["project"] == GENERAL else r["project"], msg.split("\n")[0],
+                f"{msg.split(chr(10))[1]}\n\n{retry['task']}", f"{phone.BASE}/#approvals")
+    expire_privileges()                                        # follow-ups waiting for this session
+    if r["project"] != GENERAL and r.get("by") == LEADER:
+        wake(r["project"], f"@{t}", f"@{t} is blocked: {error}. A retry of its task waits for Kleber's approval.")
+    return error
 
 def super_say(target, who, text):
     """a message to a running super agent (Kleber's own words, or a task he approved); its node types it in"""
@@ -1530,10 +1605,13 @@ def supers():
         items = privileges()
         r = next((i for i in reversed(items) if i.get("kind") == "super" and i.get("target") == t
                   and i["status"] in ("pending", "allowed", "running") and not _stale(i, items, time.time())), None)
+        until = r["claimed_at"] + r.get("minutes", 60) * 60 if r and r["status"] == "running" and r.get("claimed_at") else None
+        blocked = bool(r and r["status"] == "pending" and r.get("retry"))       # a session that could not work: its retry waits
         last = core.team_read(super_channel(t), limit=1)
         out.append({"target": t, "channel": super_channel(t), "what": what, "node": node,
-                    "online": bool(node and ns[node]["online"]), "session": r["status"] if r else "",
-                    "until": r.get("until") if r else None, "last_ts": last[-1]["ts"] if last else 0})
+                    "online": bool(node and ns[node]["online"]), "session": "blocked" if blocked else r["status"] if r else "",
+                    "until": until, "task": r["task"] if r else "",
+                    "error": r["error"] if blocked else "", "last_ts": last[-1]["ts"] if last else 0})
     return out
 
 def claim_privilege(node, targets=("pc",)):
@@ -1549,6 +1627,12 @@ def claim_privilege(node, targets=("pc",)):
 
 def report_privilege(rid, text, status="completed", node=""):
     """the PC node reports the end of a privileged worker: typed result to the project, leader woken, grant over"""
+    cur = next((i for i in privileges() if i["id"] == rid), None) or {}
+    if cur.get("kind") == "super":
+        if cur["status"] == "running" and status == "failed":      # it died on its login screen: blocked, not "failed"
+            kind = agent_error(str(text or "").split("\n"))
+            if kind: super_blocked(rid, kind); return {"ok": True}
+        if cur["status"] == "blocked": return {"ok": True}         # already told; the node only closes its terminal
     with _Priv() as items:
         r = next((i for i in items if i["id"] == rid), None)
         if not r or r["status"] != "running": raise ValueError("no running privileged worker with that id")
@@ -1612,7 +1696,8 @@ def super_progress(rid, node, lines):
     if not isinstance(lines, list): raise ValueError("lines must be a list")
     batch = cap_progress(mask_progress("\n".join(str(l) for l in lines[:200]), _all_secrets()).split("\n"))
     if batch: core.team_post(super_channel(r["target"]), f"@{r['target']}", "all", "\n".join(batch), kind="progress")
-    return {"ok": True, "linhas": len(batch)}
+    kind = agent_error(batch)
+    return {"ok": True, "linhas": len(batch), **({"blocked": super_blocked(rid, kind)} if kind else {})}
 
 def _progress_transcript(st):
     """new lines of the session's Claude transcript(s) since the byte offsets in st -> (lines, offsets, found)"""
@@ -1652,6 +1737,7 @@ def node_progress(st, node, rpc, now=None):
     network error is simply retried on the next tick."""
     now = time.time() if now is None else now
     if now - st.get("progress_at", 0) < PROGRESS_EVERY_S: return
+    answer = {}
     upd = {}
     lines, offsets, found = _progress_transcript(st)
     if found: upd["offsets"] = offsets
@@ -1663,8 +1749,9 @@ def node_progress(st, node, rpc, now=None):
         quiet = now - st.get("last_new", st.get("started", now)); batch = []
         if quiet >= PROGRESS_QUIET_S and now - st.get("beat_at", 0) >= PROGRESS_QUIET_S:
             batch = [f"still working (no new output for {int(quiet // 60)} min)"]; upd["beat_at"] = now
-    if batch: rpc("/raid/crew/progress", {"id": st["id"], "node": node, "lines": batch})
+    if batch: answer = rpc("/raid/crew/progress", {"id": st["id"], "node": node, "lines": batch}) or {}
     st.update(upd); st["progress_at"] = now
+    return answer
 
 # ---------------------------------------------------------------- the PC node: lends privileged workers to the hub
 NODE_DIR = core.DATA / "node"
@@ -1808,8 +1895,11 @@ def node_tick(hub, rpc=None):
             for m in rpc("/raid/crew/messages", {"id": rid}).get("mensagens", []):
                 core.tmux_local("send-keys", "-t", f"={st['session']}:", "-l", "--", " ".join(f"[{m['from']}] {m['text']}".split()))
                 time.sleep(0.25); core.tmux_local("send-keys", "-t", f"={st['session']}:", "Enter")
-            try: node_progress(st, name, rpc)                                                    # live lines on its channel
-            except Exception as e: did.append(f"{rid}: progress not sent ({e})")                 # never ends the session
+            try: answer = node_progress(st, name, rpc) or {}                                     # live lines on its channel
+            except Exception as e: answer = {}; did.append(f"{rid}: progress not sent ({e})")    # never ends the session
+            if answer.get("blocked"):                                                            # it cannot work: close it
+                core.tmux_local("kill-session", "-t", f"={st['session']}")
+                f.unlink(); did.append(f"{rid}: @{st['target']} blocked ({answer['blocked']})"); continue
         if rep.exists():
             r = json.loads(rep.read_text())
             rpc("/raid/crew/report", {"id": rid, "text": r["text"] + (_audit(st) if sup else ""), "status": r["status"], "node": name})

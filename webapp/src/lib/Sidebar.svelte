@@ -64,12 +64,12 @@
   <div class="chan-section">Super agents</div>
   {#each S.supers as x (x.channel)}
     <button class="chan" class:sel={S.page === "chat" && S.channel === x.channel} onclick={() => select(x.channel)} title={x.what}>
-      <span class="dot {x.session === 'running' ? 'working' : x.online ? 'idle' : 'none'}"></span>
+      <span class="dot {x.session === 'blocked' ? 'waiting' : x.session === 'running' ? 'working' : x.online ? 'idle' : 'none'}"></span>
       <span class="chan-main">
         <span class="chan-name">#{x.target}</span>
-        <span class="chan-sub">{x.what} · {x.online ? "online" : "offline"}{x.session === "running" ? " · running" : x.session === "pending" ? " · waiting /allow" : ""}</span>
+        <span class="chan-sub">{x.what} · {x.online ? "online" : "offline"}{x.session === "running" ? " · running" : x.session === "pending" ? " · waiting for you" : x.session === "blocked" ? " · blocked" : ""}</span>
       </span>
-      {#if x.session === "pending"}<span class="pill warn">allow?</span>{/if}
+      {#if x.session === "pending"}<span class="pill warn">approve?</span>{/if}
     </button>
   {/each}
 </nav>

@@ -619,7 +619,7 @@
   "name": "request_privilege"
  },
  {
-  "description": "Ask Kleber for a SUPER agent session for one task: target='root' (the whole VPS as root) or 'home' (his PC); it starts only after his /allow and ends at the time limit (minutes, default 60)",
+  "description": "Ask Kleber for a SUPER agent session for one task: target='root' (the whole VPS as root) or 'home' (his PC); it starts only after he approves and ends at the time limit (minutes, default 60). Send it any time: if a session is already running, the task is a follow-up, typed into it after he approves (your new follow-up replaces your waiting one). Do not ask him to type anything",
   "inputSchema": {
    "properties": {
     "minutes": {
@@ -1103,7 +1103,7 @@
   "name": "mail_draft"
  },
  {
-  "description": "Approvals waiting for Kleber for calendar_create / whatsapp_send: id, tool, args, who, expires_in (s). Show each as an approval card",
+  "description": "Approvals waiting for Kleber for calendar_create / whatsapp_send and for @root/@home (tool=super_session): id, tool, args, who, expires_in (s). Show each as an approval card",
   "inputSchema": {
    "properties": {
     "project": {
@@ -1117,7 +1117,7 @@
   "name": "approvals_pending"
  },
  {
-  "description": "Answer one pending calendar_create / whatsapp_send approval with Kleber's choice (approve true/false). Only those requests; never secrets, shells or deploys",
+  "description": "Answer one pending calendar_create / whatsapp_send / super_session approval with Kleber's choice (approve true/false), only after his explicit answer to that request. Only those; never secrets, shells or deploys",
   "inputSchema": {
    "properties": {
     "approve": {

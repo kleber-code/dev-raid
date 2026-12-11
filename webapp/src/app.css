@@ -195,6 +195,16 @@ button.via-tag:hover { border-color: var(--color-accent); color: var(--color-acc
 .sys-line time { font-size: var(--font-size-xs); }
 .sys-line.progress .sys-text { white-space: pre-wrap; }
 /* waits for you: a ring around the bubble */
+.super-bar { width: min(var(--column, 720px), 100% - 2 * var(--space-5)); margin: var(--space-3) auto 0; display: flex; flex-wrap: wrap; align-items: flex-start;
+  gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
+.super-bar.blocked { border-color: var(--color-warning); }
+.super-task { flex: 1 1 16em; min-width: 0; border: 0; padding: 0; background: none; color: inherit; font: inherit; font-size: var(--font-size-sm); text-align: left;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.super-task.open { display: block; white-space: pre-wrap; max-height: 30vh; overflow: auto; }
+.super-task.none { color: var(--color-text-muted); }
+.super-error { flex: 1 1 100%; margin: 0; font-size: var(--font-size-sm); }
+.tool-group { padding: 0; max-width: min(100%, var(--font-measure)); }
+.tool-group .lv-tool-row { min-height: 0; cursor: default; }
 .card.question, .card.t-privilege { border-color: var(--color-warning); box-shadow: var(--shadow-md); }
 .card-title { font-weight: var(--font-weight-bold); font-size: var(--font-size-lg); line-height: var(--font-line-snug); overflow-wrap: anywhere; }
 .rows { margin: var(--space-2) 0 0; }

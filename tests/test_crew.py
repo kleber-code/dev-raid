@@ -10,6 +10,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent)); from isolate import setUpModule  # noqa: E402,F401  (own temp home, before raidpoint)
 from raidpoint import core, crew   # noqa: E402
 
+from unittest import mock
+
 class Crew(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="devraid-crew-"))
@@ -599,6 +601,75 @@ class Crew(unittest.TestCase):
         self.assertEqual(crew.feed("_root")[-1]["type"], "progress")
         crew.report_privilege(rid, "done", node="vps")
         self.assertEqual(call(id=rid, node="vps", lines=["late"])[0], 400)                   # the session is over
+
+    def test_super_agent_error_only_from_the_cli_banner(self):
+        for l in ("Login expired · Please run /login", "  ⎿  Invalid API key · Please run /login", "● API Error: 401 {...} · Please run /login"):
+            self.assertEqual(crew.agent_error(["▸ $ ls", l]), "login", l)
+        for l in ("Claude AI usage limit reached|1733", "You've hit your limit · resets 3pm", "5-hour limit reached ∙ resets 2pm"):
+            self.assertEqual(crew.agent_error([l]), "limit", l)
+        for l in ("TASK: detect \"Login expired\" in the output", "▸ $ grep 'Please run /login' x", "The site returns 429, rate limit reached",
+                  "limit reached in the nginx config, I will raise it"):
+            self.assertEqual(crew.agent_error([l]), "", l)
+        self.assertEqual(crew.agent_error(["Login expired · Please run /login"] + ["fine now"] * 6), "")   # old news
+
+    def test_super_login_expired_blocks_tells_once_and_asks_to_retry(self):
+        from raidpoint import mobile, notify
+        raid = mobile.Raid(core); rpc = lambda path, body: mobile.handle(raid, {"path": path, "body": body})[1]
+        crew.request_super("root", "free disk space", by=core.HUMAN, allowed=True)
+        first = crew.claim_privilege("vps", ["root"])
+        got = rpc("/raid/crew/progress", {"id": first["id"], "node": "vps", "lines": ["Login expired · Please run /login"]})
+        self.assertEqual(got["blocked"], "its login expired")
+        x = {i["target"]: i for i in crew.supers()}["root"]
+        self.assertEqual((x["session"], x["error"], x["task"]), ("blocked", "its login expired", "free disk space"))
+        told = [m for m in core.team_read("_root") if m["to"] == core.HUMAN and m["from"] == "@root"]
+        self.assertEqual([m["text"] for m in told],
+                         ["[@root] cannot start: its login expired.\nLog in again on the server (claude /login as root), then tap Approve on the retry."])
+        evs = [e for e in notify._read() if e["title"].startswith("[@root] cannot start")]
+        self.assertEqual([(e["kind"], e["priority"]) for e in evs], [("approval", "urgent")])
+        self.assertEqual(rpc("/raid/crew/report", {"id": first["id"], "text": "x", "status": "failed", "node": "vps"}), {"ok": True})   # old node
+        self.assertIsNone(crew.claim_privilege("vps", ["root"]))                                 # nothing before his Approve
+        [retry] = crew.super_pending()
+        self.assertEqual((retry["task"], retry["kind"]), ("free disk space", "start"))
+        # he logs in hours later: the retry is still there
+        with crew._Priv() as items: items[-1]["ts"] -= 5 * 3600
+        crew.decide_super(retry["id"], True)
+        second = crew.claim_privilege("vps", ["root"])
+        self.assertEqual(second["task"], "free disk space")
+        self.assertEqual({i["target"]: i for i in crew.supers()}["root"]["session"], "running")
+        # still expired: a session that dies on it is blocked too, with one new retry
+        crew.report_privilege(second["id"], "exited without reporting. Last screen:\n  ⎿  Login expired · Please run /login", "failed")
+        self.assertEqual([p["task"] for p in crew.super_pending()], ["free disk space"])
+
+    def test_a_blocked_sessions_retry_keeps_what_was_approved_into_it(self):
+        crew.request_super("root", "free disk space", by=core.HUMAN, allowed=True)
+        rid = crew.claim_privilege("vps", ["root"])["id"]
+        more = crew.request_super("root", "also rotate the logs", by="luna")["request"]
+        crew.decide_super(more, True)
+        crew.super_blocked(rid, "limit")
+        [retry] = crew.super_pending()
+        self.assertIn("free disk space", retry["task"]); self.assertIn("also rotate the logs", retry["task"])
+
+    def test_node_closes_a_blocked_super_session(self):
+        from raidpoint import mobile
+        raid = mobile.Raid(core); rpc = lambda path, body: mobile.handle(raid, {"path": path, "body": body})[1]
+        self.conf["node"] = {"targets": ["root"]}
+        crew.request_super("root", "look", by=core.HUMAN, allowed=True)
+        crew.node_tick("vps", rpc); rid = crew.privileges("running")[0]["id"]
+        with mock.patch.object(crew, "_progress_transcript", return_value=(["Login expired · Please run /login"], {}, True)):
+            did = crew.node_tick("vps", rpc)
+        self.assertTrue(any("blocked" in d for d in did), did)
+        self.assertNotEqual(core.tmux_local("has-session", "-t", f"=super-root-{rid}").returncode, 0)
+        self.assertEqual(list(crew.NODE_DIR.glob("*.json")), [])
+
+    def test_super_progress_is_shaped_like_a_conversation(self):
+        core.team_post("_root", "@root", "all", "▸ $ df -h\n▸ ToolSearch {}\nDisk is at 95%.\n\nI will clean docker.\n▸ Read /etc/fstab\n"
+                       "still working (no new output for 5 min)", kind="progress")
+        c = crew.feed("_root")[-1]
+        self.assertEqual(c["type"], "progress")
+        self.assertEqual([next(iter(p)) for p in c["parts"]], ["tools", "text", "tools", "note"])
+        self.assertEqual(c["parts"][0]["tools"], ["$ df -h", "ToolSearch {}"])
+        self.assertEqual(c["parts"][1]["text"], "Disk is at 95%.\n\nI will clean docker.")
+        self.assertEqual(c["parts"][1]["display"], {"kind": "text"})
 
     def test_super_agents_root_and_home(self):
         from raidpoint import mobile
