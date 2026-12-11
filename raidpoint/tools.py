@@ -277,12 +277,26 @@ def t_run_with_secrets(a):
     return core.run_with_secrets(_proj(a), a["command"], a.get("secrets", []), a.get("purpose", ""))
 
 def _fmt_task(t):
-    return {k: t.get(k) for k in ("id", "title", "status", "owner", "agent", "by", "result", "detail") if t.get(k)} | {
+    return {k: t.get(k) for k in ("id", "title", "status", "owner", "agent", "by", "result", "detail", "on_done") if t.get(k)} | {
         "updated": time.strftime("%Y-%m-%d %H:%M", time.localtime(t.get("updated", 0)))}
+
+def _no_worker_callbacks():
+    """workers report to their leader and message nobody else: they cannot set task callbacks"""
+    from . import crew
+    if core.whoami(DEFAULT_PROJECT.get() or core.project_for_cwd(os.getcwd()) or None).startswith(crew.WORKER_PREFIX):
+        raise ValueError("only a leader (or Luna) can set who is told when a task finishes")
 
 def t_task_add(a):
     p = _proj(a)
-    return _fmt_task(core.task_add(p, a.get("title", ""), core.whoami(p), a.get("detail", ""), a.get("agent", "")))
+    if a.get("on_done"): _no_worker_callbacks()
+    return _fmt_task(core.task_add(p, a.get("title", ""), core.whoami(p), a.get("detail", ""), a.get("agent", ""), a.get("on_done")))
+
+def t_task_watch(a):
+    p = _proj(a)
+    _no_worker_callbacks()
+    t = core.task_watch(p, a["id"], a.get("notify"))
+    done = t.get("status") in ("done", "blocked")
+    return _fmt_task(t) | ({"note": f"already {t['status']}: nothing is sent unless it changes again"} if done else {})
 
 def t_task_list(a):
     return [_fmt_task(t) for t in core.task_list(_proj(a), a.get("status"))]
@@ -325,8 +339,13 @@ TOOLS = {
     "team_post": ("Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into "
                   "its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too)",
                   _s({"text": {"type": "string"}, "to": {"type": "string"}, "deliver": {"type": "boolean"}}, ["text"]), t_team_post),
-    "task_add": ("Queue a task on the project's task board (agents or `devraid work` pick it up); agent= preferred preset",
-                 _s({"title": {"type": "string"}, "detail": {"type": "string"}, "agent": {"type": "string"}}, ["title"]), t_task_add),
+    "task_add": ("Queue a task on the project's task board (agents or `devraid work` pick it up); agent= preferred preset; "
+                 "on_done= who gets a message when it is done or blocked: '@alias', 'luna', 'human' or an agent name (comma list)",
+                 _s({"title": {"type": "string"}, "detail": {"type": "string"}, "agent": {"type": "string"},
+                     "on_done": {"type": "string"}}, ["title"]), t_task_add),
+    "task_watch": ("Leaders and Luna: add who gets a message when a task is done or blocked (notify= '@alias', 'luna', 'human' "
+                   "or an agent name, comma list; max 5 per task)",
+                   _s({"id": {"type": "string"}, "notify": {"type": "string"}}, ["id", "notify"]), t_task_watch),
     "task_list": ("List the project's task board (status= todo|doing|done|blocked)", _s({"status": {"type": "string"}}), t_task_list),
     "task_take": ("Claim a task from the board (the oldest open one, or id=)", _s({"id": {"type": "string"}}), t_task_take),
     "task_finish": ("Close a task: status done (default), blocked (say why in result) or todo (give it back); posts the result to the human",
@@ -352,11 +371,14 @@ def t_spawn_worker(a):
     from . import crew
     p = _proj(a); me = core.whoami(p)
     if me.startswith(crew.WORKER_PREFIX): raise ValueError("workers cannot start workers (ask your leader)")
-    if a.get("variants"): return crew.spawn_variants(p, a.get("task", ""), a["variants"], me)
+    to = {"notify_to": a["notify_to"]} if a.get("notify_to") else {}
+    if a.get("variants"):
+        if to: raise ValueError("notify_to does not work with variants")
+        return crew.spawn_variants(p, a.get("task", ""), a["variants"], me)
     if a.get("review_of"):
         return crew.spawn_worker(p, a.get("task", "") or f"review {a['review_of']}", a.get("name", "") or "review", me,
-                                 kind="review", review_of=str(a["review_of"]))
-    return crew.spawn_worker(p, a.get("task", ""), a.get("name", ""), me)
+                                 kind="review", review_of=str(a["review_of"]), **to)
+    return crew.spawn_worker(p, a.get("task", ""), a.get("name", ""), me, **to)
 
 def t_worker_control(a):
     from . import crew
@@ -408,9 +430,10 @@ TOOLS.update({
                      "quota), in its own git worktree; it reports back to you on the team channel and stops. "
                      "review_of=<branch>: a REVIEW worker that answers approve | changes_requested (+ a list); "
                      "variants=2|3: that many workers on the same task with different hints (as asked / minimal / "
-                     "thorough), compared with worker_control(action='compare')",
+                     "thorough), compared with worker_control(action='compare'). notify_to= who else gets one message when it reports: "
+                     "'@alias', 'luna', 'human' or an agent name (comma list)",
                      _s({"task": {"type": "string"}, "name": {"type": "string"}, "review_of": {"type": "string"},
-                         "variants": {"type": "integer"}}, ["task"]), t_spawn_worker),
+                         "variants": {"type": "integer"}, "notify_to": {"type": "string"}}, ["task"]), t_spawn_worker),
     "worker_control": ("Control your workers: action='steer' (worker, text: a correction typed into it), 'stop' (worker: "
                        "interrupt and finish it), 'results' (the last typed results: status, summary, branch, model, "
                        "report, diffstat), 'compare' (group: the variants side by side), 'pick' (group, worker: the "

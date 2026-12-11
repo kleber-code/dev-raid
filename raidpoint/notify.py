@@ -4,17 +4,21 @@ dev raid only collects them; Luna polls the hub tool notify_events every ~20 s, 
 launcher, WhatsApp fallback for urgent unopened ones) and calls notify_ack. Desktop notifications are only a fallback
 for events nobody acked.
 
-Sources: a report to Kleber whose first line is `[alias] DEPLOYED|READY TO TEST|BLOCKED|NEED-DECISION|FAILED: ...`
+Sources: a report to Kleber whose first line is `[alias] DEPLOYED|READY TO TEST|DONE|BLOCKED|NEED-DECISION|FAILED: ...`
 (core.team_post), every approval request (core.ask_approval), root-node deploy reports, and from the crew loop
-(tick): server overload (incident) and PRs that wait for Kleber (pr)."""
-import fcntl, json, re, time
+(tick): server overload (incident) and PRs that wait for Kleber (pr). Also finished tasks (task_done, task_blocked), the
+optional signed webhook and the callbacks of tasks and workers (docs/notify.md)."""
+import fcntl, hashlib, hmac, json, re, threading, time, urllib.request
 from . import core
 
 KEEP = 500
-KINDS = {"DEPLOYED": ("deployed", "normal"), "READY TO TEST": ("ready_to_test", "normal"),
+KINDS = {"DEPLOYED": ("deployed", "normal"), "DONE": ("done", "normal"), "READY TO TEST": ("ready_to_test", "normal"),
          "BLOCKED": ("blocked", "urgent"), "NEED-DECISION": ("decision", "urgent"), "FAILED": ("incident", "urgent")}
-_HEAD = re.compile(r"^\s*\[([^\]]{1,40})\]\s*(DEPLOYED|READY TO TEST|BLOCKED|NEED-DECISION|FAILED)\s*:?\s*(.*)$", re.I)
+_HEAD = re.compile(r"^\s*\[([^\]]{1,40})\]\s*(DEPLOYED|READY TO TEST|DONE|BLOCKED|NEED-DECISION|FAILED)\b\s*:?\s*(.*)$", re.I)
 _URL = re.compile(r"https?://\S+")
+_HTTPS = re.compile(r"https://[^\s<>()\[\]\"'`]+")
+MAX_WATCHERS = 5
+WEBHOOK_TIMEOUT, WEBHOOK_RETRIES, WEBHOOK_PAUSE = 5, 2, 0.5
 
 
 def _file(): return core.DATA / "notify.jsonl"
@@ -46,9 +50,142 @@ def emit(kind, priority, project, title, body="", link=""):
                   "link": str(link)[:500], "acked": False}
             lines = (lines + [json.dumps(ev, ensure_ascii=False)])[-KEEP:]
             f.seek(0); f.truncate(); f.write("\n".join(lines) + "\n")
+        _push(ev)
         return ev
     except Exception:
         return None
+
+
+def _log(what, e):
+    try: core.log_event({"event": "NotifyError", "message": f"{what}: {e}"[:300]})
+    except Exception: pass
+
+
+# ---------------------------------------------------------------- webhook: the same event, pushed at once ([notify] webhook_url)
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k): return None
+
+
+def sign(body, key): return "sha256=" + hmac.new(key.encode(), body, hashlib.sha256).hexdigest()
+
+
+def _post(url, ev):
+    try:
+        from . import hub
+        key = hub.token()
+        if not key: return _log("webhook", "no hub token, nothing sent")
+        body = json.dumps(ev, ensure_ascii=False).encode()
+        req = urllib.request.Request(url, data=body, method="POST",
+                                     headers={"Content-Type": "application/json", "X-Devraid-Signature": sign(body, key)})
+        opener = urllib.request.build_opener(_NoRedirect)
+        for attempt in range(1 + WEBHOOK_RETRIES):
+            try:
+                with opener.open(req, timeout=WEBHOOK_TIMEOUT): return
+            except Exception as e:
+                if attempt == WEBHOOK_RETRIES: return _log("webhook", e)
+                time.sleep(WEBHOOK_PAUSE)
+    except Exception as e:
+        _log("webhook", e)
+
+
+def _push(ev):
+    """send the event to the configured webhook in the background (not a daemon thread: a CLI call waits for it)"""
+    try:
+        url = str((core.load_config().get("notify") or {}).get("webhook_url") or "").strip()
+        if not url.lower().startswith(("http://", "https://")): return None
+        t = threading.Thread(target=_post, args=(url, ev), name="notify-webhook"); t.start()
+        return t
+    except Exception as e:
+        _log("webhook", e)
+
+
+# ---------------------------------------------------------------- finished tasks: events and on_done callbacks
+def first_link(*texts):
+    for t in texts:
+        m = _HTTPS.search(t or "")
+        if m: return m.group(0).rstrip(".,;:!?*_")
+    return ""
+
+
+def targets(value, project):
+    """on_done as given (a list or "a, b") -> clean targets, no repeats: '@alias', 'luna', 'human' or an agent name"""
+    from . import crew
+    if isinstance(value, str): value = value.split(",")
+    out, seen = [], set()
+    for raw in value or []:
+        x = " ".join(str(raw).split())
+        if not x: continue
+        low = x.lower()
+        if low.lstrip("@") in (*crew.MASTERS, "master"): x = "luna"
+        elif low.lstrip("@") in (core.HUMAN, "human"): x = core.HUMAN
+        elif low == crew.LEADER.lower(): x = f"@{crew.alias_of(project)}"
+        elif x.startswith("@"):
+            p = crew.project_of(x)
+            if not p: raise ValueError(f"no project {x}")
+            x = f"@{crew.alias_of(p)}"
+        elif len(x) > 60 or "@" in x: raise ValueError(f"bad target {x[:60]!r}: '@alias', 'luna', 'human' or an agent name")
+        if x.lower() not in seen: seen.add(x.lower()); out.append(x)
+    if len(out) > MAX_WATCHERS: raise ValueError(f"at most {MAX_WATCHERS} targets per task")
+    return out
+
+
+def _send(project, who, target, text):
+    """one callback, by the same ways as team_post"""
+    from . import crew, tools
+    nick = f"@{crew.alias_of(project)}" if who == crew.LEADER else who
+    if target == "luna":
+        if who in crew.MASTERS: return                                  # she finished it herself
+        crew.to_master(project, text, frm=nick, force=True)             # she asked: called even without a question
+    elif target == core.HUMAN:
+        core.team_post(project, who, core.HUMAN, text, kind="task")
+    elif target.startswith("@"):
+        p = crew.project_of(target)
+        if not p: raise ValueError(f"no project {target}")
+        if p == project and who == crew.LEADER: return                  # a leader never wakes itself
+        crew.wake(p, nick, text)
+    else:
+        m = core.team_post(project, who, target, text, kind="task")
+        pid = core.resolve_pane(project, target)
+        pane = next((x for x in core.list_panes(project) if x["id"] == pid), None) if pid else None
+        if pane and tools._deliverable(project, pane):
+            core.type_into(project, pid, " ".join(f"[team message from {m['from']}] {m['text']}".split()))
+
+
+def task_closed(project, task, who, event=True):
+    """a task became done or blocked: the event for the phone (event=) and one message per on_done target.
+    Never raises: finishing a task must not fail because of a notification."""
+    tid, status, result = task.get("id"), task.get("status"), task.get("result") or ""
+    link = first_link(result)
+    if event and task.get("by") in (core.HUMAN, "luna"):                # less noise: only what Kleber or Luna asked for
+        try:
+            from . import crew
+            emit(f"task_{status}", "urgent" if status == "blocked" else "normal", project,
+                 f"[{crew.alias_of(project)}] {task.get('title', '')}", result.strip(), link)
+        except Exception as e:
+            _log(f"task {tid} event", e)
+    text = (f"Task {tid} {status} in #{project}: {task.get('title', '')}" + (f"\n{result}" if result else "")
+            + (f"\n{link}" if link and not result.rstrip().endswith(link) else ""))
+    _tell(project, who, task.get("on_done"), text, f"task {tid}")
+
+
+def worker_closed(project, result, notify_to):
+    """a worker with spawn_worker(notify_to=) ended: one message per target. result: its crew result. Never raises."""
+    try:
+        rp = result.get("report") or {}
+        text = (rp.get("result") or result.get("summary") or "").strip()
+        link = first_link(text, *[str(x) for x in rp.get("evidence") or []])
+        msg = (f"Worker report ({rp.get('status') or result.get('status')}) in #{project}: {result.get('task', '')}"
+               + (f"\n{text}" if text else "") + (f"\n{link}" if link and not text.endswith(link) else ""))
+        from . import crew
+        _tell(project, crew.LEADER, notify_to, msg, f"worker {result.get('worker')}")
+    except Exception as e:
+        _log("worker callbacks", e)
+
+
+def _tell(project, who, notify_to, text, what):
+    for target in notify_to or []:
+        try: _send(project, who, target, text)
+        except Exception as e: _log(f"{what} -> {target}", e)
 
 
 AUTO_DEPLOYERS = ("luna-deploy", "root-deploy")          # the root node's own deploy reports (plain text)
@@ -68,7 +205,8 @@ def from_report(project, text, frm=""):
     rest = [l for l in lines[1:] if l.strip() and not l.strip().upper().startswith("ASK: NONE")]
     links = _URL.findall(text)
     body = "\n".join(l for l in rest if not _URL.fullmatch(l.strip()))
-    return emit(kind, prio, project, f"[{m.group(1)}] {m.group(3)}".strip(), body, links[-1] if links else "")
+    link = first_link(text) if kind == "done" else (links[-1] if links else "")
+    return emit(kind, prio, project, f"[{m.group(1)}] {m.group(3)}".strip(), body, link)
 
 
 def events(since_id=0, limit=100):
@@ -119,8 +257,8 @@ def catalog():
     from .tools import _s
     return {
         "notify_events": ("Events that need Kleber, for his phone (Luna only): deployed, approval, ready_to_test, blocked, "
-                          "decision, incident. since_id= the last id you have. Returns {events:[{id, ts, priority: urgent|normal, "
-                          "kind, project, title, body, link, acked}], last_id}",
+                          "decision, incident, task_done, task_blocked, done. since_id= the last id you have. "
+                          "Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked}], last_id}",
                           _s({"since_id": {"type": "integer"}, "limit": {"type": "integer"}}), t_notify_events),
         "notify_ack": ("Luna has stored/pushed this event (Luna only): the desktop fallback stays quiet for it",
                        _s({"id": {"type": "integer"}}, ["id"]), t_notify_ack),

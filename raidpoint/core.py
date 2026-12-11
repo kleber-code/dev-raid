@@ -68,6 +68,8 @@ CONFIG_DEFAULT = {
     # the PC node (devraid node): the hub it lends privileged workers to (an ssh alias) and, by hand, the folders those
     # workers may use: folders = ["~/Games", "~/Projects/varredura"] (default: your home)
     "node": {"hub": ""},
+    # finished-task events (docs/notify.md): POSTed at once to webhook_url, signed with the hub token (empty = off)
+    "notify": {"webhook_url": ""},
     # the hub API for Luna (raidpoint/hub.py): it listens on the Docker bridge address only
     "hub": {"host": "10.0.0.1", "port": 8116},
     # the terminal app (devraid tui): its color theme (any Textual theme; Ctrl+P "Theme:" changes and saves it)
@@ -870,7 +872,7 @@ def task_list(project, status=None):
     except Exception: return []
     return [t for t in ts if isinstance(t, dict) and (not status or t.get("status") == status)]
 
-def task_add(project, title, by=HUMAN, detail="", agent=""):
+def task_add(project, title, by=HUMAN, detail="", agent="", on_done=None):
     title = " ".join((title or "").split())
     if len(title) > 140 and not detail:                    # a long task: a short title, the whole text kept as detail
         detail = title
@@ -881,6 +883,9 @@ def task_add(project, title, by=HUMAN, detail="", agent=""):
     now = time.time()
     t = {"id": uuid.uuid4().hex[:6], "title": title, "detail": (detail or "").strip()[:TEAM_MAX], "status": "todo",
          "by": by, "agent": agent, "owner": "", "tries": 0, "created": now, "updated": now, "result": ""}
+    if on_done:
+        from . import notify
+        t["on_done"] = notify.targets(on_done, project)
     with _Board(project) as ts: ts.append(t)
     return t
 
@@ -898,11 +903,19 @@ def task_finish(project, tid, who, status="done", result=""):
     with _Board(project) as ts:
         t = next((x for x in ts if x["id"] == tid), None)
         if not t: raise ValueError("no such task (see task_list)")
+        old = t.get("status")
         t.update(status=status, result=(result or "").strip()[:TEAM_MAX], updated=time.time(),
                  owner=t.get("owner") if status != "todo" else "")
         t = dict(t)
     if status in ("done", "blocked"):
-        team_post(project, who, HUMAN, f"Task {tid} {status}: {t['title']}" + (f"\n{t['result']}" if t["result"] else ""), kind="task")
+        if HUMAN not in (t.get("on_done") or []) or old == status:       # a "human" callback is this message: only one
+            team_post(project, who, HUMAN, f"Task {tid} {status}: {t['title']}" + (f"\n{t['result']}" if t["result"] else ""), kind="task")
+        if old != status:
+            try:
+                from . import notify
+                notify.task_closed(project, t, who)
+            except Exception as e:
+                log_event({"event": "NotifyError", "message": f"task {tid}: {e}"[:300]})
     if status == "done":
         try:
             from . import crew
@@ -920,7 +933,25 @@ def task_move(project, tid, status):
         old = t.get("status")
         if old != status:
             t.update(status=status, updated=time.time(), owner="" if status == "todo" else t.get("owner", ""))
-        return old, dict(t)
+        t = dict(t)
+    if old != status and status in ("done", "blocked") and t.get("on_done"):    # no phone event: a person moved it
+        try:
+            from . import notify
+            notify.task_closed(project, t, HUMAN, event=False)
+        except Exception as e:
+            log_event({"event": "NotifyError", "message": f"task {tid}: {e}"[:300]})
+    return old, t
+
+def task_watch(project, tid, notify_to):
+    """add on_done targets to an existing task (dedup, max 5) -> the task"""
+    from . import notify
+    with _Board(project) as ts:
+        t = next((x for x in ts if x.get("id") == tid), None)
+        if not t: raise ValueError("no such task (see task_list)")
+        new = notify.targets(notify_to, project)
+        if not new: raise ValueError("notify is required: '@alias', 'luna', 'human' or an agent name")
+        t["on_done"] = notify.targets(list(t.get("on_done") or []) + new, project)
+        return dict(t)
 
 def task_rm(project, tid):
     with _Board(project) as ts:

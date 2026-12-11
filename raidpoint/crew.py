@@ -317,10 +317,13 @@ def _free_mb():
     except OSError: return None
     return None
 
-def spawn_worker(project, task, name="", by="human", kind="work", review_of="", group="", variant=""):
+def spawn_worker(project, task, name="", by="human", kind="work", review_of="", group="", variant="", notify_to=None):
     """kind='review' + review_of=<branch>: a review worker (raidpoint/review.py); group/variant: one of spawn_variants"""
     task = (task or "").strip()
     if not task: raise ValueError("empty task")
+    if notify_to:                                                 # checked before anything starts
+        from . import notify
+        notify_to = notify.targets(notify_to, project)
     c = cfg(); per_p, total, min_mb = int(c.get("max_workers") or 2), int(c.get("max_workers_total") or 2), int(c.get("min_free_mb") or 1500)
     running = {p: sum(1 for m in members(p) if m.get("role") == "worker" and m["state"] != "gone") for p in core.load_projects() if roster().get(p)}
     if running.get(project, 0) >= per_p and not group:          # variants check their own room (review.spawn_variants)
@@ -347,7 +350,8 @@ def spawn_worker(project, task, name="", by="human", kind="work", review_of="", 
     if blank and blank != pid: core.run_tmux(project, "kill-pane", "-t", blank)
     _set(project, nm, {"role": "worker", "link": link, "since": time.time(), "task": task[:300], "by": by, "dir": d,
                        **({"kind": kind, "review_of": review_of} if kind == "review" else {}),
-                       **({"group": group, "variant": variant} if group else {})})
+                       **({"group": group, "variant": variant} if group else {}),
+                       **({"notify_to": notify_to} if notify_to else {})})
     core.team_post(project, "crew", "all", f"{by} started worker {nm} on {link}: {task[:120]}", kind="crew")
     return {"name": nm, "pane": pid, "dir": d, "model": link}
 
@@ -386,6 +390,9 @@ def finish_worker(project, name, status, summary="", exit_reason=None, kill=True
     if pn and kill: core.run_tmux(project, "kill-pane", "-t", pn["id"])
     if status == "completed": _auto("queue_finish_check", project, r, info)    # a cheap check that it is really done
     _deliver_results(project)
+    if info.get("notify_to"):
+        from . import notify
+        notify.worker_closed(project, r, info["notify_to"])
     return r
 
 def _result_text(r):

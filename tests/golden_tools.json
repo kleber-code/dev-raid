@@ -243,13 +243,16 @@
   "name": "team_post"
  },
  {
-  "description": "Queue a task on the project's task board (agents or `devraid work` pick it up); agent= preferred preset",
+  "description": "Queue a task on the project's task board (agents or `devraid work` pick it up); agent= preferred preset; on_done= who gets a message when it is done or blocked: '@alias', 'luna', 'human' or an agent name (comma list)",
   "inputSchema": {
    "properties": {
     "agent": {
      "type": "string"
     },
     "detail": {
+     "type": "string"
+    },
+    "on_done": {
      "type": "string"
     },
     "project": {
@@ -266,6 +269,29 @@
    "type": "object"
   },
   "name": "task_add"
+ },
+ {
+  "description": "Leaders and Luna: add who gets a message when a task is done or blocked (notify= '@alias', 'luna', 'human' or an agent name, comma list; max 5 per task)",
+  "inputSchema": {
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "notify": {
+     "type": "string"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "notify"
+   ],
+   "type": "object"
+  },
+  "name": "task_watch"
  },
  {
   "description": "List the project's task board (status= todo|doing|done|blocked)",
@@ -505,10 +531,13 @@
   "name": "run_with_secrets"
  },
  {
-  "description": "Start a WORKER for one task (the crew's worker model chain: Claude Sonnet first, then the next one with quota), in its own git worktree; it reports back to you on the team channel and stops. review_of=<branch>: a REVIEW worker that answers approve | changes_requested (+ a list); variants=2|3: that many workers on the same task with different hints (as asked / minimal / thorough), compared with worker_control(action='compare')",
+  "description": "Start a WORKER for one task (the crew's worker model chain: Claude Sonnet first, then the next one with quota), in its own git worktree; it reports back to you on the team channel and stops. review_of=<branch>: a REVIEW worker that answers approve | changes_requested (+ a list); variants=2|3: that many workers on the same task with different hints (as asked / minimal / thorough), compared with worker_control(action='compare'). notify_to= who else gets one message when it reports: '@alias', 'luna', 'human' or an agent name (comma list)",
   "inputSchema": {
    "properties": {
     "name": {
+     "type": "string"
+    },
+    "notify_to": {
      "type": "string"
     },
     "project": {
@@ -1137,7 +1166,7 @@
   "name": "whatsapp_send"
  },
  {
-  "description": "Events that need Kleber, for his phone (Luna only): deployed, approval, ready_to_test, blocked, decision, incident. since_id= the last id you have. Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked}], last_id}",
+  "description": "Events that need Kleber, for his phone (Luna only): deployed, approval, ready_to_test, blocked, decision, incident, task_done, task_blocked, done. since_id= the last id you have. Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked}], last_id}",
   "inputSchema": {
    "properties": {
     "limit": {

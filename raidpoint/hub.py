@@ -14,7 +14,7 @@ from . import core
 TOKEN = ("suna-v2", "DEVRAID_HUB_TOKEN")
 # what the master can do: see everything, talk to/wake leaders (team_post to '@alias'), the board, think, deploy status
 HUB_TOOLS = {"list_projects", "list_agents", "live_events", "prs", "read_output", "ci_status", "usage", "memory_search", "memory_add",
-             "team_post", "team_read", "task_add", "task_list", "crew_status", "crew_overview", "think", "worker_control",
+             "team_post", "team_read", "task_add", "task_list", "task_watch", "crew_status", "crew_overview", "think", "worker_control",
              "satela_apps", "satela_status", "satela_releases", "satela_deploy_log", "satela_logs", "request_super",
              "connectors_status", "calendar_list", "calendar_create", "gmail_search", "gmail_read", "gmail_draft",
              "mail_search", "mail_read", "mail_draft", "whatsapp_send",

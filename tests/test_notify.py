@@ -15,7 +15,7 @@ class Notify(unittest.TestCase):
     def test_reports_become_events(self):
         notify.from_report("dev-raid", "[raid] DEPLOYED: the chat is orange\nIt matches Luna.\nASK: none\nhttps://raid.satela.com.br")
         notify.from_report("satela", "[satela] NEED-DECISION: use the master key?\nASK: yes or no?")
-        notify.from_report("x", "[raid] DONE: nothing for the phone")
+        notify.from_report("x", "[raid] NOTE: nothing for the phone")
         notify.from_report("x", "just a line")
         notify.from_report("_general", "Luna update to abc1234 failed: tests; went back to the old version", "luna-deploy")
         evs = notify.t_notify_events({})["events"]
