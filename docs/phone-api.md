@@ -117,4 +117,4 @@ tools/call phone_revoke {"luna_device_id": "7"}   -> {"ok": true}
 - When Luna disconnects a device she calls `phone_revoke`: its dev raid token stops at once. Code-paired phones are not touched.
 - Luna gives `token` + `base` to that phone only (e.g. her `POST /api/raid/token` with the Luna device Bearer) and never logs it.
 - The phone then uses `Authorization: Bearer <token>` on `/api/phone/*` exactly as above. On `401` ask Luna again.
-- The web panel lists these phones as "via Luna"; revoking one there works too (Luna's next mint makes a new one).
+- The web panel lists these phones too (`via_luna: true` in `GET /api/phone/devices`); revoking one there works too (Luna's next mint makes a new one).
