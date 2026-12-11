@@ -204,7 +204,8 @@ def channels():
     def row(cid, ch, name, alias, who):
         p = profiles.get(who, saved); ts, text = _last(ch)
         return {"id": cid, "name": name, "alias": alias,
-                "leader": {"name": who, "avatar": p["image_url"] or p["icon"], "color": p["color"]},
+                "leader": {"name": who, "avatar": p["image_url"] or p["initial"], "color": p["color"],
+                           "icon": p["icon"], "featured": p["featured"]},
                 "last_ts": ts, "last_text": text}
     out = [row("general", crew.GENERAL, "general", "main", crew.MASTER), row("deploy", crew.DEPLOY, "deploy", "deploy", "crew")]
     return out + [row(r["project"], r["project"], r["project"], r["alias"], "@" + r["alias"]) for r in crew.overview()]
@@ -217,7 +218,8 @@ def messages(ch, since=0.0, limit=100):
     if not math.isfinite(since): raise ValueError("bad since")
     limit = max(1, min(int(limit), 500))
     return [{"id": c["id"], "ts": c["ts"], "from": c["from"], "to": c["to"], "text": c["text"], "kind": c["type"],
-             "avatar": c.get("image_url") or c["icon"]} for c in crew.feed(ch, since, limit)]
+             "avatar": c.get("image_url") or c["initial"], "icon": c["icon"], "featured": c.get("featured", False)}
+            for c in crew.feed(ch, since, limit)]
 
 
 def plain_message(text):

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Agent icons:** a set of line icons replaces emoji and symbols. Leaders and Luna pick a name with `set_profile`,
+  Kleber with `/avatar <name>`; old emojis are ignored. Luna is bigger, with an orange ring, a star and her own crown.
+  The icons also show in the sidebar and Activity. Update the server (docs/agent-colors.md).
 - @root/@home: Kleber only approves or declines (web app, phone launcher, Luna). Leaders and Luna send work at any time;
   with a session running it is a follow-up, typed in only after approval. Old requests expire; agents can no longer type
   into a running super session on their own.

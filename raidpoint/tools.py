@@ -483,13 +483,17 @@ def t_get_profiles(a):
     from . import profiles
     return {"profiles": profiles.all_profiles()}
 
-TOOLS["set_profile"] = (
-    "LEADERS and Luna: set YOUR OWN profile icon, shown beside your messages in every client: icon = one emoji or symbol "
-    "(max 8 characters), image_url = optional https picture (never fetched by dev raid). Both empty = back to your initial. "
-    "Your colour does not change",
+def _set_profile_help():
+    from . import profiles
+    return ("LEADERS and Luna: set YOUR OWN profile icon, shown beside your messages in every client: icon = one NAME from "
+            "this set (no emojis or symbols): " + ", ".join(n for n in profiles.ICONS if n not in profiles.RESERVED) +
+            ". Luna's icon is fixed (crown). image_url = optional https picture (never fetched by dev raid). Both empty = "
+            "back to your default. Your colour does not change")
+
+TOOLS["set_profile"] = (_set_profile_help(),
     _s({"icon": {"type": "string"}, "image_url": {"type": "string"}}, ["icon"]), t_set_profile)
-TOOLS["get_profiles"] = ("Profile icons of the agents and Kleber: {name: {icon, image_url, color slot, updated}}; a name not "
-                         "listed shows its first letter in its colour", _s({}), t_get_profiles)
+TOOLS["get_profiles"] = ("Profile icons of the agents and Kleber: {name: {icon name (may be empty), initial, image_url, color "
+                         "slot, featured, updated}}; a name not listed shows its first letter in its colour", _s({}), t_get_profiles)
 
 TOOLS["task_report"] = (
     "WORKERS: report your task (this is your result; your terminal closes after it). status done|partial|failed|blocked, "

@@ -1,15 +1,18 @@
 """Profile icons: one icon per agent and for Kleber, the same in every client (docs/agent-colors.md, "Profiles").
 
 data/crew/profiles.json: {name_key: {icon, image_url, updated}}, name_key = palette.key(name) with the fixed aliases
-folded (kleber/you -> human, suna -> luna). The colour is NOT stored: it is always palette.slot(name). A name with no
-profile shows its first letter in that colour. An image_url is only ever handed to clients: nothing here fetches it."""
-import fcntl, json, time, unicodedata
+folded (kleber/you -> human, suna -> luna). icon is a NAME from the curated set (raidpoint/agent_icons.py), never an
+emoji; a stored value that is not in the set (the old emojis) is ignored on read. The colour is NOT stored: it is always
+palette.slot(name). Without a chosen icon a name shows its default (agent_icons.DEFAULTS) or its first letter. An
+image_url is only ever handed to clients: nothing here fetches it."""
+import fcntl, json, time
 from urllib.parse import urlsplit
 
 from . import core, palette
+from .agent_icons import DEFAULTS, ICONS, RESERVED
 
-ICON_MAX = 8                                       # characters: one emoji (with its joiners) or a short symbol
 URL_MAX = 500
+FEATURED = "luna"                                  # drawn bigger, ringed, with a star; her icon is fixed
 
 
 def _file(): return core.DATA / "crew" / "profiles.json"
@@ -26,15 +29,19 @@ def _load():
     return {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
 
 
-def check_icon(icon):
-    s = str(icon or "").strip()
-    # no spaces, controls or unassigned code points; format characters only as the emoji joiner / tag characters
-    bad = any(c.isspace() or unicodedata.category(c) in ("Cc", "Cs", "Cn")
-              or (unicodedata.category(c) == "Cf" and not (c == "‍" or "\U000e0020" <= c <= "\U000e007f")) for c in s)
-    if len(s) > ICON_MAX or bad: raise ValueError(f"icon: one emoji or symbol (at most {ICON_MAX} characters, no spaces)")
-    if s and all(c.isascii() and c.isalnum() for c in s) and len(s) > 2:
-        raise ValueError("icon: an emoji or symbol, not a word")
-    return s
+def choices(who):
+    """the icon names `who` may pick"""
+    k = key(who)
+    if k == FEATURED: return [DEFAULTS[k]]
+    return [n for n in ICONS if RESERVED.get(n, k) == k]
+
+
+def check_icon(icon, who):
+    s = str(icon or "").strip().lower()
+    if not s or s in choices(who): return s
+    if key(who) == FEATURED: raise ValueError(f"icon: Luna's is fixed ({DEFAULTS[FEATURED]})")
+    if s in RESERVED: raise ValueError(f"icon: {s} is reserved for {'Kleber' if RESERVED[s] == 'human' else 'Luna'}")
+    raise ValueError("icon: one of " + ", ".join(choices(who)) + " (names, not emojis or symbols)")
 
 
 def check_url(url):
@@ -52,7 +59,7 @@ def set_profile(name, icon="", image_url=""):
     """replaces the profile of `name`; both empty removes it (back to the letter)"""
     k = key(name)
     if not k: raise ValueError("no name")
-    icon, image_url = check_icon(icon), check_url(image_url)
+    icon, image_url = check_icon(icon, k), check_url(image_url)
     f = _file(); f.parent.mkdir(parents=True, exist_ok=True)
     with open(f.with_suffix(".lock"), "w") as lock:             # several agents set theirs at once
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -64,10 +71,13 @@ def set_profile(name, icon="", image_url=""):
 
 
 def get(name, _all=None):
-    """how to draw `name`: {name, icon, image_url, color, updated}; icon is never empty"""
+    """how to draw `name`: {name, icon, initial, image_url, color, featured, updated}; icon is "" when there is none
+    (draw `initial`), and initial is never empty"""
     k = key(name); p = (_load() if _all is None else _all).get(k) or {}
-    return {"name": k, "icon": p.get("icon") or next((c.upper() for c in k if c.isalnum()), "?"),
-            "image_url": p.get("image_url") or "", "color": palette.slot(k), "updated": p.get("updated") or 0}
+    icon = p.get("icon")
+    return {"name": k, "icon": icon if icon in choices(k) else DEFAULTS.get(k, ""),
+            "initial": next((c.upper() for c in k if c.isalnum()), "?"), "image_url": p.get("image_url") or "",
+            "color": palette.slot(k), "featured": k == FEATURED, "updated": p.get("updated") or 0}
 
 
 def all_profiles():
@@ -77,10 +87,12 @@ def all_profiles():
 
 
 def apply(text, who=core.HUMAN):
-    """`/avatar <emoji or https url>` (web, Neovim, `devraid avatar`): sets who's profile -> a short answer"""
+    """`/avatar <icon name or https url>` (web, Neovim, `devraid avatar`): sets who's profile -> a short answer"""
     s = str(text or "").strip()
-    if not s: raise ValueError("/avatar <emoji or https:// image address>  ·  /avatar off")
-    if s.lower() == "off": set_profile(who); return "your icon is back to your initial"
-    if "://" in s:                                  # the emoji stays: Neovim shows it, the web falls back to it
-        set_profile(who, _load().get(key(who), {}).get("icon", ""), s); return "your picture is set"
+    usage = "/avatar <icon name or https:// image address>  ·  /avatar off\nicons: " + ", ".join(choices(who))
+    if not s: raise ValueError(usage)
+    if s.lower() == "off": set_profile(who); return "your icon is back to the default"
+    if "://" in s:                                  # the chosen icon stays: other clients may not load pictures
+        icon = _load().get(key(who), {}).get("icon", "")
+        set_profile(who, icon if icon in choices(who) else "", s); return "your picture is set"
     return f"your icon is {set_profile(who, s)['icon']}"

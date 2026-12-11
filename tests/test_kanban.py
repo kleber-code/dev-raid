@@ -54,9 +54,9 @@ class Board(Base):
         self.assertEqual((doing["owner"], doing["owner_color"]), ("@alpha", palette.slot("alpha")))
         self.assertEqual((blocked["owner"], blocked["color"], blocked["owner_color"]),
                          ("w-x-1", palette.slot("scm"), palette.slot("w-x-1")))
-        self.assertEqual((doing["icon"], blocked["icon"]), ("A", "W"))     # no profile: the first letter
-        profiles.set_profile("alpha", "🦊")
-        self.assertEqual(kanban.board(now=NOW)["columns"][1]["cards"][0]["icon"], "🦊")
+        self.assertEqual((doing["initial"], blocked["initial"], doing["icon"]), ("A", "W", ""))     # no profile: the first letter
+        profiles.set_profile("alpha", "flame")
+        self.assertEqual(kanban.board(now=NOW)["columns"][1]["cards"][0]["icon"], "flame")
         self.assertEqual(self.ids(kanban.board("neodelta", now=NOW))["todo"], [])
 
     def test_flow_counts_today(self):

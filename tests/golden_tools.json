@@ -1255,7 +1255,7 @@
   "name": "phone_revoke"
  },
  {
-  "description": "LEADERS and Luna: set YOUR OWN profile icon, shown beside your messages in every client: icon = one emoji or symbol (max 8 characters), image_url = optional https picture (never fetched by dev raid). Both empty = back to your initial. Your colour does not change",
+  "description": "LEADERS and Luna: set YOUR OWN profile icon, shown beside your messages in every client: icon = one NAME from this set (no emojis or symbols): rocket, bolt, shield, code, terminal, server, database, cloud, globe, store, cart, phone, chat, mail, calendar, chart, wrench, gear, cpu, lock, key, leaf, flame, star, compass, map, camera, music, book, flask, bug, cube, layers, anchor, feather, eye, heart, sun, moon, briefcase, scissors. Luna's icon is fixed (crown). image_url = optional https picture (never fetched by dev raid). Both empty = back to your default. Your colour does not change",
   "inputSchema": {
    "properties": {
     "icon": {
@@ -1277,7 +1277,7 @@
   "name": "set_profile"
  },
  {
-  "description": "Profile icons of the agents and Kleber: {name: {icon, image_url, color slot, updated}}; a name not listed shows its first letter in its colour",
+  "description": "Profile icons of the agents and Kleber: {name: {icon name (may be empty), initial, image_url, color slot, featured, updated}}; a name not listed shows its first letter in its colour",
   "inputSchema": {
    "properties": {
     "project": {

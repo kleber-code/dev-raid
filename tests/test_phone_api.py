@@ -128,11 +128,12 @@ class PhoneApi(unittest.TestCase):
         self.assertEqual((a["name"], a["alias"], a["leader"]["name"], a["last_text"], a["last_ts"]),
                          ("alpha", "al", "@al", "newer", m["ts"]))
         self.assertTrue(a["leader"]["avatar"] and a["leader"]["color"])
+        self.assertEqual(set(a["leader"]), {"name", "avatar", "color", "icon", "featured"})
         self.assertEqual(rows["general"]["leader"]["name"], "luna")
         status, r = self.req("/api/phone/team?project=alpha", headers=auth)
         self.assertEqual([x["text"] for x in r["messages"]], ["first\nsecond line", "newer"])
         x = r["messages"][0]
-        self.assertEqual(set(x), {"id", "ts", "from", "to", "text", "kind", "avatar"})
+        self.assertEqual(set(x), {"id", "ts", "from", "to", "text", "kind", "avatar", "icon", "featured"})
         self.assertEqual((x["from"], x["to"], x["kind"]), ("@al", "you", "msg"))
         status, later = self.req(f"/api/phone/team?project=alpha&since={x['ts']!r}", headers=auth)
         self.assertEqual([y["text"] for y in later["messages"]], ["newer"])

@@ -46,17 +46,19 @@ GET /api/phone/projects
 
 200 {"channels": [
   {"id": "general", "name": "general", "alias": "main",
-   "leader": {"name": "luna", "avatar": "L", "color": "luna"},
+   "leader": {"name": "luna", "avatar": "L", "color": "luna", "icon": "crown", "featured": true},
    "last_ts": 1796900000.0, "last_text": "first line of the last message"},
   {"id": "deploy", "name": "deploy", "alias": "deploy",
-   "leader": {"name": "crew", "avatar": "C", "color": "system"}, "last_ts": 0, "last_text": ""},
+   "leader": {"name": "crew", "avatar": "C", "color": "system", "icon": "", "featured": false}, "last_ts": 0, "last_text": ""},
   {"id": "dev-raid", "name": "dev-raid", "alias": "raid",
-   "leader": {"name": "@raid", "avatar": "https://... or one emoji/letter", "color": "agent-0"},
+   "leader": {"name": "@raid", "avatar": "https://... or one letter", "color": "agent-0", "icon": "terminal", "featured": false},
    "last_ts": 1796900000.0, "last_text": "..."}
 ]}
 ```
 
-`avatar`: an image address when it starts with `https://`, else an emoji or letter to draw. `color`: the palette slot
+`avatar`: an image address when it starts with `https://`, else a letter to draw. `icon`: the name of the agent's icon
+(agent-colors.md, "Profiles"; `""` = none): a client that has the drawing shows it instead of the letter. `featured`:
+true for Luna (draw her bigger). `color`: the palette slot
 (`human`, `luna`, `system`, `agent-0`..`agent-11`; values and rules in [agent-colors.md](agent-colors.md)).
 A channel with no message has `last_ts` 0.
 
@@ -66,7 +68,7 @@ A channel with no message has `last_ts` 0.
 GET /api/phone/team?project=<channel id>&since=<ts>&limit=100
 
 200 {"messages": [
-  {"id": "1a2b3c4d", "ts": 1796900000.0, "from": "@raid", "to": "you", "text": "plain text", "kind": "msg", "avatar": "R"}
+  {"id": "1a2b3c4d", "ts": 1796900000.0, "from": "@raid", "to": "you", "text": "plain text", "kind": "msg", "avatar": "R", "icon": "terminal", "featured": false}
 ]}
 400 {"error": "unknown project"}
 ```

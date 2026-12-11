@@ -46,7 +46,8 @@ def card(project, t, saved=None):
     who = profiles.get(owner, saved) if owner else {}
     return {"id": t.get("id", ""), "project": project, "alias": alias, "color": palette.slot(alias),
             "title": t.get("title", ""), "status": t.get("status", "todo"), "owner": owner,
-            "icon": who.get("icon", ""), "image_url": who.get("image_url", ""), "owner_color": palette.slot(owner) if owner else "system",
+            "icon": who.get("icon", ""), "initial": who.get("initial", ""),
+            "featured": who.get("featured", False), "image_url": who.get("image_url", ""), "owner_color": palette.slot(owner) if owner else "system",
             "created": t.get("created") or 0, "updated": t.get("updated") or 0, "links": links(t.get("result", ""))}
 
 

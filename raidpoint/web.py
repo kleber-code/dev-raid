@@ -174,6 +174,13 @@ def _with_live(rows):
         except Exception: r["live"] = "none"
     return rows
 
+def _with_faces(rows):
+    """the overview's rows + how to draw each leader (its profile)"""
+    from . import profiles
+    saved = profiles._load()
+    for r in rows: r["face"] = profiles.get("@" + r["alias"], saved)
+    return rows
+
 def state():
     on = core.alive(); out = []
     for n in _projects():
@@ -717,7 +724,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"profiles": profiles.all_profiles()})
             if path in ("/api/overview", "/api/feed", "/api/activity"):              # the crew view model (same as the TUI)
                 from . import crew
-                if path == "/api/overview": return self._send(200, {"projects": _with_live(crew.overview()), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
+                if path == "/api/overview":
+                    from . import profiles
+                    return self._send(200, {"projects": _with_faces(_with_live(crew.overview())), "luna": profiles.get(crew.MASTER), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
                                                                     "requests": core.pending_requests(), "super_requests": crew.super_pending(),
                                                                     "privileges": [r for r in crew.privileges("pending") if r.get("kind") not in crew.SUPER_KINDS]})
                 if path == "/api/feed":

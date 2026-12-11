@@ -797,7 +797,7 @@ CHAT_HELP = """commands:
   /steer w-x <text>  correct a worker                   /stop w-x        stop a worker
   /think <question>  a deeper answer (Opus first)       /night on|off    the night shift
   /wake @scm  /sleep @scm      /alias <name> <project>
-  /avatar <emoji|https url>  your icon in every chat (/avatar off)
+  /avatar <icon|https url>   your icon in every chat (/avatar off)
   /allow @scm  /deny @scm      answer a leader's request for a privileged worker on your PC
   /super root|home [min] <task>  start a super agent now (@root: the VPS as root, @home: your PC)
   /allow @root  /deny @root    answer a request for a super agent · @root <text> talks to a running one
@@ -1103,7 +1103,8 @@ def feed(channel, since=0.0, limit=300):
         if kind == "progress": card["parts"] = progress_parts(text, card["from"])
         card["color"] = palette.slot(card["from"])          # same colour per agent in every client
         p = profiles.get(card["from"], saved)               # and the same icon
-        card["icon"] = p["icon"]
+        card["icon"], card["initial"] = p["icon"], p["initial"]
+        if p["featured"]: card["featured"] = True
         if p["image_url"]: card["image_url"] = p["image_url"]
         out.append(card)
     return out
