@@ -82,10 +82,13 @@ class Google(Base):
         self.assertEqual((self.asked, self.requests), ([], []))
 
     def test_gmail_search_and_read(self):
-        head = {"headers": [{"name": "From", "value": "a@b.com"}, {"name": "Subject", "value": "Hi"}]}
-        self.answers = [{"messages": [{"id": "m1"}]}, {"payload": head, "snippet": "it&#39;s"}]
+        head = {"headers": [{"name": "From", "value": "a@b.com"}, {"name": "Subject", "value": "Hi"},
+                            {"name": "List-Unsubscribe", "value": "<mailto:u@b.com>"}]}
+        self.answers = [{"messages": [{"id": "m1", "threadId": "t9"}]}, {"payload": head, "snippet": "it&#39;s", "threadId": "t9"}]
         r = call("gmail_search", {"query": "from:a", "max": 99})
         self.assertEqual((r["messages"][0]["subject"], r["messages"][0]["snippet"]), ("Hi", "it's"))
+        self.assertEqual((r["messages"][0]["thread_id"], r["messages"][0]["list_unsubscribe"]), ("t9", "<mailto:u@b.com>"))
+        self.assertIn("metadataHeaders=List-Unsubscribe", self.requests[1].full_url)
         self.assertIn("maxResults=25", self.requests[0].full_url)
         parts = [{"mimeType": "text/html", "body": {"data": b64("<p>html</p>")}},
                  {"mimeType": "text/plain", "body": {"data": b64("olá " + "x" * 9000)}}]
@@ -118,7 +121,8 @@ class Google(Base):
 class FakeImap:
     error = ct.imaplib.IMAP4.error
     log = []
-    raw = b"From: a@b.com\r\nSubject: =?utf-8?q?Ol=C3=A1?=\r\nMessage-ID: <q@x>\r\nContent-Type: text/plain\r\n\r\nbody line\r\n"
+    raw = (b"From: a@b.com\r\nSubject: =?utf-8?q?Ol=C3=A1?=\r\nMessage-ID: <q@x>\r\nReferences: <root@x> <p@x>\r\n"
+           b"List-Unsubscribe: <https://u.example/x>\r\nContent-Type: text/plain\r\n\r\nbody line\r\n")
     fail_login = False
 
     def __init__(self, host, port, timeout=None): self.log.append(("connect", host, port))
@@ -152,6 +156,14 @@ class Mail(Base):
         self.assertEqual(call("mail_read", {"id": "7"})["body"], "body line\n")
         self.assertNotIn(PASSWORD, json.dumps(r))
         self.assertIn("error", call("mail_read", {"id": "1:*"}))
+        self.assertEqual((r["messages"][0]["thread_id"], r["messages"][0]["message_id"], r["messages"][0]["list_unsubscribe"]),
+                         ("<root@x>", "<q@x>", "<https://u.example/x>"))
+
+    def test_sent_folder(self):                                  # replies sent from Proton count as answered
+        FakeImap.log = []
+        call("mail_search", {"folder": "sent"}); call("mail_read", {"id": "7", "folder": "Sent"})
+        self.assertEqual([x for x in FakeImap.log if x[0] == "select"], [("select", "Sent", True)] * 2)
+        self.assertIn("error", call("mail_search", {"folder": "trash"}))
 
     def test_draft_is_appended_never_sent(self):
         r = call("mail_draft", {"to": "a@b.com", "subject": "Oi", "body": "texto", "reply_to_id": "7"})
