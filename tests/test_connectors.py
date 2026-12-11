@@ -173,6 +173,12 @@ class Main(unittest.TestCase):
         self.assertEqual(tomllib.loads((core.HOME / "config.toml").read_text())["connectors"], cfg["connectors"])
         self.assertEqual(connectors.config("proton-mail"), {"imap_port": 1144})
 
+    def test_save_config_keeps_lists(self):                     # a list saved as a string broke secrets auto_approve
+        cfg = core.load_config()
+        cfg["secrets"] = {"auto_approve": ["neodelta-next/SCM_DB_RO_URL"], "mix": [1, "a\"b", True, {"x y": [2]}], "empty": []}
+        core.save_config(cfg)
+        self.assertEqual(tomllib.loads((core.HOME / "config.toml").read_text())["secrets"], cfg["secrets"])
+
 
 if __name__ == "__main__":
     unittest.main()

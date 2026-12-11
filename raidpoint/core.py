@@ -141,9 +141,16 @@ def css_for(css_base, ui):
         m["#d9bdfa"] = _mix(ui["accent"], "#ffffff", .22)  # accent on hover
     return re.sub(r"#[0-9a-fA-F]{6}", lambda mo: m.get(mo.group(0).lower(), mo.group(0)), css_base)
 
+def _toml_key(k):
+    k = str(k)
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k, ensure_ascii=False)
+
 def _toml_val(v):
+    """a value as TOML: lists stay arrays and dicts inline tables (a list written as a string broke auto_approve)"""
     if isinstance(v, bool): return "true" if v else "false"
     if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, (list, tuple)): return "[" + ", ".join(_toml_val(x) for x in v) + "]"
+    if isinstance(v, dict): return "{" + ", ".join(f"{_toml_key(k)} = {_toml_val(x)}" for k, x in v.items()) + "}"
     return json.dumps(str(v), ensure_ascii=False)
 
 def save_config(cfg):
