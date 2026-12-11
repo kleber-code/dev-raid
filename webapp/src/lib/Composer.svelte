@@ -18,7 +18,7 @@
     ["/steer ", "correct a worker: /steer w-x text"], ["/wake ", "wake a leader"], ["/sleep ", "put a leader to sleep"],
     ["/allow ", "allow a privileged PC worker"], ["/deny ", "deny a privileged PC worker"],
     ["/redeploy ", "redeploy the app"], ["/log ", "the last deploy log"], ["/night ", "night shift on|off"],
-    ["/avatar ", "your icon: an emoji or an https image"], ["/help", "every command"],
+    ["/avatar ", "your icon: a name from the set, or an https image"], ["/help", "every command"],
   ];
   const suggestions = $derived.by(() => {
     const t = S.draft;

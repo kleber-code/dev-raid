@@ -3,6 +3,7 @@
   // terminals, open tasks, the app); in #main the whole crew, in #deploy the apps. Click an agent to open its terminal.
   import { S, GENERAL, DEPLOY, isProject, superOf, select, openTerm, chat, answerPrivilege } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
+  import Avatar from "./Avatar.svelte";
   import { chipOf } from "./supers.js";
   import ConfirmButton from "./ConfirmButton.svelte";
 
@@ -15,6 +16,7 @@
   };
   const stClass = s => ({ todo: "muted", doing: "info", blocked: "warn" }[s] || "muted");
   const apps = $derived(S.projects.filter(p => p.app));
+  const face = $derived(S.projects.find(p => p.project === a?.project)?.face);
 
   function redeploy(alias, app) {
     if (confirm(`Redeploy ${app} (@${alias}) now?`)) chat(`/redeploy @${alias}`, S.channel);
@@ -42,7 +44,7 @@
         <h3>Leader</h3>
         <button class="agent big" disabled={!a.leader.pane} onclick={() => openTerm(a.project, a.leader.pane, "@" + a.alias)}
           title={a.leader.pane ? "open its terminal" : "asleep: a message wakes it"}>
-          <span class="dot {a.leader.state}"></span>
+          <Avatar name={a.alias} icon={face?.icon} initial={face?.initial} url={face?.image_url} color={face?.color} status={a.leader.state} />
           <span class="agent-main">
             <span class="agent-name">@{a.alias} <span class="state {a.leader.state}">{a.leader.state}</span></span>
             <span class="agent-sub">{a.leader.model || (a.leader.state === "asleep" ? "sleeps until a message" : "not started")}{#if a.leader.queued}{" · "}{a.leader.queued} queued{/if}</span>
@@ -130,7 +132,7 @@
       <h3>The crew <span class="count">{S.projects.length}</span></h3>
       {#each S.projects as p (p.project)}
         <button class="agent" onclick={() => select(p.project)}>
-          <span class="dot {p.leader}"></span>
+          <Avatar name={p.alias} icon={p.face?.icon} initial={p.face?.initial} url={p.face?.image_url} color={p.face?.color} status={p.leader} />
           <span class="agent-main">
             <span class="agent-name">@{p.alias} <span class="state {p.leader}">{p.leader}</span></span>
             <span class="agent-sub">{p.project}{#if p.workers}{" · "}{p.workers} workers{/if}{#if p.open}{" · "}{p.open} open{/if}</span>

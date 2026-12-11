@@ -183,7 +183,7 @@
           {#if mine}<span class="sr-only">you, {hm(c.ts)}</span>{/if}
           {#if !r.cont}
             <header class="card-head">
-              {#if c.icon}<Avatar icon={c.icon} url={c.image_url} />{/if}
+              <Avatar name={c.from} icon={c.icon} initial={c.initial} url={c.image_url} color={c.color || "system"} featured={c.featured} />
               {#if !mine}<span class="who">{c.from}</span>{/if}
               {@render via(c)}
               {#if rc.length}<span class="rcpt" aria-label="to {rc.join(', ')}">{#each rc as x}<span class="rcpt-chip">{x}</span>{/each}</span>{/if}

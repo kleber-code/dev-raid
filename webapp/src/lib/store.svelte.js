@@ -10,7 +10,7 @@ const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(KEY + k
 const save = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch { /* private mode */ } };
 
 export const S = $state({
-  projects: [], supers: [], requests: [], superRequests: [], privileges: [], loaded: false,
+  projects: [], luna: null, supers: [], requests: [], superRequests: [], privileges: [], loaded: false,
   channel: load("channel", GENERAL),
   cards: [], feedLoading: true,
   activity: null,
@@ -85,7 +85,7 @@ let feedToken = 0;
 export async function refreshOverview() {
   try {
     const o = await get("overview");
-    S.projects = o.projects || []; S.supers = o.supers || []; S.requests = o.requests || []; S.superRequests = o.super_requests || []; S.privileges = o.privileges || [];
+    S.projects = o.projects || []; S.luna = o.luna || null; S.supers = o.supers || []; S.requests = o.requests || []; S.superRequests = o.super_requests || []; S.privileges = o.privileges || [];
     S.offline = false;
     if (!S.loaded) {                                  // first load: nothing is "unread" yet, and a gone channel resets
       S.loaded = true;

@@ -2,6 +2,7 @@
   // The left list: #main (Luna), every project's channel (leader state, workers, open tasks, unread), #deploy.
   import { S, GENERAL, DEPLOY, select, unread, setTheme, statusOf, STATUS_TEXT, openPrs, openKanban, openPhone } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
+  import Avatar from "./Avatar.svelte";
 
   const pending = $derived(S.requests.length + S.superRequests.length + S.privileges.length);
   function sub(p) {
@@ -31,7 +32,7 @@
   </button>
 
   <button class="chan" class:sel={S.page === "chat" && S.channel === GENERAL} onclick={() => select(GENERAL)}>
-    <span class="dot master"></span>
+    <span class="chan-ico"><Avatar name="luna" icon={S.luna?.icon} url={S.luna?.image_url} color="luna" featured size="lg" /></span>
     <span class="chan-main"><span class="chan-name">#main</span><span class="chan-sub">Luna · the master</span></span>
     {#if pending}<span class="pill warn" title="waiting for you">{pending}</span>{/if}
   </button>
@@ -39,7 +40,9 @@
   <div class="chan-section">Projects</div>
   {#each S.projects as p (p.project)}
     <button class="chan" class:sel={S.page === "chat" && S.channel === p.project} onclick={() => select(p.project)} title={p.project}>
-      <span class="dot {statusOf(p)}" title="leader: {STATUS_TEXT[statusOf(p)]}"></span>
+      <span class="chan-ico" title="leader: {STATUS_TEXT[statusOf(p)]}">
+        <Avatar name={p.alias} icon={p.face?.icon} initial={p.face?.initial} url={p.face?.image_url} color={p.face?.color} status={statusOf(p)} />
+      </span>
       <span class="chan-main">
         <span class="chan-name">#{p.alias}{#if p.alias !== p.project}<span class="chan-full">{p.project}</span>{/if}</span>
         <span class="chan-sub">{sub(p)}</span>
@@ -53,7 +56,7 @@
 
   <div class="chan-section">Ops</div>
   <button class="chan" class:sel={S.page === "chat" && S.channel === DEPLOY} onclick={() => select(DEPLOY)}>
-    <span class="dot deploy"></span>
+    <span class="chan-ico"><span class="dot deploy"></span></span>
     <span class="chan-main"><span class="chan-name">#deploy</span><span class="chan-sub">every deploy of every app</span></span>
   </button>
   <button class="chan" aria-haspopup="dialog" onclick={openPhone}>
@@ -64,7 +67,7 @@
   <div class="chan-section">Super agents</div>
   {#each S.supers as x (x.channel)}
     <button class="chan" class:sel={S.page === "chat" && S.channel === x.channel} onclick={() => select(x.channel)} title={x.what}>
-      <span class="dot {x.session === 'blocked' ? 'waiting' : x.session === 'running' ? 'working' : x.online ? 'idle' : 'none'}"></span>
+      <span class="chan-ico"><span class="dot {x.session === 'blocked' ? 'waiting' : x.session === 'running' ? 'working' : x.online ? 'idle' : 'none'}"></span></span>
       <span class="chan-main">
         <span class="chan-name">#{x.target}</span>
         <span class="chan-sub">{x.what} · {x.online ? "online" : "offline"}{x.session === "running" ? " · running" : x.session === "pending" ? " · waiting for you" : x.session === "blocked" ? " · blocked" : ""}</span>

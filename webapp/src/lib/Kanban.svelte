@@ -79,7 +79,7 @@
               <button class="kb-open" onclick={() => openTask(c)}>{c.title}</button>
               <div class="kb-card-foot">
                 {#if c.owner}
-                  <span class="kb-owner c-{c.owner_color}"><Avatar icon={c.icon} url={c.image_url} />{c.owner}</span>
+                  <span class="kb-owner c-{c.owner_color}"><Avatar name={c.owner} icon={c.icon} initial={c.initial} url={c.image_url} color={c.owner_color} featured={c.featured} size="sm" />{c.owner}</span>
                 {:else}<span class="kb-owner kb-free">no owner</span>{/if}
                 {#each c.links as l (l.url)}
                   {#if safeUrl(l.url)}<a class="kb-link" href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>{/if}
