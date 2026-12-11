@@ -183,6 +183,7 @@ class Crew(unittest.TestCase):
         self.assertIn("to @scm", crew.chat("demo", "please review the PR"))                  # plain text -> its leader
         self.assertIsNotNone(crew._leader_pane("demo"))
         self.assertIn("woke @scm", crew.chat(crew.GENERAL, "@scm status please"))           # @ from #general
+        self.assertEqual(core.team_read(crew.GENERAL)[-1]["text"], "@scm status please")    # and it stays in #main
         self.assertIn("queued", crew.chat("demo", "/task write the changelog"))
         self.assertEqual(core.task_list("demo")[-1]["title"], "write the changelog")
         r = crew.chat("demo", "/worker add a test"); self.assertIn("started w-", r)

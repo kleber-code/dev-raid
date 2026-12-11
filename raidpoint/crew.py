@@ -32,7 +32,7 @@ LEADER = "Lead"                                   # pane title of a project's le
 CREWDIR = core.DATA / "crew"                      # <project>/inbox.json (durable inbox) and state.json (idle tracking)
 STALL_S = 450                                     # a worker whose screen is frozen this long is interrupted (Hermes: 15 x 30 s)
 STALL_GRACE_S = 120                               # ...and finished as `stalled` if it is still frozen after this
-SLEEP_AFTER_S = 20 * 60                           # a leader idle this long, with no workers and an empty inbox, sleeps
+SLEEP_AFTER_S = 30 * 60                           # a leader idle this long, with no workers and an empty inbox, sleeps (Kleber 2026-12-11: 30 min)
 MENTION_RE = re.compile(r"(?<![\w@])@([a-z0-9][a-z0-9_-]{0,31})", re.I)
 WORKER_PREFIX = "w-"                              # workers are named w-<name>
 CLAUDE_MAX_PCT = 97                               # Claude counts as out of quota at this % of the 5h or 7d window
@@ -838,6 +838,8 @@ def chat(channel, text, who=core.HUMAN):
         targets = mentions(text)
         luna_too = channel == GENERAL and re.search(r"(?<![\w@])@(" + "|".join(MASTERS) + r")\b", text, re.I)
         if targets:
+            if channel == GENERAL:                                     # keep it in #main too (it vanished from there)
+                core.team_post(GENERAL, who, " ".join("@" + alias_of(t) for t in targets), text)
             for t in targets: enable(t); wake(t, who, text)
             done = "woke " + ", ".join("@" + alias_of(t) for t in targets)
             if luna_too and cfg().get("master"):                       # "@shadow ... @luna ...": Luna is asked as well
