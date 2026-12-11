@@ -169,6 +169,14 @@ class Autonomy(unittest.TestCase):
         autonomy.queue_memory_review("demo"); autonomy.tick()
         self.assertEqual(crew.handover_file("demo").read_text(), "Goal: mine\n")            # fresh HANDOVER is left alone
 
+    def test_memory_review_never_shrinks_the_handover(self):
+        self.assertTrue(autonomy._keeps_handover("", "Goal: x\nNext: y"))
+        self.assertFalse(autonomy._keeps_handover("", "Goal: x"))                             # no Next: not a handover
+        big = "\n".join(f"- line {i}" for i in range(20)) + "\nNext: ship"
+        self.assertFalse(autonomy._keeps_handover(big, "Goal: one task\nNext: -"))           # the 17-line stub case
+        self.assertTrue(autonomy._keeps_handover(big, big.replace("line 3", "line three")))
+        self.assertIn("{handover}", autonomy.MEMORY_PROMPT)
+
     # ------------------------------------------------------------ 4. auto-resume after usage limits
     def test_parse_reset_times(self):
         from zoneinfo import ZoneInfo

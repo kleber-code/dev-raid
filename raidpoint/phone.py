@@ -148,12 +148,12 @@ def mint(luna_device_id, device="", name=""):
 
 
 def revoke_luna(luna_device_id):
-    """Luna disconnected that phone: its dev raid token stops working at once. True when there was one."""
+    """Luna disconnected that phone: its dev raid token stops working at once. -> how many tokens were revoked"""
     lid = _luna_id(luna_device_id)
     with _state() as d:
         keep = [x for x in d["devices"] if x.get("luna_device_id") != lid]
-        found = len(keep) < len(d["devices"]); d["devices"] = keep
-    return found
+        n = len(d["devices"]) - len(keep); d["devices"] = keep
+    return n
 
 
 def _luna_only():
@@ -167,7 +167,8 @@ def t_phone_mint(a):
 
 def t_phone_revoke(a):
     _luna_only()
-    return {"ok": revoke_luna(a.get("luna_device_id"))}
+    n = revoke_luna(a.get("luna_device_id"))
+    return {"ok": n > 0, "revoked": n}
 
 
 def catalog():
@@ -176,10 +177,10 @@ def catalog():
         "phone_mint": ("Luna only: a dev raid phone token for a phone already paired with Luna (one pairing, no second code). "
                        "luna_device_id = Luna's own device id; minting again for the same id replaces the old token. Returns "
                        "{token, id, name, base}: give token+base to that phone only, never log it (docs/phone-api.md)",
-                       _s({"luna_device_id": {"type": "string"}, "device": {"type": "string"}, "name": {"type": "string"}},
+                       _s({"luna_device_id": {"type": ["string", "integer"]}, "device": {"type": "string"}, "name": {"type": "string"}},
                           ["luna_device_id"]), t_phone_mint),
-        "phone_revoke": ("Luna only: Luna disconnected this device, so revoke its dev raid phone token at once. Returns {ok}",
-                         _s({"luna_device_id": {"type": "string"}}, ["luna_device_id"]), t_phone_revoke),
+        "phone_revoke": ("Luna only: Luna disconnected this device, so revoke its dev raid phone token at once. Returns {ok, revoked}",
+                         _s({"luna_device_id": {"type": ["string", "integer"]}}, ["luna_device_id"]), t_phone_revoke),
     }
 
 

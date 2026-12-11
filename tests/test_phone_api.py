@@ -186,7 +186,7 @@ class PhoneApi(unittest.TestCase):
             return json.loads(r["result"]["content"][0]["text"])
         self.assertTrue({"phone_mint", "phone_revoke"} <= hub.HUB_TOOLS)
         with self.assertRaises(ValueError): phone.t_phone_mint({"luna_device_id": "7"})          # a leader / the human: no
-        m = call("phone_mint", {"luna_device_id": "7", "device": "Pixel 9"})
+        m = call("phone_mint", {"luna_device_id": 7, "device": "Pixel 9"})
         self.assertEqual((m["base"], m["name"]), ("https://raid.satela.com.br", "Launcher (via Luna)"))
         auth = {"Authorization": "Bearer " + m["token"]}
         self.assertEqual(self.req("/api/phone/projects", headers=auth)[0], 200)
@@ -195,10 +195,10 @@ class PhoneApi(unittest.TestCase):
         self.assertEqual(self.req("/api/phone/projects", headers=auth)[0], 401)
         self.assertEqual(len(phone.devices()), 1)
         other = phone.create_code("Mine"); self.claim(other["code"])                              # a code-paired phone stays
-        self.assertEqual(call("phone_revoke", {"luna_device_id": "7"}), {"ok": True})
+        self.assertEqual(call("phone_revoke", {"luna_device_id": 7}), {"ok": True, "revoked": 1})
         self.assertEqual(self.req("/api/phone/projects", headers={"Authorization": "Bearer " + again["token"]})[0], 401)
         self.assertEqual([d["name"] for d in phone.devices()], ["Mine"])
-        self.assertEqual(call("phone_revoke", {"luna_device_id": "7"}), {"ok": False})
+        self.assertEqual(call("phone_revoke", {"luna_device_id": "7"}), {"ok": False, "revoked": 0})
         self.assertIn("error", json.dumps(hub.handle(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                                                   "params": {"name": "phone_mint", "arguments": {}}}))))
 

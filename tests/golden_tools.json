@@ -1183,7 +1183,10 @@
      "type": "string"
     },
     "luna_device_id": {
-     "type": "string"
+     "type": [
+      "string",
+      "integer"
+     ]
     },
     "name": {
      "type": "string"
@@ -1201,11 +1204,14 @@
   "name": "phone_mint"
  },
  {
-  "description": "Luna only: Luna disconnected this device, so revoke its dev raid phone token at once. Returns {ok}",
+  "description": "Luna only: Luna disconnected this device, so revoke its dev raid phone token at once. Returns {ok, revoked}",
   "inputSchema": {
    "properties": {
     "luna_device_id": {
-     "type": "string"
+     "type": [
+      "string",
+      "integer"
+     ]
     },
     "project": {
      "description": "/dev/raid project name (optional if the cwd is inside one)",

@@ -108,11 +108,12 @@ A phone already paired with Luna can get its dev raid token from Luna; the phone
 Luna calls the dev raid **hub** (her existing `DEVRAID_HUB_TOKEN`, Docker bridge only; these tools exist only for her):
 
 ```
-tools/call phone_mint   {"luna_device_id": "7", "device": "Pixel 9", "name": "Launcher"}
+tools/call phone_mint   {"luna_device_id": 7, "device": "Pixel 9", "name": "Launcher"}
   -> {"token": "<43 chars>", "id": 3, "name": "Launcher", "base": "https://raid.satela.com.br"}
-tools/call phone_revoke {"luna_device_id": "7"}   -> {"ok": true}
+tools/call phone_revoke {"luna_device_id": 7}   -> {"ok": true, "revoked": 1}
 ```
 
+- `luna_device_id`: Luna's device id, integer or string (7 and "7" are the same device).
 - One token per Luna device: `phone_mint` again for the same id replaces the old token (the old one gets `401`).
 - When Luna disconnects a device she calls `phone_revoke`: its dev raid token stops at once. Code-paired phones are not touched.
 - Luna gives `token` + `base` to that phone only (e.g. her `POST /api/raid/token` with the Luna device Bearer) and never logs it.

@@ -306,11 +306,21 @@ def queue_memory_review(project, why="sleep"):
 
 MEMORY_PROMPT = ("Below is the end of the conversation of the AI leader of the project '{project}'. Extract at most {n} "
                  "durable memories worth keeping for later sessions: decisions and why, bugs fixed and their cause, facts "
-                 "and conventions of the project. No progress chatter, nothing already obvious from the code. Also write a "
-                 "HANDOVER for the next session (max 40 lines: Goal / State / Open / Next).\n\nAnswer ONLY JSON: "
-                 "{{\"memories\": [\"...\"], \"handover\": \"...\"}}\n\nCONVERSATION (end):\n{tail}")
+                 "and conventions of the project. No progress chatter, nothing already obvious from the code. Also UPDATE the "
+                 "HANDOVER below for the next session (max 40 lines: Goal / State / Open / Next): keep every line that is "
+                 "still true (rules, open items, asks), change only what the conversation changed, never shrink it to one "
+                 "task.\n\nAnswer ONLY JSON: {{\"memories\": [\"...\"], \"handover\": \"...\"}}\n\n"
+                 "CURRENT HANDOVER:\n{handover}\n\nCONVERSATION (end):\n{tail}")
 
 def _norm(t): return re.sub(r"\W+", " ", t.lower()).strip()
+
+def _keeps_handover(old, new):
+    """a cheap model's rewrite may replace the HANDOVER only when it does not lose most of it: at least 60% of the old
+    lines (counting non-empty ones) once the old one has 10+, and it still has a Next"""
+    count = lambda t: sum(1 for l in t.splitlines() if l.strip() and not l.lstrip().startswith("<!--"))
+    if "next" not in new.lower(): return False
+    return count(old) < 10 or count(new) >= 0.6 * count(old)
+
 
 def run_memory_review(project):
     """-> what it did (a short text). Skips a transcript it already reviewed unchanged."""
@@ -321,7 +331,9 @@ def run_memory_review(project):
     tail = transcript_tail(tr)
     if len(tail) < 200: return "too little to review"
     cap = int(_num("memory_review_max", 3))
-    link, out = ask_cheap(MEMORY_PROMPT.format(project=project, n=cap, tail=tail))
+    hf = crew.handover_file(project)
+    current = hf.read_text(errors="replace")[:4000] if hf.exists() else ""
+    link, out = ask_cheap(MEMORY_PROMPT.format(project=project, n=cap, tail=tail, handover=current or "(none yet)"))
     v = parse_json(out, "memories") if link else None
     if not v: return f"no answer ({str(out)[:80]})"
     have = [_norm(m["text"]) for m in core.mem_recent(project, 60)]
@@ -332,10 +344,10 @@ def run_memory_review(project):
         core.mem_add(project, m, "lesson", "auto-review"); have.append(nm); added += 1
         if added >= cap: break
     ho, refreshed = str(v.get("handover") or "").strip(), False
-    hf = crew.handover_file(project)
     stale = not hf.exists() or hf.stat().st_mtime < tr.stat().st_mtime - 1800
-    if ho and stale:
+    if ho and stale and _keeps_handover(current, ho):
         hf.parent.mkdir(parents=True, exist_ok=True)
+        if current: hf.with_name(hf.name + ".bak").write_text(current)                  # the one before, always
         lines = ho.splitlines()[:40]
         hf.write_text(f"<!-- refreshed by the memory review {time.strftime('%Y-%m-%d %H:%M')} ({link}) -->\n" + "\n".join(lines)[:4000] + "\n")
         refreshed = True
