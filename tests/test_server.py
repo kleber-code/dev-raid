@@ -128,6 +128,17 @@ class T(unittest.TestCase):
         finally:
             subprocess.run(core.TMUX + ["kill-server"], capture_output=True)
 
+    def test_up_crew_project_opens_no_extra_agent(self):        # three idle boot-time Claudes used ~520 MB for days
+        if not __import__("shutil").which("tmux"): self.skipTest("no tmux")
+        core.TMUX = ["tmux", "-L", f"devraid-test-c{os.getpid()}", "-f", "/dev/null"]
+        core.agents_cfg = lambda: [{"name": "Sleeper", "cmd": "sleep 300"}]
+        core.load_projects = lambda: {"c": {"dir": str(self.tmp), "crew": True, "startup": ["Sleeper", "sleep 302"]}}
+        try:
+            self.assertTrue(dict(core.up())["c"].startswith("started (1"))
+            self.assertEqual([p["title"] for p in core.list_panes("c")], ["sleep"])   # the raw command stays, the agent does not
+        finally:
+            subprocess.run(core.TMUX + ["kill-server"], capture_output=True)
+
     def test_startup_cmd(self):
         core.agents_cfg = lambda: [{"name": "Claude", "cmd": "claude"}]
         core.load_projects = lambda: {"p": {"dir": str(self.tmp)}}
