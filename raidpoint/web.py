@@ -562,6 +562,12 @@ class Handler(BaseHTTPRequestHandler):
         if os.environ.get("DEVRAID_WEB_LOG"): sys.stderr.write("web: " + (fmt % a) + "\n")
 
     def _send(self, code, body=b"", ctype="application/json", extra=None, csp=None):
+        if getattr(self, "_gone", False): return                 # the client already hung up: nothing to answer
+        try: self._send_raw(code, body, ctype, extra, csp)
+        except (BrokenPipeError, ConnectionResetError):          # phone/browser gave up waiting (e.g. a slow crew.chat): not an error
+            self._gone = True; self.close_connection = True
+
+    def _send_raw(self, code, body, ctype, extra, csp):
         if isinstance(body, (dict, list)): body = json.dumps(body, ensure_ascii=False, default=str).encode()
         elif isinstance(body, str): body = body.encode()
         self.send_response(code)

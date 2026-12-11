@@ -5,15 +5,27 @@
 core reads RAIDPOINT_HOME once, at import, so in one process only the first module would choose the home.
 setUpModule moves every path already derived from it (in any raidpoint module) into a fresh home. Secrets always use
 the file backend, and tmux a private socket: tests never touch the keyring or the real sessions."""
-import atexit, os, shutil, sys, tempfile
+import atexit, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOMES = []
 
 
+def _drop_tmux():
+    """at exit: stop every private tmux server this test process made and delete its socket file (kill-server leaves the
+    file behind, and thousands of them piled up in /tmp/tmux-UID). All test sockets carry the process id in their name."""
+    pid = str(os.getpid())
+    d = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{os.getuid()}"
+    for sock in d.glob("*-test-*"):
+        if not (sock.name.startswith(("devraid-test-", "rp-test-")) and pid in sock.name.split("-")): continue
+        subprocess.run(["tmux", "-L", sock.name, "kill-server"], capture_output=True)
+        sock.unlink(missing_ok=True)
+
+
 def _new_home():
     d = Path(tempfile.mkdtemp(prefix="devraid-test-")); atexit.register(shutil.rmtree, d, True); HOMES.append(d)
+    if not HOMES[1:]: atexit.register(_drop_tmux)
     os.environ.update(RAIDPOINT_HOME=str(d), RAIDPOINT_SECRETS="file", RAIDPOINT_SOCKET=f"devraid-test-{os.getpid()}")
     return d
 

@@ -96,7 +96,8 @@ class Team(unittest.TestCase):
 
     def test_worker_tick(self):
         self.session()
-        core.up = lambda names: []
+        up = core.up; self.addCleanup(setattr, core, "up", up)      # restore it: test_review (same process) needs the real one
+        core.up = lambda names, **kw: []
         opened = []
         def fake_spawn(a):
             pid = core.run_tmux("demo", "split-window", "-t", core.tgt("demo"), "-P", "-F", "#{pane_id}", "sleep 60").stdout.strip()
