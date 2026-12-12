@@ -143,6 +143,21 @@ class PhoneApi(unittest.TestCase):
         for bad in ("project=nope", "project=_general", "project=../x", "", "project=alpha&since=x", "project=alpha&since=nan"):
             self.assertEqual(self.req("/api/phone/team?" + bad, headers=auth)[0], 400, bad)
 
+    def test_agent_secret_request_on_the_phone(self):
+        auth = self.paired()
+        core.REQDIR.mkdir(parents=True, exist_ok=True)
+        for f in core.REQDIR.glob("*.json"): f.unlink()
+        f = core.REQDIR / "abcd123456.json"
+        f.write_text(json.dumps({"id": "abcd123456", "kind": "secret", "project": "alpha", "status": "pending", "ts": time.time() - 300,
+                                 "timeout": 600, "who": "Lead", "detail": "Command: x\nSecrets: ERP\nPurpose: list bases"}))
+        status, r = self.req("/api/phone/approvals", headers=auth)
+        self.assertEqual(status, 200)
+        (a,) = [x for x in r["approvals"] if x["id"] == "abcd123456"]      # older than 2 min: still there (10 min wait)
+        self.assertEqual((a["target"], a["by"], a["why"], a["kind"]), ("secrets", "Lead", "list bases", "secret"))
+        self.assertEqual(self.req("/api/phone/approvals/decide", {"id": "abcd123456", "approve": True}, auth), (200, {"ok": True, "status": "approved"}))
+        self.assertEqual(json.loads(f.read_text())["status"], "approved")
+        f.unlink()
+
     def test_team_post(self):
         auth = self.paired()                                                         # no cookie, no X-Raid
         with mock.patch.object(crew, "chat", return_value="to @al: queued") as chat:

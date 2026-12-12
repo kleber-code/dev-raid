@@ -7,7 +7,7 @@
 
   const wide = !matchMedia("(max-width: 759px)").matches;
   let picked = $state(null);                 // what you chose; before that: folded on a phone, unless a @root task waits
-  const open = $derived(picked ?? (wide || S.superRequests.length > 0 || location.hash === "#approvals"));
+  const open = $derived(picked ?? (wide || S.superRequests.length > 0 || S.requests.length > 0 || location.hash === "#approvals"));
   const n = $derived(S.requests.length + S.superRequests.length + S.privileges.length);
 </script>
 
@@ -35,7 +35,7 @@
         {#each S.requests as r (r.id)}
           <div class="ap-item">
             <div class="ap-body">
-              <div class="ap-what"><b>{r.project}</b>{" · "}{r.kind}{#if r.agent}{" · "}{r.agent}{/if}</div>
+              <div class="ap-what"><b>{r.project}</b>{" · "}{r.who || r.agent || "an agent"}{" "}{r.kind === "secret" ? "wants to use a saved password (one tap: it then works for 30 min)" : `asks: ${r.tool || r.kind}`}</div>
               {#if r.detail}<pre class="ap-detail">{typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail, null, 1)}</pre>{/if}
             </div>
             <div class="ap-btns">

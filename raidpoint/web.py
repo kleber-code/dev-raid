@@ -548,6 +548,22 @@ class TermStream:
 
 
 # ---------------------------------------------------------------- HTTP
+PHONE_KINDS = ("secret", "connector")                  # agents' requests Kleber's own paired phone may answer
+
+def phone_requests():
+    """agents' approval requests (a secret for a command, a WhatsApp/calendar send) in the shape of crew.super_pending(),
+    so the phone shows them as approval cards too: before, they only showed in the web app and timed out unseen"""
+    out = []
+    for r in core.pending_requests():
+        if r.get("kind") not in PHONE_KINDS: continue
+        d = str(r.get("detail", ""))
+        why = next((l[len("Purpose: "):] for l in d.splitlines() if l.startswith("Purpose: ")), "")
+        out.append({"id": r["id"], "target": "secrets" if r["kind"] == "secret" else (r.get("tool") or "send"),
+                    "task": d, "by": str(r.get("who") or "an agent"), "why": why, "minutes": 0, "kind": r["kind"],
+                    "ts": r.get("ts", 0), "project": r.get("project", ""),
+                    "expires_in": max(0, int(r.get("ts", 0) + float(r.get("timeout") or 120) - time.time()))})
+    return out
+
 PHONE_GET = ("/api/phone/projects", "/api/phone/team", "/api/phone/approvals")   # a paired phone's own token (Bearer), never the cookie
 PHONE_POST = ("/api/phone/pair/claim", "/api/phone/team", "/api/phone/approvals/decide",   # (claim has no auth at all:
               "/api/phone/upload")                                                         # the code is the proof)
@@ -701,7 +717,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/phone/projects": return self._send(200, {"channels": phone.channels()})
             if path == "/api/phone/approvals":
                 from . import crew
-                return self._send(200, {"approvals": crew.super_pending(), "trust": crew.trusted()})
+                return self._send(200, {"approvals": crew.super_pending() + phone_requests(), "trust": crew.trusted()})
             ch = phone.channel(q.get("project", ""), _proj)
             return self._send(200, {"messages": phone.messages(ch, q.get("since") or 0, q.get("limit") or 100)})
         except ValueError as e: return self._send(400, {"error": str(e)})
@@ -733,7 +749,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, r) if r else self._send(400, {"error": "invalid or expired code"})
             if path == "/api/phone/approvals/decide":          # Kleber's own paired device: @root/@home, PC worker
                 if not isinstance(b.get("approve"), bool): raise ValueError("approve must be true or false")
-                r = crew.decide(str(b.get("id", "")), b["approve"], f" (phone: {dev['device']} #{dev['id']})")
+                rid = str(b.get("id", ""))
+                if any(r["id"] == rid for r in phone_requests()):     # an agent's secret / connector request
+                    r = core.answer_request(rid, b["approve"], kinds=PHONE_KINDS, by=f"phone: {dev['device']} #{dev['id']}")
+                    if not r: raise ValueError("that request is gone (answered or expired)")
+                    return self._send(200, {"ok": True, "status": r["status"]})
+                r = crew.decide(rid, b["approve"], f" (phone: {dev['device']} #{dev['id']})")
                 return self._send(200, {"ok": True, "status": r["status"]})
             if path == "/api/phone/inbox/force":
                 from . import phone_status

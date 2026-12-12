@@ -1412,7 +1412,8 @@ def secret_names(project):
     return sorted(set(re.findall(r"attribute\.name = (.+)", r.stdout + r.stderr)))
 
 SECRET_HOWTO = ("You only ever see secret NAMES, never values. To use one, call the MCP tool raidpoint.run_with_secrets "
-                "(command, secrets=[NAMES], purpose): the human approves each use, the value is injected only into that "
+                "(command, secrets=[NAMES], purpose): Kleber approves it with one tap on his phone or in the web app "
+                "(Approvals; it waits up to 10 min, then the same secrets run without a tap for 30 min), the value is injected only into that "
                 "command's environment and is masked in its output. Never ask the user to paste a secret into the chat; "
                 "if one is missing, ask them to add it in Project secrets (the lock button in the /dev/raid title bar).")
 
@@ -1445,13 +1446,16 @@ def redact(text, values):
             text = text.replace(shlex.quote(v), "«secret»")
     return text
 
-def pending_requests(max_age=130):
-    """approval requests still waiting for the human (oldest first)"""
+def pending_requests(max_age=None):
+    """approval requests still waiting for the human (oldest first). Each one lives as long as its own timeout
+    (a secret request waits 10 minutes: Kleber answers from his phone, not at the screen)"""
     out = []
     for f in REQDIR.glob("*.json"):
         try: r = json.loads(f.read_text())
         except Exception: continue
-        if isinstance(r, dict) and r.get("status") == "pending" and time.time() - r.get("ts", 0) <= max_age: out.append(r)
+        if not isinstance(r, dict) or r.get("status") != "pending": continue
+        age = max_age if max_age is not None else float(r.get("timeout") or 120) + 10
+        if time.time() - r.get("ts", 0) <= age: out.append(r)
     return sorted(out, key=lambda r: r.get("ts", 0))
 
 def answer_request(rid, ok, kinds=None, by=None):
@@ -1475,7 +1479,8 @@ def ask_approval(kind, project, detail, timeout=120, **extra):
     rid = uuid.uuid4().hex[:10]
     f = REQDIR / f"{rid}.json"
     from . import notify                                    # Kleber answers on his phone: Luna pushes it
-    notify.emit("approval", "urgent", project, f"Approve? {extra.get('tool') or kind}", str(detail)[:600])
+    title = extra.pop("title", "") or f"Approve? {extra.get('tool') or kind}"
+    notify.emit("approval", "urgent", project, title, str(detail)[:600], "https://raid.satela.com.br/#approvals")
     f.write_text(json.dumps({**extra, "id": rid, "kind": kind, "project": project, "detail": detail,
                              "status": "pending", "ts": time.time(), "timeout": timeout}))
     t0 = time.time()
@@ -1494,6 +1499,31 @@ def auto_approved(project, name):
     lst = (load_config().get("secrets") or {}).get("auto_approve") or []
     return isinstance(lst, list) and f"{project}/{name}" in [str(x) for x in lst]
 
+SECRET_WAIT = 600                                    # s an agent waits for Kleber's Approve on a secret
+SECRET_GRANTS = DATA / "secret-grants.json"          # {project: {NAME: until_ts}}: approved a moment ago, no new tap
+
+def _grant_minutes():
+    """[secrets] approve_window_min (default 30, 0 = off): after Kleber approves a secret, the same project may use the
+    same secret again for that many minutes without a new tap (one job = several commands, he was asked 5 times)"""
+    try: return max(0, int((load_config().get("secrets") or {}).get("approve_window_min", 30)))
+    except (TypeError, ValueError): return 30
+
+def secret_granted(project, name):
+    until = (_json_file(SECRET_GRANTS).get(project) or {}).get(name, 0)
+    return isinstance(until, (int, float)) and until > time.time()
+
+def grant_secrets(project, names):
+    m = _grant_minutes()
+    if not m: return
+    g = _json_file(SECRET_GRANTS); now = time.time()
+    g = {p: {n: t for n, t in (v or {}).items() if isinstance(t, (int, float)) and t > now} for p, v in g.items()}
+    g.setdefault(project, {}).update({n: now + m * 60 for n in names})
+    write_json_atomic(SECRET_GRANTS, {p: v for p, v in g.items() if v})
+
+def revoke_secret_grants(project=None):
+    g = _json_file(SECRET_GRANTS)
+    write_json_atomic(SECRET_GRANTS, {} if project is None else {p: v for p, v in g.items() if p != project})
+
 def run_with_secrets(project, command, names, purpose=""):
     """run a command with secrets injected as environment variables; output has secrets masked"""
     if load_projects().get(project, {}).get("host"):
@@ -1502,8 +1532,14 @@ def run_with_secrets(project, command, names, purpose=""):
     missing = [n for n in names if n not in have]
     if missing: return {"error": f"unknown secrets: {missing}"}
     detail = f"Command: {command[:1500]}{'…' if len(command) > 1500 else ''}\nSecrets: {', '.join(names)}\nPurpose: {purpose or '(not given)'}"
-    if not (names and all(auto_approved(project, n) for n in names)) and not ask_approval("secret", project, detail):
-        return {"error": "denied by the user (or no answer within 120s)"}
+    who = whoami(project)
+    if not (names and all(auto_approved(project, n) or secret_granted(project, n) for n in names)):
+        title = f"{who} wants to use {', '.join(names)}: {(purpose or command).splitlines()[0][:90]}"
+        if not ask_approval("secret", project, detail, timeout=SECRET_WAIT, who=who, title=title):
+            return {"error": f"Kleber did not approve it (denied, or no answer within {SECRET_WAIT // 60} min). The request "
+                             "went to his phone and the web app (Approvals); tell him in one plain line what you need it for "
+                             "and ask him to tap Approve, then call run_with_secrets again"}
+        grant_secrets(project, names)
     env = dict(os.environ); vals = []
     for n in names:
         v = secret_get(project, n); env[n] = v or ""; vals.append(v or "")
