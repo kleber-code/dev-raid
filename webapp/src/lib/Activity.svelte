@@ -122,7 +122,7 @@
         {#each S.privileges as r (r.id)}
           <div class="priv">
             <p><b>@{r.alias}</b> wants a privileged worker: {r.task}</p>
-            <div class="btn-row"><ConfirmButton class="btn small ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>Allow (trusts it for {r.trust_hours} h)</ConfirmButton>
+            <div class="btn-row"><ConfirmButton class="btn small ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>{r.trust_hours ? `Allow (trusts it for ${r.trust_hours} h)` : "Allow"}</ConfirmButton>
               <button class="btn small bad" onclick={() => answerPrivilege(r, false)}>Deny</button></div>
           </div>
         {/each}

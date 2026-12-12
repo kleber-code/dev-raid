@@ -1489,8 +1489,13 @@ def _trust():
     try: return json.loads(_trust_file().read_text())
     except Exception: return {}
 
+def trust_on():
+    """[crew] trust_ladder = true turns the ladder on (off until Kleber confirms it, 12/12)"""
+    return bool(cfg().get("trust_ladder", False))
+
 def trust_next(project):
-    """how many hours Kleber's next allow trusts this project"""
+    """how many hours Kleber's next allow trusts this project (0: the ladder is off)"""
+    if not trust_on(): return 0
     t = _trust().get(project)
     return min(t["hours"] * 2, TRUST_MAX_H) if t and time.time() - t["last"] < TRUST_RESET_S else 1
 
@@ -1533,7 +1538,7 @@ def request_privilege(project, task, why, by=LEADER, folder=""):
          "why": (why or "").strip()[:500], "folder": (folder or "").strip(), "by": by, "status": "pending", "ts": time.time()}
     expire_privileges()
     with _Priv() as items:
-        t = _trust().get(project)
+        t = _trust().get(project) if trust_on() else None
         if t and t["until"] > r["ts"]:
             r.update(status="allowed", trusted=True, trust_until=t["until"], answered_by="trust", answered_at=r["ts"])
         items.append(r)
@@ -1622,12 +1627,12 @@ def _answer_pc(rid, ok, who=core.HUMAN, via=""):
         if not r: raise ValueError(f"no pending PC request {rid} (answered or expired)")
         r.update(status="allowed" if ok else "denied", answered_by=who, answered_at=time.time(), via=via.strip())
         hours = trust_next(r["project"]) if ok else 0
-        if ok: _trust_set(r["project"], hours)
+        if ok and hours: _trust_set(r["project"], hours)
         else: _untrust(items, r["project"])
         r = dict(r, trust_hours=hours)
     msg = (f"{who} ALLOWED a privileged PC worker{via}: {r['task'][:200]} — it starts when the PC node picks it up (the "
-           f"permission ends with that worker). @{r['alias']} is trusted for {hours} h: its next PC requests start without "
-           f"a tap (end it: untrust @{r['alias']})") if ok else f"{who} denied the privileged worker{via}: {r['task'][:200]}"
+           f"permission ends with that worker)" + (f". @{r['alias']} is trusted for {hours} h: its next PC requests start "
+           f"without a tap (end it: untrust @{r['alias']})" if hours else "")) if ok else f"{who} denied the privileged worker{via}: {r['task'][:200]}"
     core.team_post(r["project"], "crew", "all", msg, kind="privilege")
     if not ok: wake(r["project"], "crew", f"Your privilege request {r['id']} was DENIED by {who}{via}.")
     return r
@@ -1740,7 +1745,7 @@ def answer_privilege(target, ok, who=core.HUMAN):
         decide_super(r["id"], ok)
         return f"{'allowed' if ok else 'denied'} @{r['target']} ({r['id']})"
     r = _answer_pc(r["id"], ok, who)
-    return f"allowed {r['id']} (@{r['alias']}), trusted for {r['trust_hours']} h" if ok else f"denied {r['id']} (@{r['alias']})"
+    return (f"allowed {r['id']} (@{r['alias']})" + (f", trusted for {r['trust_hours']} h" if r['trust_hours'] else "")) if ok else f"denied {r['id']} (@{r['alias']})"
 
 NODES = CREWDIR / "nodes.json"                    # {node name: last time it checked in}
 NODE_ONLINE_S = 90

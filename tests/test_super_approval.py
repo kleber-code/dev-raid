@@ -204,6 +204,17 @@ class Luna(Base):
 
 
 class PcRequests(Base):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(crew, "trust_on", return_value=True); p.start(); self.addCleanup(p.stop)
+
+    def test_the_ladder_is_off_by_default(self):
+        p = mock.patch.object(crew, "trust_on", return_value=False); p.start(); self.addCleanup(p.stop)
+        rid = self.pc()
+        self.assertEqual(crew.super_pending()[0]["trust_hours"], 0)
+        crew.decide(rid, True)
+        self.assertEqual(crew.request_privilege("alpha", "again", "y")["status"], "pending")
+
     def pc(self, task="copy the mod"):
         return crew.request_privilege("alpha", task, "needs his PC")["request"]
 
