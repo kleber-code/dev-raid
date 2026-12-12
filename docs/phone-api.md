@@ -123,7 +123,7 @@ toml), office (doc(x), xls(x), ppt(x), odt, ods), archives (zip, gz, tar, 7z), a
 
 ```
 POST /api/phone/team
-{"project": "<channel id>", "text": "hello"}     // text is cut at 4000 characters
+{"project": "<channel id>", "text": "hello", "force": false}     // text is cut at 4000 characters; force: below
 
 200 {"ok": true, "result": "to @raid: ..."}      // what the crew did with it, a short text to show
 400 {"error": "empty message" | "unknown project" | "unknown command /x (try /help)"}
@@ -131,6 +131,59 @@ POST /api/phone/team
 ```
 
 Same behaviour as typing in the web app: in a project it goes to its leader, in `general` to Luna.
+
+A busy leader normally gets the message later (`result` says `queued`). With `"force": true` it is typed into the
+leader **now**, together with everything already queued. It changes nothing for Luna. A leader that is showing a
+question with options is not typed into (the message stays queued: answer in the web app).
+
+### Status (who is doing what)
+
+```
+GET /api/phone/status
+
+200 {"projects": [
+  {"project": "dev-raid", "alias": "raid",
+   "agents": [
+     {"name": "@raid", "state": "working", "model": "claude:sonnet", "task": "Fix the login",
+      "queued": [{"id": "1a2b3c4d", "from": "you", "text": "also the signup", "ts": 1796900000.0}]},
+     {"name": "w-025129-1", "state": "idle", "model": "claude:sonnet", "task": "first line of its task", "queued": []}
+   ],
+   "tasks": {"todo": 2, "doing": 1}}
+]}
+```
+
+- Every crew project. The first agent is always the leader (`@alias`); the others are its running workers.
+- `state`: `working`, `idle`, `waiting` (the leader asked something and waits for an answer) or `sleeping` (leader not
+  running; a message wakes it). Workers are only `working` or `idle`.
+- `task` is one line or `null`. `queued` (leader only) are the messages not delivered yet; `from` is `"you"` for Kleber.
+  Secrets are shown as `«secret»`.
+
+### Screen (the agent's terminal)
+
+```
+GET /api/phone/screen?project=<project or alias>&pane=<agent name>
+
+200 {"pane": "@raid", "text": "last 120 lines, plain text", "ts": 1796900000.0}
+400 {"error": "unknown project" | "no such agent"}
+429 {"error": "too many requests"}              // 1 per second per phone
+```
+
+- `pane`: an agent `name` from the status; empty = the leader. Only the project's leader and workers can be read.
+- A sleeping leader answers `{"pane": null, "text": "", ...}`.
+- The server keeps the screen for 2 s: asking every 2-3 s is enough. Secrets are masked.
+
+### Send one queued message now
+
+```
+POST /api/phone/inbox/force
+{"project": "<project or alias>", "id": "<queued message id>"}
+
+200 {"ok": true, "sent": true, "result": "delivered 1"}
+200 {"ok": true, "sent": false, "result": "leader asks you a question: queued (...)"}   // show result
+400 {"error": "that message is not queued any more" | "which message? send its id" | "unknown project"}
+```
+
+A sleeping leader is woken with the message.
 
 ### Approve or decline `@root` / `@home`
 

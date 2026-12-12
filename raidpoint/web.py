@@ -234,6 +234,9 @@ def act(path, b):
         from . import kanban
         return {"ok": True, "task": kanban.move(str(b.get("project", "")), str(b.get("id", "")), str(b.get("status", "")), core.HUMAN)}
     p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload", "/api/transcribe") else None
+    if path == "/api/inbox/force":                                              # Send now on a queued message
+        from . import crew
+        return {"ok": True, **crew.force_send(p, str(b.get("id") or "") or None, stop=b.get("stop") is True)}
     if path == "/api/send":
         text = str(b.get("text", "")).strip()[:MAX_TEXT]
         if not text: raise ValueError("empty message")
@@ -294,7 +297,7 @@ def act(path, b):
         from . import crew
         ch = str(b.get("channel", ""))
         if ch not in (crew.GENERAL, crew.DEPLOY, crew.TASKS) and ch not in {crew.super_channel(t) for t in crew.SUPER}: ch = _proj(ch)
-        return {"ok": True, "result": crew.chat(ch, str(b.get("text", ""))[:MAX_TEXT], core.HUMAN)}
+        return {"ok": True, "result": crew.chat(ch, str(b.get("text", ""))[:MAX_TEXT], core.HUMAN, force=b.get("force") is True)}
     if path == "/api/upload":
         ch = files.scope_of(str(b.get("project") or b.get("channel") or ""))
         if not ch.startswith("_"): _proj(ch)
@@ -523,6 +526,9 @@ PHONE_GET = ("/api/phone/projects", "/api/phone/team", "/api/phone/approvals")  
 PHONE_POST = ("/api/phone/pair/claim", "/api/phone/team", "/api/phone/approvals/decide",   # (claim has no auth at all:
               "/api/phone/upload")                                                         # the code is the proof)
 
+PHONE_GET += ("/api/phone/status", "/api/phone/screen")                          # phone_status.py
+PHONE_POST += ("/api/phone/inbox/force",)
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "devraid-web"
     cfg = None; no_auth = False
@@ -645,7 +651,15 @@ class Handler(BaseHTTPRequestHandler):
     def _phone_get(self, path, q):
         from . import phone
         try:
-            if not self._phone_auth(): return
+            dev = self._phone_auth()
+            if not dev: return
+            if path == "/api/phone/status":
+                from . import phone_status
+                return self._send(200, phone_status.status())
+            if path == "/api/phone/screen":
+                from . import phone_status
+                if not phone_status.allow_screen(dev["id"]): return self._send(429, {"error": "too many requests"})
+                return self._send(200, phone_status.screen(_proj(phone_status.project_id(q.get("project", ""))), q.get("pane", "")))
             if path == "/api/phone/projects": return self._send(200, {"channels": phone.channels()})
             if path == "/api/phone/approvals":
                 from . import crew
@@ -684,11 +698,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(b.get("approve"), bool): raise ValueError("approve must be true or false")
                 r = crew.decide_super(str(b.get("id", "")), b["approve"], f" (phone: {dev['device']} #{dev['id']})")
                 return self._send(200, {"ok": True, "status": r["status"]})
+            if path == "/api/phone/inbox/force":
+                from . import phone_status
+                return self._send(200, {"ok": True, **phone_status.force(_proj(phone_status.project_id(str(b.get("project", "")))), str(b.get("id") or ""))})
             ch = phone.channel(str(b.get("project", "")), _proj)
             text = str(b.get("text") or "").strip()[:MAX_TEXT]
             if not text: raise ValueError("empty message")
             if not phone.plain_message(text): raise PermissionError("commands and @root/@home only from the web app")
-            return self._send(200, {"ok": True, "result": crew.chat(ch, text, core.HUMAN)})   # exactly like /api/chat
+            return self._send(200, {"ok": True, "result": crew.chat(ch, text, core.HUMAN, force=b.get("force") is True)})   # like /api/chat
         except LookupError: return self._send(404, {"error": "not found"})
         except PermissionError as e: return self._send(403, {"error": str(e)})
         except ValueError as e: return self._send(400, {"error": str(e)})

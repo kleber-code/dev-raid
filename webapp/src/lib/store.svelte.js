@@ -284,13 +284,22 @@ export function startPolling() {
 }
 
 // ---------------------------------------------------------------- actions
-export async function chat(text, channel = S.channel, title = "") {
+export async function chat(text, channel = S.channel, title = "", force = false) {
   try {
-    const r = await post("chat", { channel, text });
+    const r = await post("chat", { channel, text, force });
     showResult(r.result || "sent", title || text.split(" ")[0]);
     setTimeout(refreshFeed, 400); setTimeout(refreshLive, 600); setTimeout(refreshActivity, 1200); setTimeout(refreshOverview, 1500);
     return true;
   } catch (e) { toast(e.message, "error"); return false; }
+}
+
+// Send now: a queued message into a busy leader (stop: Esc first)
+export async function sendNow(project, id, stop = false) {
+  try {
+    const r = await post("inbox/force", { project, id, stop });
+    toast(r.sent ? (stop ? "stopped and sent" : "sent now") : r.result, r.sent ? "ok" : "error");
+  } catch (e) { toast(e.message, "error"); }
+  refreshActivity(); setTimeout(refreshLive, 600);
 }
 
 export async function approve(id, ok) {

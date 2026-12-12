@@ -17,7 +17,7 @@ Only CLIs on plans (Claude, agy) and OpenCode's free models: Kleber's rule is th
 
 Override them in config.toml [crew] (leader / worker / thinker = ["provider:model", ...]); [crew] yolo = true starts the
 agents without permission prompts. Locks live in data/locks.json; the roster in data/crew.json. Stdlib only."""
-import difflib, json, os, re, shlex, shutil, subprocess, sys, time, uuid
+import contextlib, difflib, json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 from . import core
 
@@ -553,8 +553,14 @@ def _brief(items):
 TUI_NOISE = re.compile(r"^\s*([─━═│╭╮╰╯▔▁]+.*|❯.*|>\s*$|[▘▝▖▗▚▞▛▜▙▟▀▄▌▐█].*|(Needs input|Completed|Running|Failed)\s*$|\\d+ (awaiting input|completed|running|failed)\\b.*|.*(bypass permissions|esc to interrupt|for shortcuts|shift\+tab|ctrl\+[a-z] |"
                        r"tokens\)|/effort|Update installed|focus-events).*|[✻✽✶✳✢·*◐◓◑◒⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏].*(…|\.\.\.|for \d+s|\d+s ·).*|\s*⎿.*)\s*$")
 
-def _turn_start(project, pn_id, items):
+def _turn_start(project, pn_id, items, keep=False):
+    """keep=True: typed into a turn that is still running: its askers must still get the answer"""
     st = _state(project)
+    old = st.get("turn") or {}
+    if keep and old and not old.get("relayed"):
+        old.update(since=time.time(), from_suna=old.get("from_suna") or any(i.get("from") in MASTERS for i in items),
+                   askers=sorted(set(old.get("askers", [])) | {i.get("from", "") for i in items}))
+        _save_state(project, st); return
     st["turn"] = {"since": time.time(), "before": core.pane_text(project, pn_id, 200), "relayed": False,
                   "from_suna": any(i.get("from") in MASTERS for i in items),
                   "askers": sorted({i.get("from", "") for i in items})}
@@ -652,28 +658,58 @@ def _idle_for(project, pid):
         st.update(hash=h, pane=pid, since=now); _save_state(project, st); return 0.0
     return now - st.get("since", now)
 
-def wake(project, frm, text, to=None):
+def wake(project, frm, text, to=None, force=False):
     """@leader: queue the message in its durable inbox and deliver it (starting the leader if it sleeps).
     to: the real recipients shown on the copy (an @all message says "all", not this leader)"""
     item = inbox_add(project, frm, text)
     core.team_post(project, frm, to or "@" + alias_of(project), text, kind="mention")
-    return {"queued": item["id"], "delivery": deliver(project)}
+    return {"queued": item["id"], "delivery": deliver(project, force=force)}
 
-def deliver(project, settle=3.0):
+@contextlib.contextmanager
+def _delivering(project):
+    """one delivery at a time per project (supervisor, chat, Send now): a message is never typed twice"""
+    d = CREWDIR / core.safe_name(project); d.mkdir(parents=True, exist_ok=True)
+    with open(d / "deliver.lock", "w") as lk:
+        import fcntl; fcntl.flock(lk, fcntl.LOCK_EX)
+        yield
+
+def deliver(project, settle=3.0, force=False, stop=False, only=None):
     """hand the queued inbox to the leader: asleep -> start it (resuming its conversation) with the messages;
-    awake and idle -> type them in; busy -> leave them queued for the next supervisor pass"""
-    q = inbox(project, "queued")
+    awake and idle -> type them in; busy -> leave them queued for the next supervisor pass.
+    force: type them into a busy leader now (stop: press Esc first). only: one message id"""
+    with _delivering(project):
+        return _deliver(project, settle, force, stop, only)
+
+def _deliver(project, settle, force, stop, only):
+    q = [i for i in inbox(project, "queued") if only in (None, i["id"])]
     if not q: return "nothing queued"
     pn = _leader_pane(project)
     if pn is None:
         r = ensure_leader(project, messages=q)
         return r or "leader could not start"
-    done, _ = core.wait_settled(project, pn["id"], quiet=settle, timeout=settle + 1, min_wait=0.5)
-    if not done: return "leader busy: queued"
-    _turn_start(project, pn["id"], q)
+    busy = False
+    if force:
+        from . import live
+        state = live.state(project)
+        busy = state in ("working", "question") or pn["idle_s"] < 4
+        if stop and busy: live.interrupt(project); time.sleep(1.0)
+        elif state == "question":                  # typed text + Enter would pick one of the options
+            return "leader asks you a question: queued (answer it, or use Stop and send)"
+    else:
+        done, _ = core.wait_settled(project, pn["id"], quiet=settle, timeout=settle + 1, min_wait=0.5)
+        if not done: return "leader busy: queued"
+    _turn_start(project, pn["id"], q, keep=busy and not stop)
     core.type_into(project, pn["id"], " ".join(("Messages for you:\n" + _brief(q)).split()))
     _mark(project, {i["id"] for i in q}, "delivered")
     return f"delivered {len(q)}"
+
+def force_send(project, item_id=None, stop=False):
+    """Send now: the queued message item_id (or all of them) into the leader, even while it works"""
+    q = inbox(project, "queued")
+    if not q or (item_id and not any(i["id"] == item_id for i in q)):
+        raise ValueError("that message is not queued any more" if item_id else "nothing queued")
+    r = deliver(project, force=True, stop=stop, only=item_id or None)
+    return {"sent": r.startswith(("delivered", "leader on")), "result": r}
 
 def sleep_if_idle(project, idle_s=None):
     """close a leader that has nothing to do (its session stays; the next @ resumes it)"""
@@ -804,8 +840,9 @@ CHAT_HELP = """commands:
   /allow @root  /deny @root    answer a request for a super agent · @root <text> talks to a running one
   /help"""
 
-def chat(channel, text, who=core.HUMAN):
-    """one line typed in a channel -> what it did (a short text). channel: a project or GENERAL"""
+def chat(channel, text, who=core.HUMAN, force=False):
+    """one line typed in a channel -> what it did (a short text). channel: a project or GENERAL.
+    force: leaders that are busy get it typed in now (deliver)"""
     text = (text or "").strip()
     if not text: return ""
     sup_ch = next((t for t in SUPER if channel == super_channel(t)), None)
@@ -833,7 +870,7 @@ def chat(channel, text, who=core.HUMAN):
         if channel == GENERAL and re.search(r"(?<![\w@])@(all|team|crew)\b", text, re.I):       # everyone, only when asked
             woke = [p for p in core.load_projects() if not p.startswith("_") and enabled(p)]
             core.team_post(GENERAL, who, "all", text)
-            for t in woke: wake(t, who, text, to="all")
+            for t in woke: wake(t, who, text, to="all", force=force)
             r = ask_master(text, who) if cfg().get("master") else ""
             return "to everyone: " + ", ".join("@" + alias_of(t) for t in woke) + (" and Luna" if r else "")
         targets = mentions(text)
@@ -841,13 +878,13 @@ def chat(channel, text, who=core.HUMAN):
         if targets:
             if channel == GENERAL:                                     # keep it in #main too (it vanished from there)
                 core.team_post(GENERAL, who, " ".join("@" + alias_of(t) for t in targets), text)
-            for t in targets: enable(t); wake(t, who, text)
+            for t in targets: enable(t); wake(t, who, text, force=force)
             done = "woke " + ", ".join("@" + alias_of(t) for t in targets)
             if luna_too and cfg().get("master"):                       # "@shadow ... @luna ...": Luna is asked as well
                 ask_master(text, who); done += " and asked Luna"
             return done
         if proj:
-            enable(proj); r = wake(proj, who, text)
+            enable(proj); r = wake(proj, who, text, force=force)
             return f"to @{alias_of(proj)}: {r['delivery']}"
         core.team_post(GENERAL, who, MASTER, text)
         r = ask_master(text, who)
@@ -1132,7 +1169,8 @@ def activity(project):
     out = {"project": project, "alias": alias_of(project), "running": alive,
            "leader": {"state": ("working" if lead_pane["idle_s"] < 4 else "idle") if lead_pane else ("asleep" if enabled(project) else "none"),
                       "model": lead.get("link", "") if lead_pane else "", "pane": lead_pane["id"] if lead_pane else None,
-                      "queued": len(inbox(project, "queued"))},
+                      "queued": len(inbox(project, "queued")),
+                      "queue": [{k: i[k] for k in ("id", "from", "text", "ts")} for i in inbox(project, "queued")]},
            "workers": [], "terminals": [],
            "tasks": [t for t in core.task_list(project) if t["status"] in ("todo", "doing", "blocked")],
            "app": (core.load_projects().get(project) or {}).get("satela_app")}
