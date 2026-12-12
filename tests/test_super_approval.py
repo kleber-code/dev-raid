@@ -12,7 +12,7 @@ from raidpoint import connector_tools as ct, core, crew, notify, phone, web   # 
 
 class Base(unittest.TestCase):
     def setUp(self):
-        for f in [*core.DATA.glob("phone.*"), *core.TEAMDIR.glob("*.jsonl"), crew.PRIV, notify._file()]:
+        for f in [*core.DATA.glob("phone.*"), *core.TEAMDIR.glob("*.jsonl"), crew.PRIV, crew._trust_file(), notify._file()]:
             f.unlink(missing_ok=True)
         d = core.DATA / "alpha-dir"; d.mkdir(parents=True, exist_ok=True)
         core.update_projects(lambda db: db.__setitem__("alpha", {"dir": str(d), "alias": "al"}))
@@ -201,6 +201,136 @@ class Luna(Base):
         with mock.patch.object(core, "whoami", lambda project=None: crew.LEADER):
             self.assertIn("error", ct.t_approval_decide({"id": rid, "approve": True}))
         self.assertEqual(self.item(rid)["status"], "pending")
+
+
+class PcRequests(Base):
+    def pc(self, task="copy the mod"):
+        return crew.request_privilege("alpha", task, "needs his PC")["request"]
+
+    def test_it_is_on_the_one_list_and_emits_an_approval(self):
+        rid = self.pc("copy the mod\nthen test")
+        [p] = crew.super_pending()
+        self.assertEqual((p["id"], p["kind"], p["target"], p["by"], p["alias"], p["project"], p["why"]),
+                         (rid, "pc", "pc", "@al", "al", "alpha", "needs his PC"))
+        ev = notify._read()[-1]
+        self.assertEqual((ev["kind"], ev["priority"], ev["project"], ev["title"]),
+                         ("approval", "urgent", "alpha", "[@al] PC: copy the mod"))
+
+    def test_plain_words_answer_in_any_channel_and_start_nothing(self):
+        for text, channel, status in (("allow @al", crew.super_channel("home"), "allowed"),
+                                      ("Approve @al.", crew.GENERAL, "allowed"), ("ok @al", "alpha", "allowed"),
+                                      ("/approve @al", crew.TASKS, "allowed"), ("deny @al", crew.DEPLOY, "denied")):
+            crew._trust_file().unlink(missing_ok=True)
+            rid = self.pc()
+            self.assertIn(status, crew.chat(channel, text), text)
+            self.assertEqual(self.item(rid)["status"], status)
+        self.assertEqual([i for i in crew.privileges() if i.get("kind") == "super"], [])
+
+    def test_nothing_pending_is_a_short_reply_never_a_super_task(self):
+        for text in ("allow @al", "allow @vu", "ok @home"):
+            self.assertIn("nothing is waiting", crew.chat(crew.super_channel("home"), text))
+        self.assertEqual(crew.privileges(), [])
+        rid = self.ask("free disk")["request"]                        # it asked for @root, not for a PC worker
+        self.assertIn("type allow @root", crew.chat("alpha", "allow @al"))
+        self.assertEqual(self.item(rid)["status"], "pending")
+        self.assertIn("allowed @root", crew.chat("alpha", "allow @root"))
+
+    def test_an_agent_cannot_use_the_plain_words(self):
+        rid = self.pc()
+        with mock.patch.object(crew, "is_human", lambda: False):
+            with self.assertRaises(PermissionError): crew.chat("alpha", "allow @al")
+        self.assertEqual(self.item(rid)["status"], "pending")
+
+    def test_web_phone_route_and_luna_decide_it(self):
+        rid = self.pc()
+        self.assertEqual(web.act("/api/approvals/decide", {"id": rid, "approve": True})["status"], "allowed")
+        crew._trust_file().unlink()
+        rid = self.pc()
+        self.assertEqual(crew.decide(rid, False, " (phone: Pixel #1)")["status"], "denied")
+        self.assertIn("DENIED", self.woken[-1][1])
+        rid = self.pc()
+        reset = core.CALLER.set("luna"); self.addCleanup(core.CALLER.reset, reset)
+        [a] = ct.t_approvals_pending({})["approvals"]
+        self.assertEqual((a["id"], a["kind"], a["tool"], a["project"]), (rid, "pc", "pc_worker", "alpha"))
+        self.assertGreater(a["expires_in"], 3600)
+        self.assertEqual(ct.t_approval_decide({"id": rid, "approve": True})["status"], "approved")
+        self.assertEqual(self.item(rid)["status"], "allowed")
+        self.assertIn("error", ct.t_approval_decide({"id": rid, "approve": True}))
+
+    def test_an_old_unanswered_one_expires(self):
+        rid = self.pc(); self.age(rid, ts=time.time() - crew.PENDING_MAX_S - 1)
+        self.assertEqual(crew.super_pending(), [])
+        with self.assertRaises(ValueError): crew.decide(rid, True)
+        crew.expire_privileges()
+        self.assertEqual(self.item(rid)["status"], "expired")
+
+    def allow(self):
+        rid = self.pc(); self.assertEqual(self.item(rid)["status"], "pending")
+        crew.decide(rid, True)
+        self.assertEqual(crew.claim_privilege("pc", ("pc",))["id"], rid)
+
+    def window(self, **fields):
+        d = crew._trust(); d["alpha"].update(fields); core.write_json_atomic(crew._trust_file(), d)
+
+    def hours(self): return crew._trust()["alpha"]["hours"]
+
+    def test_the_trust_ladder_doubles_up_to_8_h(self):
+        for want in (1, 2, 4, 8, 8):
+            self.assertEqual(crew.trust_next("alpha"), want)
+            self.allow(); self.assertEqual(self.hours(), want)
+            r = crew.request_privilege("alpha", "again", "y")                    # inside the window: no tap
+            self.assertEqual(r["status"], "allowed")
+            self.assertEqual(crew.super_pending(), [])
+            for ch in ("alpha", crew.GENERAL): self.assertIn("auto-allowed", core.team_read(ch)[-1]["text"])
+            self.assertIn("trust window", crew._priv_prompt(crew.claim_privilege("pc", ("pc",)), "/x"))
+            self.window(until=time.time() - 1)
+
+    def test_deny_untrust_and_a_quiet_day_start_over(self):
+        self.allow(); self.window(until=0); self.allow()
+        self.window(until=0, last=time.time() - crew.TRUST_RESET_S - 1)
+        self.assertEqual(crew.trust_next("alpha"), 1)
+        for end in ("untrust @al", "/untrust al"):
+            crew._trust_file().unlink(missing_ok=True); self.allow()
+            waiting = crew.request_privilege("alpha", "not picked up yet", "y")["request"]
+            self.assertIn("not trusted", crew.chat(crew.GENERAL, end))
+            self.assertEqual(self.item(waiting)["status"], "denied")             # it does not run any more
+            self.assertEqual((crew.trusted(), crew.trust_next("alpha")), ([], 1))
+        self.assertIn("no trust window", crew.chat("alpha", "untrust @al"))
+        self.allow(); self.window(until=0)
+        crew.decide(self.pc(), False)
+        self.assertEqual(crew.trust_next("alpha"), 1)
+
+    def test_an_auto_allowed_one_runs_only_inside_its_window(self):
+        self.allow()
+        rid = crew.request_privilege("alpha", "later", "y")["request"]
+        self.age(rid, trust_until=time.time() - 1)
+        self.assertIsNone(crew.claim_privilege("pc", ("pc",)))
+        self.assertEqual(self.item(rid)["status"], "expired")
+
+    def test_root_and_home_never_auto_and_agents_cannot_untrust(self):
+        self.allow()
+        for target in ("root", "home"):
+            r = crew.request_super(target, "x", "y", 60, crew.LEADER, "alpha")
+            self.assertEqual(self.item(r["request"])["status"], "pending")
+        with mock.patch.object(crew, "is_human", lambda: False):
+            with self.assertRaises(PermissionError): crew.chat("alpha", "untrust @al")
+        self.assertEqual(len(crew.trusted()), 1)
+
+    def test_the_pc_worker_is_told_the_node_s_ssh_alias(self):
+        req = {"id": "abc", "alias": "al", "task": "get the mod", "target": "home"}
+        for prompt in (crew._priv_prompt(req, "/x", "vps-suna-dev"), crew._super_prompt(req, 0, "vps-suna-dev")):
+            self.assertIn("ssh host 'vps-suna-dev'", prompt); self.assertIn("scp vps-suna-dev:<path> .", prompt)
+        self.assertNotIn("ssh host", crew._priv_prompt(req, "/x", "local:dev"))
+        self.assertNotIn("ssh host", crew._super_prompt({**req, "target": "root"}, 0, "vps-suna-dev"))
+        seen = []
+        rpc = lambda path, body: {"pedido": req} if path.endswith("claim") else {}
+        with mock.patch.object(crew, "node_start_super", lambda r, hub="": seen.append(hub) or
+                               {"model": "m", "until": "1"}):
+            crew.node_tick("vps-suna-dev", lambda p, b: {"pedido": {**req, "kind": "super"}} if p.endswith("claim") else {})
+        with mock.patch.object(crew, "node_start", lambda r, folders, hub="": seen.append(hub) or
+                               {"folder": "/x", "model": "m"}):
+            crew.node_tick("vps-suna-dev", rpc)
+        self.assertEqual(seen, ["vps-suna-dev", "vps-suna-dev"])
 
 
 if __name__ == "__main__":

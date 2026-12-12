@@ -835,10 +835,25 @@ CHAT_HELP = """commands:
   /image <description>  generate an image and post it here
   /wake @scm  /sleep @scm      /alias <name> <project>
   /avatar <icon|https url>   your icon in every chat (/avatar off)
-  /allow @scm  /deny @scm      answer a leader's request for a privileged worker on your PC
+  /allow @scm  /deny @scm      answer a leader's request for a privileged worker on your PC (also without the /:
+                               allow @scm, approve @scm, ok @scm, deny @scm, in any channel)
+  untrust @scm                 end a trust window (each allow trusts that project for 1, 2, 4, then 8 h)
   /super root|home [min] <task>  start a super agent now (@root: the VPS as root, @home: your PC)
   /allow @root  /deny @root    answer a request for a super agent · @root <text> talks to a running one
   /help"""
+
+# Kleber's plain "allow @x" (a whole line): an answer to what waits, never a task for anyone
+PLAIN_ANSWER = re.compile(r"\s*(allow|approve|deny|ok|untrust)\s+@([\w.-]*\w)(?:\s+(?:please|pls|now|thanks))?[\s.!]*", re.I)
+
+def _plain_answer(verb, name):
+    if verb == "untrust": return end_trust(name)
+    t = name.lower(); proj = project_of(t); pending = privileges("pending")
+    if any((i.get("target") == t) if t in SUPER else
+           (i["id"] == t or (i["project"] == proj and i.get("kind") not in SUPER_KINDS)) for i in pending):
+        return answer_privilege(name, verb != "deny")
+    other = sorted({i["target"] for i in pending if proj and i["project"] == proj and i.get("kind") in SUPER_KINDS})
+    return (f"nothing is waiting for your approval from @{name}"
+            + "".join(f" (it asked for @{x}: type {'deny' if verb == 'deny' else 'allow'} @{x})" for x in other))
 
 def chat(channel, text, who=core.HUMAN, force=False):
     """one line typed in a channel -> what it did (a short text). channel: a project or GENERAL.
@@ -847,6 +862,9 @@ def chat(channel, text, who=core.HUMAN, force=False):
     if not text: return ""
     sup_ch = next((t for t in SUPER if channel == super_channel(t)), None)
     proj = None if channel in (GENERAL, DEPLOY, TASKS) or sup_ch else channel
+    plain = PLAIN_ANSWER.fullmatch(text)
+    if plain and who == core.HUMAN and plain.group(2).lower() not in MASTERS:
+        return _plain_answer(plain.group(1).lower(), plain.group(2))
     if not text.startswith("/"):
         sup_m = re.match(r"\s*@(" + "|".join(SUPER) + r")\b\s*(.*)", text, re.S)
         tgt = sup_m.group(1) if sup_m else sup_ch
@@ -965,8 +983,9 @@ def chat(channel, text, who=core.HUMAN, force=False):
         task = parts[2] if parts[1].isdigit() and len(parts) > 2 else " ".join(parts[1:])
         r = request_super(tgt, task, "", mins, who, proj, allowed=True)
         return f"@{tgt} allowed for {mins} min ({r['request']}): its node starts it"
-    if cmd in ("allow", "deny"):
-        return answer_privilege(rest, cmd == "allow", who)
+    if cmd == "untrust": return end_trust(rest)
+    if cmd in ("allow", "approve", "ok", "deny"):
+        return answer_privilege(rest, cmd != "deny", who)
     raise ValueError(f"unknown command /{cmd} (try /help)")
 
 def _takes_session(prov):
@@ -1416,6 +1435,9 @@ def _stale(r, items, now):
         return r["status"] == "allowed" and not _live(r, now)
     if r.get("kind") == "followup" and r["status"] == "pending":
         return now - r["ts"] > PENDING_MAX_S or not any(s["id"] == r["session"] and _live(s, now) for s in items)
+    if not r.get("kind"):                                                                       # a PC worker request
+        if r["status"] == "pending": return now - r["ts"] > PENDING_MAX_S
+        return r["status"] == "allowed" and bool(r.get("trusted")) and now > r["trust_until"]   # no tap: in its window only
     return False
 
 def _session(items, target):
@@ -1443,6 +1465,12 @@ def expire_privileges():
         for i in [x for x in items if _stale(x, items, now)]:
             i.update(status="expired", ended_at=now); gone.append(dict(i))
     for r in gone:
+        if not r.get("kind"):
+            core.team_post(r["project"], "crew", "all", f"expired: PC worker: {r['task'][:200]}", kind="privilege")
+            why = "no PC picked it up inside the trust window" if r.get("trusted") else "Kleber did not answer it"
+            _tell_asker(r, f"Your privilege request {r['id']} EXPIRED: {why}. Ask again only if it is "
+                           f"still needed. Task: {r['task'][:200]}")
+            continue
         text = (f"Your @{r['target']} request {r['id']} EXPIRED without running"
                 + (" (the session ended before Kleber answered)" if r["kind"] == "followup" else "")
                 + f". Ask again with request_super only if it is still needed. Task: {r['task'][:200]}")
@@ -1450,15 +1478,77 @@ def expire_privileges():
         _tell_asker(r, text)
     return gone
 
+# the trust ladder, for PC worker requests ONLY (never @root or @home): each allow by Kleber lets that project's next
+# requests through by themselves for 1, 2, 4, then 8 h. A deny, "untrust @x" or 24 h without an allow starts over.
+TRUST_MAX_H = 8
+TRUST_RESET_S = 24 * 3600
+
+def _trust_file(): return CREWDIR / "trust.json"
+
+def _trust():
+    try: return json.loads(_trust_file().read_text())
+    except Exception: return {}
+
+def trust_next(project):
+    """how many hours Kleber's next allow trusts this project"""
+    t = _trust().get(project)
+    return min(t["hours"] * 2, TRUST_MAX_H) if t and time.time() - t["last"] < TRUST_RESET_S else 1
+
+def trusted():
+    """the trust windows that are open now"""
+    now = time.time()
+    return [{"project": p, "alias": alias_of(p), "until": t["until"], "left": _span(t["until"] - now)}
+            for p, t in _trust().items() if t["until"] > now]
+
+def _span(s):
+    h, m = divmod(max(1, int(s + 59) // 60), 60)
+    return f"{h} h {m} min" if h and m else f"{h} h" if h else f"{m} min"
+
+def _trust_set(project, hours):
+    """open a window of `hours` (0: forget the ladder). Call with the privileges lock held (_Priv)"""
+    d = _trust(); now = time.time()
+    if hours: d[project] = {"hours": hours, "until": now + hours * 3600, "last": now}
+    elif not d.pop(project, None): return
+    core.write_json_atomic(_trust_file(), d)
+
+def _untrust(items, project):
+    """the ladder starts over; what the window let through and no PC picked up yet does not run"""
+    _trust_set(project, 0)
+    for i in items:
+        if i["project"] == project and i.get("trusted") and i["status"] == "allowed":
+            i.update(status="denied", ended_at=time.time())
+
+def end_trust(target):
+    if not is_human(): raise PermissionError("only Kleber can end a trust window (agents cannot)")
+    t = (target or "").strip().lstrip("@").lower(); proj = project_of(t)
+    if proj not in _trust(): return f"@{t} has no trust window"
+    with _Priv() as items: _untrust(items, proj)
+    core.team_post(proj, "crew", "all", "Kleber ended the trust window: PC requests need his approval again", kind="privilege")
+    return f"@{alias_of(proj)} is not trusted any more: its PC requests wait for you again"
+
 def request_privilege(project, task, why, by=LEADER, folder=""):
     task = (task or "").strip()
     if not task: raise ValueError("empty task")
     r = {"id": core.uuid.uuid4().hex[:8], "project": project, "alias": alias_of(project), "task": task[:2000],
          "why": (why or "").strip()[:500], "folder": (folder or "").strip(), "by": by, "status": "pending", "ts": time.time()}
-    with _Priv() as items: items.append(r)
+    expire_privileges()
+    with _Priv() as items:
+        t = _trust().get(project)
+        if t and t["until"] > r["ts"]:
+            r.update(status="allowed", trusted=True, trust_until=t["until"], answered_by="trust", answered_at=r["ts"])
+        items.append(r)
+    if r.get("trusted"):
+        left = _span(r["trust_until"] - r["ts"])
+        line = f"auto-allowed: PC worker for @{r['alias']}, trusted for {left} more (untrust @{r['alias']} ends it): {r['task'][:200]}"
+        for ch in (project, GENERAL): core.team_post(ch, "crew", "all", line, kind="privilege")
+        return {"request": r["id"], "status": "allowed", "note": f"auto-allowed: Kleber trusts this project for {left} more"}
     core.team_post(project, by, core.HUMAN, f"asks for a PRIVILEGED worker on your PC: {r['task'][:300]}"
                    + (f" (why: {r['why']})" if r["why"] else "") + f" — answer /allow @{r['alias']} or /deny @{r['alias']}", kind="privilege")
-    return {"request": r["id"], "status": "pending", "note": "Kleber answers with /allow or /deny; you will be told"}
+    from . import notify, phone
+    notify.emit("approval", "urgent", project, f"[@{r['alias']}] PC: {r['task'].splitlines()[0]}",
+                f"@{r['alias']} asks for a privileged worker on your PC" + (f"\nwhy: {r['why']}" if r["why"] else "")
+                + f"\n\n{r['task']}", f"{phone.BASE}/#approvals")
+    return {"request": r["id"], "status": "pending", "note": "Kleber approves or denies it (one tap); you will be told"}
 
 def super_channel(target): return f"_{target}"
 
@@ -1502,16 +1592,45 @@ def request_super(target, task, why="", minutes=60, by=core.HUMAN, project=None,
             "note": "Kleber approves or declines it; you will be told if he declines"}
 
 def super_pending():
-    """what waits for Kleber's Approve/Decline for @root/@home (web, phone, Luna), oldest first"""
+    """what waits for Kleber's Approve/Decline (web, phone, Luna), oldest first: @root/@home requests and, as kind "pc",
+    leaders asking for a privileged worker on his PC"""
     items = privileges(); now = time.time(); out = []
     for r in items:
-        if r.get("kind") not in SUPER_KINDS or r["status"] != "pending" or _stale(r, items, now): continue
+        if r["status"] != "pending" or _stale(r, items, now): continue
+        if not r.get("kind"):
+            out.append({"id": r["id"], "target": "pc", "task": r["task"], "by": f"@{r['alias']}", "why": r["why"], "minutes": 0,
+                        "kind": "pc", "ts": r["ts"], "alias": r["alias"], "project": r["project"],
+                        "trust_hours": trust_next(r["project"])})
+            continue
+        if r["kind"] not in SUPER_KINDS: continue
         live = _session(items, r["target"])
         minutes = r["minutes"]
         if live and live.get("claimed_at"): minutes = max(0, int(live["claimed_at"] + live["minutes"] * 60 - now) // 60)
         out.append({"id": r["id"], "target": r["target"], "task": r["task"], "by": _asker(r), "why": r["why"],
                     "minutes": minutes, "kind": "followup" if live else "start", "ts": r["ts"]})
     return out
+
+def decide(rid, ok, via=""):
+    """Kleber's answer to one item of super_pending(). NO identity check here, like decide_super"""
+    if any(i["id"] == rid and not i.get("kind") for i in privileges("pending")): return _answer_pc(rid, ok, via=via)
+    return decide_super(rid, ok, via)
+
+def _answer_pc(rid, ok, who=core.HUMAN, via=""):
+    """allow or deny one pending PC worker request. NO identity check: the caller did it"""
+    with _Priv() as items:
+        r = next((i for i in items if i["id"] == rid and not i.get("kind") and i["status"] == "pending"), None)
+        if not r: raise ValueError(f"no pending PC request {rid} (answered or expired)")
+        r.update(status="allowed" if ok else "denied", answered_by=who, answered_at=time.time(), via=via.strip())
+        hours = trust_next(r["project"]) if ok else 0
+        if ok: _trust_set(r["project"], hours)
+        else: _untrust(items, r["project"])
+        r = dict(r, trust_hours=hours)
+    msg = (f"{who} ALLOWED a privileged PC worker{via}: {r['task'][:200]} — it starts when the PC node picks it up (the "
+           f"permission ends with that worker). @{r['alias']} is trusted for {hours} h: its next PC requests start without "
+           f"a tap (end it: untrust @{r['alias']})") if ok else f"{who} denied the privileged worker{via}: {r['task'][:200]}"
+    core.team_post(r["project"], "crew", "all", msg, kind="privilege")
+    if not ok: wake(r["project"], "crew", f"Your privilege request {r['id']} was DENIED by {who}{via}.")
+    return r
 
 def decide_super(rid, ok, via=""):
     """Kleber's answer to one pending super request or follow-up. NO identity check here: every caller does it (a person
@@ -1528,6 +1647,7 @@ def decide_super(rid, ok, via=""):
             live.setdefault("messages", []).append({"from": _asker(r), "ts": time.time(), "sent": False, "text":
                 (f"New task, approved by Kleber{via}: {r['task']}" + (f" (why: {r['why']})" if r["why"] else ""))[:4000]})
         else: r["status"] = "allowed" if ok else "denied"
+        if not ok and r["project"] != GENERAL: _untrust(items, r["project"])
         r = dict(r)
     t, ch = r["target"], super_channel(r["target"])
     if live: core.team_post(ch, _asker(r), f"@{t}", r["task"], kind="msg")
@@ -1615,18 +1735,12 @@ def answer_privilege(target, ok, who=core.HUMAN):
         pend = [i for i in items if i["status"] == "pending" and (i["id"] == t or (t in SUPER and i.get("target") == t)
                                                                   or (proj and i["project"] == proj and i.get("kind") not in SUPER_KINDS))]
         if not pend: raise ValueError(f"no pending privilege request for {target or '?'}")
-        r = pend[-1]
-        if r.get("kind") not in SUPER_KINDS:
-            r.update(status="allowed" if ok else "denied", answered_by=who, answered_at=time.time())
-        r = dict(r)
+        r = dict(pend[-1])
     if r.get("kind") in SUPER_KINDS:
         decide_super(r["id"], ok)
         return f"{'allowed' if ok else 'denied'} @{r['target']} ({r['id']})"
-    msg = (f"{who} ALLOWED a privileged PC worker: {r['task'][:200]} — it starts when the PC node picks it up (the "
-           "permission ends with that worker)") if ok else f"{who} denied the privileged worker: {r['task'][:200]}"
-    core.team_post(r["project"], "crew", "all", msg, kind="privilege")
-    if not ok: wake(r["project"], "crew", f"Your privilege request {r['id']} was DENIED by {who}.")
-    return f"{'allowed' if ok else 'denied'} {r['id']} (@{r['alias']})"
+    r = _answer_pc(r["id"], ok, who)
+    return f"allowed {r['id']} (@{r['alias']}), trusted for {r['trust_hours']} h" if ok else f"denied {r['id']} (@{r['alias']})"
 
 NODES = CREWDIR / "nodes.json"                    # {node name: last time it checked in}
 NODE_ONLINE_S = 90
@@ -1849,19 +1963,26 @@ def _node_folder(req, folders):
         if c and os.path.isdir(c) and _inside(c, folders): return os.path.realpath(c)
     raise ValueError("no allowed folder for this task ([node] folders)")
 
-def _priv_prompt(req, folder):
-    return (f"You are a PRIVILEGED worker on Kleber's PC, approved by Kleber (/allow) for ONE task asked by the leader of "
+def _server_note(hub):
+    """how a worker on this PC reaches the dev raid server: the alias this node itself uses (node_tick's hub)"""
+    if not hub or hub.startswith("local:"): return ""
+    return (f" This PC reaches the dev raid server as ssh host '{hub}' (use that name, do not guess another): files and "
+            f"folders named in the task that are on the server: scp {hub}:<path> .")
+
+def _priv_prompt(req, folder, hub=""):
+    how = "allowed by Kleber's trust window for this project" if req.get("trusted") else "approved by Kleber (/allow)"
+    return (f"You are a PRIVILEGED worker on Kleber's PC, {how} for ONE task asked by the leader of "
             f"@{req.get('alias')}. Work in {folder}. Use this PC's files and SSH only as far as the task needs, nothing else; "
             f"never delete things you did not create unless the task says so. TASK: {req['task']}"
-            + (f" (why: {req['why']})" if req.get("why") else "") +
+            + (f" (why: {req['why']})" if req.get("why") else "") + _server_note(hub) +
             f"\n\nWhen finished run exactly: devraid node report {req['id']} 'DONE: <2-4 line summary>'  "
             f"(or 'FAILED: <why>'). That ends your permission and your terminal.")
 
-def node_start(req, folders):
+def node_start(req, folders, hub=""):
     folder = _node_folder(req, folders)
     link = pick("worker")
     if not link: raise RuntimeError("no model available on this PC for workers")
-    prompt = _priv_prompt(req, folder); base = command(link)
+    prompt = _priv_prompt(req, folder, hub); base = command(link)
     if link.startswith("agy:"): cmd, keys = f"{base} -i {shlex.quote(prompt)}", False
     elif link.startswith("claude:") or link.startswith("openrouter:"): cmd, keys = f"{base} {shlex.quote(prompt)}", False
     elif link.startswith("opencode:"): cmd, keys = f"{base} --prompt {shlex.quote(prompt)}", False
@@ -1876,21 +1997,22 @@ def node_start(req, folders):
     core.write_json_atomic(NODE_DIR / f"{req['id']}.json", {**req, "session": sess, "folder": folder, "link": link, "started": time.time()})
     return {"session": sess, "folder": folder, "model": link}
 
-def _super_prompt(req, deadline):
+def _super_prompt(req, deadline, hub=""):
     what = SUPER.get(req["target"], req["target"])
     return (f"You are @{req['target']}, a SUPER agent with {what}, for ONE session approved by Kleber (/allow) until "
             f"{time.strftime('%H:%M', time.localtime(deadline))}. This is production: explain what you will do before anything "
             "destructive, make a backup before changing configuration, never print secrets. Kleber (and Luna) may write to "
             f"you while you work. TASK: {req['task']}" + (f" (why: {req['why']})" if req.get("why") else "") +
+            (_server_note(hub) if req["target"] == "home" else "") +
             f"\n\nWhen finished run exactly: devraid node report {req['id']} 'DONE: <what you did, 3-6 lines>' "
             "(or 'FAILED: <why>'). Your session ends then, or at the deadline.")
 
-def node_start_super(req):
+def node_start_super(req, hub=""):
     link = pick("leader")
     if not link: raise RuntimeError("no model available for the super agent")
     folder = os.path.expanduser(f"~/.raid_point/super/{req['target']}-{req['id']}")    # its own folder = its own transcript
     os.makedirs(folder, exist_ok=True); deadline = time.time() + req.get("minutes", 60) * 60
-    prompt = _super_prompt(req, deadline); base = command(link)
+    prompt = _super_prompt(req, deadline, hub); base = command(link)
     if link.startswith("agy:"): cmd, keys = f"{base} -i {shlex.quote(prompt)}", False
     elif link.startswith(("claude:", "openrouter:")): cmd, keys = f"{base} {shlex.quote(prompt)}", False
     elif link.startswith("opencode:"): cmd, keys = f"{base} --prompt {shlex.quote(prompt)}", False
@@ -1969,9 +2091,9 @@ def node_tick(hub, rpc=None):
     if req:
         try:
             if req.get("kind") == "super":
-                r = node_start_super(req); did.append(f"{req['id']}: @{req['target']} started on {r['model']} until {r['until']}")
+                r = node_start_super(req, hub); did.append(f"{req['id']}: @{req['target']} started on {r['model']} until {r['until']}")
             else:
-                r = node_start(req, c["folders"]); did.append(f"{req['id']}: started in {r['folder']} on {r['model']}")
+                r = node_start(req, c["folders"], hub); did.append(f"{req['id']}: started in {r['folder']} on {r['model']}")
         except Exception as e:
             rpc("/raid/crew/report", {"id": req["id"], "text": f"the PC could not start it: {e}", "status": "failed", "node": name})
             did.append(f"{req['id']}: could not start ({e})")

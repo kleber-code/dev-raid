@@ -464,7 +464,10 @@ TOOLS.update({
                        _s({"action": {"type": "string"}, "worker": {"type": "string"}, "text": {"type": "string"},
                            "limit": {"type": "integer"}, "group": {"type": "string"}}, ["action"]), t_worker_control),
     "request_privilege": ("Ask Kleber for a PRIVILEGED worker on his PC (his files, games/mods, privileged SSH) for one task; "
-                          "it runs only after he answers /allow, and the permission ends with that worker. folder= optional "
+                          "it runs only after he approves it with one tap (web app, phone or Luna), and the permission ends with "
+                          "that worker. After an approval your next requests may start at once for a few hours (status 'allowed'): "
+                          "his trust window, never a reason to ask for more than the task needs. Do not ask him to type anything. Files on the server: give their full path in task, the "
+                          "PC worker is told the ssh alias that reaches the server (never write one yourself). folder= optional "
                           "PC folder", _s({"task": {"type": "string"}, "why": {"type": "string"}, "folder": {"type": "string"}},
                                           ["task", "why"]), t_request_privilege),
     "request_super": ("Ask Kleber for a SUPER agent session for one task: target='root' (the whole VPS as root) or 'home' "

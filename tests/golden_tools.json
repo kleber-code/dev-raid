@@ -624,7 +624,7 @@
   "name": "worker_control"
  },
  {
-  "description": "Ask Kleber for a PRIVILEGED worker on his PC (his files, games/mods, privileged SSH) for one task; it runs only after he answers /allow, and the permission ends with that worker. folder= optional PC folder",
+  "description": "Ask Kleber for a PRIVILEGED worker on his PC (his files, games/mods, privileged SSH) for one task; it runs only after he approves it with one tap (web app, phone or Luna), and the permission ends with that worker. After an approval your next requests may start at once for a few hours (status 'allowed'): his trust window, never a reason to ask for more than the task needs. Do not ask him to type anything. Files on the server: give their full path in task, the PC worker is told the ssh alias that reaches the server (never write one yourself). folder= optional PC folder",
   "inputSchema": {
    "properties": {
     "folder": {
@@ -1140,7 +1140,7 @@
   "name": "mail_draft"
  },
  {
-  "description": "Approvals waiting for Kleber for calendar_create / whatsapp_send and for @root/@home (tool=super_session): id, tool, args, who, expires_in (s). Show each as an approval card",
+  "description": "Approvals waiting for Kleber for calendar_create / whatsapp_send and for @root/@home (tool=super_session) and for privileged workers on his PC (tool=pc_worker): id, tool, args, who, expires_in (s). Show each as an approval card",
   "inputSchema": {
    "properties": {
     "project": {
@@ -1154,7 +1154,7 @@
   "name": "approvals_pending"
  },
  {
-  "description": "Answer one pending calendar_create / whatsapp_send / super_session approval with Kleber's choice (approve true/false), only after his explicit answer to that request. Only those; never secrets, shells or deploys",
+  "description": "Answer one pending calendar_create / whatsapp_send / super_session / pc_worker approval with Kleber's choice (approve true/false), only after his explicit answer to that request. Only those; never secrets, shells or deploys",
   "inputSchema": {
    "properties": {
     "approve": {

@@ -122,8 +122,19 @@
         {#each S.privileges as r (r.id)}
           <div class="priv">
             <p><b>@{r.alias}</b> wants a privileged worker: {r.task}</p>
-            <div class="btn-row"><ConfirmButton class="btn small ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>Allow</ConfirmButton>
+            <div class="btn-row"><ConfirmButton class="btn small ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>Allow (trusts it for {r.trust_hours} h)</ConfirmButton>
               <button class="btn small bad" onclick={() => answerPrivilege(r, false)}>Deny</button></div>
+          </div>
+        {/each}
+      </section>
+    {/if}
+    {#if S.trust.length}
+      <section class="act-sec">
+        <h3>Trusted on your PC</h3>
+        {#each S.trust as t (t.project)}
+          <div class="priv">
+            <p><b>@{t.alias}</b> starts PC workers without asking for {t.left} more</p>
+            <div class="btn-row"><button class="btn small bad" onclick={() => chat(`untrust @${t.alias}`, S.channel, `Trust in @${t.alias}`)}>End trust</button></div>
           </div>
         {/each}
       </section>

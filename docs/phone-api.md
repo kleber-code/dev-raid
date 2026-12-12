@@ -190,18 +190,21 @@ POST /api/phone/inbox/force
 
 A sleeping leader is woken with the message.
 
-### Approve or decline `@root` / `@home`
+### Approve or decline `@root` / `@home` / a PC worker
 
-Leaders and Luna send tasks for the super agents; nothing runs until Kleber taps. These two routes are the only way a
-phone touches `@root`/`@home` (the paired phone is Kleber's own device). Nothing is typed.
+Leaders and Luna send tasks for the super agents, and leaders ask for a privileged worker on Kleber's PC; nothing runs
+until Kleber taps. These two routes are the only way a phone touches `@root`/`@home` (the paired phone is Kleber's own
+device). Nothing is typed.
 
 ```
 GET /api/phone/approvals
 
 200 {"approvals": [
   {"id": "1a2b3c4d", "target": "root", "task": "full task text", "by": "@raid", "why": "disk at 95%",
-   "minutes": 60, "kind": "start", "ts": 1796900000.0}
-]}
+   "minutes": 60, "kind": "start", "ts": 1796900000.0},
+  {"id": "5e6f7a8b", "target": "pc", "task": "full task text", "by": "@vulnix", "why": "needs the mod files",
+   "minutes": 0, "kind": "pc", "ts": 1796900100.0, "alias": "vulnix", "project": "vulnix", "trust_hours": 2}
+], "trust": [{"project": "scm", "alias": "scm", "until": 1796907000.0, "left": "1 h 40 min"}]}
 
 POST /api/phone/approvals/decide
 {"id": "1a2b3c4d", "approve": true}
@@ -213,6 +216,13 @@ POST /api/phone/approvals/decide
 - Oldest first; an empty list means nothing waits. `target`: `root` (the VPS) or `home` (Kleber's PC). `by`: `@alias` or `luna`.
 - `kind` `start`: approving starts a session of `minutes` minutes (`status: allowed`). `kind` `followup`: a session is
   already running, approving types the task into it (`status: sent`); `minutes` is what is left of that session.
+- `kind` `pc` (`target` `pc`): a leader wants a privileged worker on Kleber's PC for one task. No time limit (hide
+  `minutes`); it starts when the PC is online (`status: allowed`). Expires unanswered after 24 h. Its event title is
+  `[@alias] PC: <first line of the task>`.
+- **Trust ladder** (`pc` only, never `@root`/`@home`): label the button **Allow (trusts it for `trust_hours` h)**. Each
+  allow lets that project's next PC requests start without a tap for 1, 2, 4, then 8 h; a deny or 24 h without an allow
+  starts over. `trust` lists the open windows; end one with `POST /api/phone/team`
+  `{"project": "general", "text": "untrust @alias"}`.
 - Show the whole `task` and `why`, one **Approve** and one **Decline** button (confirm Approve with a second tap).
 - A request expires after its session length (at most 24 h); a follow-up also expires when its session ends.
 - The decision is written on the `#root`/`#home` channel with the device: `approved by Kleber (phone: Pixel 9 #3)`.

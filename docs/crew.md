@@ -53,7 +53,7 @@ Design agreed with Kleber on 2026-12-08, using patterns from Nous Research's Her
   in) and offers workers that can use the PC: Kleber's files in allowed folders, games/mods (Varredura), privileged
   SSH.
 - A leader that needs one calls `request_privilege(task, why)`. Kleber sees it in the channel and on the phone and
-  answers **`/allow @scm`** (or `/deny @scm`). Only Kleber can allow; Luna and leaders cannot.
+  answers **`/allow @scm`** (or `/deny @scm`), or taps Approve. Only Kleber decides; Luna only passes on his explicit answer, leaders cannot.
 - The grant is keyed to **that one worker** and is revoked when the worker dies (Hermes keys grants by session and
   clears them in the child's cleanup: `approval/gate.py _session_grant_key`, `clear_session`).
 - The PC node never accepts shell commands from the VPS, only "start a privileged worker for this allowed task";
@@ -61,6 +61,12 @@ Design agreed with Kleber on 2026-12-08, using patterns from Nous Research's Her
 
 ## @root and @home: Kleber only approves or declines
 
+- PC worker requests (`request_privilege`) are on the same list (kind `pc`): one tap in the web app, the phone or
+  through Luna, or a plain `allow @x` / `approve @x` / `ok @x` / `deny @x` in any channel (never starts a task).
+- **Trust ladder** (PC workers only; `@root` and `@home` always need a tap): each allow trusts that project for 1, 2, 4,
+  then 8 h, and its requests in that window start by themselves (a line on its channel and `#main`). A deny, `untrust @x`
+  (or **End trust** in the web app) or 24 h without an allow starts over. A request let through by a window runs only
+  inside it.
 - A leader or Luna calls `request_super(target, task, why, minutes)` at any time. With no session it is a request to
   start one; with a session on it is a **follow-up**, typed into that session only after Kleber approves (a new
   follow-up of the same asker replaces the waiting one).

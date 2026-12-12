@@ -225,11 +225,11 @@ def act(path, b):
     if path == "/api/pr-action":                                                # the logged-in person: Kleber
         from . import prs
         return prs.act(str(b.get("project", "")), b.get("number"), b.get("action"), core.HUMAN, b.get("comment", ""))
-    if path == "/api/approvals/decide":                                         # Approve / Decline a @root/@home request
+    if path == "/api/approvals/decide":                                         # Approve / Decline: @root/@home or a PC worker
         from . import crew
         if not crew.is_human(): raise PermissionError("only Kleber can approve or decline")
         if not isinstance(b.get("approve"), bool): raise ValueError("approve must be true or false")
-        return {"ok": True, "status": crew.decide_super(str(b.get("id", "")), b["approve"])["status"]}
+        return {"ok": True, "status": crew.decide(str(b.get("id", "")), b["approve"])["status"]}
     if path == "/api/kanban/move":                                              # Kleber only (kanban.move refuses agents)
         from . import kanban
         return {"ok": True, "task": kanban.move(str(b.get("project", "")), str(b.get("id", "")), str(b.get("status", "")), core.HUMAN)}
@@ -701,7 +701,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/phone/projects": return self._send(200, {"channels": phone.channels()})
             if path == "/api/phone/approvals":
                 from . import crew
-                return self._send(200, {"approvals": crew.super_pending()})
+                return self._send(200, {"approvals": crew.super_pending(), "trust": crew.trusted()})
             ch = phone.channel(q.get("project", ""), _proj)
             return self._send(200, {"messages": phone.messages(ch, q.get("since") or 0, q.get("limit") or 100)})
         except ValueError as e: return self._send(400, {"error": str(e)})
@@ -731,9 +731,9 @@ class Handler(BaseHTTPRequestHandler):
             if claim:
                 r = phone.claim(b.get("code"), b.get("device"))
                 return self._send(200, r) if r else self._send(400, {"error": "invalid or expired code"})
-            if path == "/api/phone/approvals/decide":          # Kleber's own paired device answers for @root/@home
+            if path == "/api/phone/approvals/decide":          # Kleber's own paired device: @root/@home, PC worker
                 if not isinstance(b.get("approve"), bool): raise ValueError("approve must be true or false")
-                r = crew.decide_super(str(b.get("id", "")), b["approve"], f" (phone: {dev['device']} #{dev['id']})")
+                r = crew.decide(str(b.get("id", "")), b["approve"], f" (phone: {dev['device']} #{dev['id']})")
                 return self._send(200, {"ok": True, "status": r["status"]})
             if path == "/api/phone/inbox/force":
                 from . import phone_status
@@ -813,8 +813,10 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/overview":
                     from . import profiles
                     return self._send(200, {"projects": _with_faces(_with_live(crew.overview())), "luna": profiles.get(crew.MASTER), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
-                                                                    "requests": core.pending_requests(), "super_requests": crew.super_pending(),
-                                                                    "privileges": [r for r in crew.privileges("pending") if r.get("kind") not in crew.SUPER_KINDS]})
+                                                                    "requests": core.pending_requests(), "super_requests": [r for r in crew.super_pending() if r["kind"] != "pc"],   # pc: "privileges"
+                                                                    "privileges": [{**r, "trust_hours": crew.trust_next(r["project"])}
+                                                                                   for r in crew.privileges("pending") if r.get("kind") not in crew.SUPER_KINDS],
+                                                                    "trust": crew.trusted()})
                 if path == "/api/feed":
                     ch = q.get("channel", "")
                     if ch not in (crew.GENERAL, crew.DEPLOY) and ch not in {crew.super_channel(t) for t in crew.SUPER}: ch = _proj(ch)

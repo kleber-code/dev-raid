@@ -51,7 +51,7 @@
               <pre class="ap-detail">{r.task}{#if r.why}{"\n"}why: {r.why}{/if}{#if r.folder}{"\n"}folder: {r.folder}{/if}</pre>
             </div>
             <div class="ap-btns">
-              <ConfirmButton class="btn ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>Allow</ConfirmButton>
+              <ConfirmButton class="btn ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>Allow (trusts it for {r.trust_hours} h)</ConfirmButton>
               <button class="btn bad" onclick={() => answerPrivilege(r, false)}>Deny</button>
             </div>
           </div>

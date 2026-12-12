@@ -59,9 +59,11 @@ def t_approvals_pending(a):
     from . import crew
     now = time.time()
     waiting = {i["id"]: i for i in crew.privileges("pending")}
-    supers = [{"id": r["id"], "kind": "super", "tool": "super_session", "who": r["by"], "project": "",
+    supers = [{"id": r["id"], "kind": "pc" if r["kind"] == "pc" else "super",
+               "tool": "pc_worker" if r["kind"] == "pc" else "super_session", "who": r["by"], "project": r.get("project", ""),
                "args": {k: r[k] for k in ("target", "task", "why", "minutes", "kind")},
-               "detail": f"@{r['target']} ({r['kind']}): {r['task']}",
+               "detail": (f"{r['by']} wants a privileged worker on your PC (approving trusts it for {r['trust_hours']} h): {r['task']}" if r["kind"] == "pc" else
+                          f"@{r['target']} ({r['kind']}): {r['task']}"),
                "expires_in": max(0, int(r["ts"] + crew._ttl(waiting[r["id"]]) - now))}
               for r in crew.super_pending() if r["id"] in waiting]
     return {"approvals": supers + [{"id": r["id"], "tool": r.get("tool", ""), "args": r.get("args", {}), "who": r.get("who", ""),
@@ -76,11 +78,12 @@ def t_approval_decide(a):
         return {"error": "only Luna (with Kleber's answer) or Kleber can answer approvals"}
     if not isinstance(ok, bool): return {"error": "approve must be true or false"}
     from . import crew
-    if any(s["id"] == rid for s in crew.super_pending()):
+    item = next((s for s in crew.super_pending() if s["id"] == rid), None)
+    if item:
         if who != "luna" and not crew.is_human(): return {"error": "only Luna (with Kleber's answer) or Kleber can answer approvals"}
-        try: s = crew.decide_super(rid, ok, " via Luna" if who == "luna" else "")
+        try: s = crew.decide(rid, ok, " via Luna" if who == "luna" else "")
         except ValueError as e: return {"error": str(e)}
-        return {"ok": True, "id": rid, "status": "approved" if ok else "denied", "tool": "super_session", "request": s["status"]}
+        return {"ok": True, "id": rid, "status": "approved" if ok else "denied", "tool": "pc_worker" if item["kind"] == "pc" else "super_session", "request": s["status"]}
     r = core.answer_request(rid, ok, kinds=APPROVABLE, by=who)
     if not r: return {"error": f"no pending connector approval '{rid}' (already answered or expired)"}
     return {"ok": True, "id": r["id"], "status": r["status"], "tool": r.get("tool", "")}
@@ -475,8 +478,8 @@ def catalog():
         "mail_draft": ("Proton Mail: save a DRAFT in Drafts (never sends); reply_to_id= a mail_search id",
                        _s(mail, ["to", "subject", "body"]), _tool(t_mail_draft)),
         "approvals_pending": ("Approvals waiting for Kleber for calendar_create / whatsapp_send and for @root/@home "
-                              "(tool=super_session): id, tool, args, who, expires_in (s). Show each as an approval card", _s({}), _tool(t_approvals_pending)),
-        "approval_decide": ("Answer one pending calendar_create / whatsapp_send / super_session approval with Kleber's "
+                              "(tool=super_session) and for privileged workers on his PC (tool=pc_worker): id, tool, args, who, expires_in (s). Show each as an approval card", _s({}), _tool(t_approvals_pending)),
+        "approval_decide": ("Answer one pending calendar_create / whatsapp_send / super_session / pc_worker approval with Kleber's "
                             "choice (approve true/false), only after his explicit answer to that request. Only those; never "
                             "secrets, shells or deploys",
                             _s({"id": s, "approve": {"type": "boolean"}}, ["id", "approve"]), t_approval_decide),
