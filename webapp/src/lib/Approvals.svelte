@@ -35,7 +35,7 @@
         {#each S.requests as r (r.id)}
           <div class="ap-item">
             <div class="ap-body">
-              <div class="ap-what"><b>{r.project}</b>{" · "}{r.who || r.agent || "an agent"}{" "}{r.kind === "secret" ? "wants to use a saved password (one tap: it then works for 6 hours)" : `asks: ${r.tool || r.kind}`}</div>
+              <div class="ap-what"><b>{r.project}</b>{" · "}{r.who || r.agent || "an agent"}{" "}{r.kind === "secret" ? "wants to use a saved password (one tap: it then works for 1 hour)" : `asks: ${r.tool || r.kind}`}</div>
               {#if r.detail}<pre class="ap-detail">{typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail, null, 1)}</pre>{/if}
             </div>
             <div class="ap-btns">
