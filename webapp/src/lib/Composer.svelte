@@ -55,7 +55,7 @@
       : sup.session === "blocked" ? "Tap Approve on the retry above" : `Tell @${sup.target} what to do (starts a 60 min session)`)
     : S.channel === "_general" ? "Message the team room" : narrow ? "A note, or /redeploy @x" : "A note on #deploy, or /redeploy @alias");
 
-  async function send() {
+  async function send(force = false) {      // force (Ctrl/Cmd+Enter): typed into a busy leader now
     if (sending) return;
     if (atts.some(a => a.busy)) { toast("wait for the image to upload", "error"); return; }
     const imgs = atts.filter(a => a.abs).map(a => `[image] ${a.abs}`);
@@ -65,7 +65,7 @@
     const draft = S.draft, kept = atts, pid = Date.now() + Math.random();
     sending = true; S.draft = ""; atts = [];
     S.pending.push({ id: pid, text, channel: S.channel });
-    const ok = await chat(text);
+    const ok = await chat(text, S.channel, "", force);
     S.pending = S.pending.filter(x => x.id !== pid);
     sending = false;
     if (ok) kept.forEach(a => URL.revokeObjectURL(a.url));
@@ -81,7 +81,7 @@
         pick(suggestions[sel]); e.preventDefault(); return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(e.ctrlKey || e.metaKey); }
   }
 
   // ------------------------------------------------------------ images
@@ -221,7 +221,7 @@
         title={busy ? "Finishing the transcription…" : listening ? `Recording ${secs}s — tap to stop` : "Dictate (the text appears while you talk)"}
         aria-label="Dictate" aria-pressed={listening} onclick={toggleMic}>{#if listening}<span class="rec-secs">{secs}s{live}</span>{:else if busy}…{:else}<Icon name="mic" />{/if}</button>
     {/if}
-    <button type="submit" class="send-btn" disabled={sending || (!S.draft.trim() && !atts.some(a => a.abs))} aria-label="Send"><Icon name="send" /></button>
+    <button type="submit" class="send-btn" disabled={sending || (!S.draft.trim() && !atts.some(a => a.abs))} aria-label="Send" title="Enter sends · Ctrl+Enter sends now, even if the leader is busy"><Icon name="send" /></button>
   </div>
   {#if S.channel === "_general"}<p class="composer-hint">No @ = Luna only · @name = that agent · @all = everyone</p>{/if}
 </form>

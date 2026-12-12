@@ -8,6 +8,7 @@
   import SuperBar from "./lib/SuperBar.svelte";
   import Live from "./lib/Live.svelte";
   import Composer from "./lib/Composer.svelte";
+  import Queued from "./lib/Queued.svelte";
   import Activity from "./lib/Activity.svelte";
   import Approvals from "./lib/Approvals.svelte";
   import TermPanel from "./lib/TermPanel.svelte";
@@ -96,6 +97,7 @@
     <Approvals />
     {#if superOf(S.channel)}{#key S.channel}<SuperBar />{/key}{/if}
     {#if proj && S.tab === "live"}<Live />{:else}<Feed />{/if}
+    <Queued />
     <Composer />
     {/if}
   </main>
