@@ -360,11 +360,21 @@ button.via-tag:hover { border-color: var(--color-accent); color: var(--color-acc
 
 /* ---------------------------------------------------------------- composer */
 /* messages waiting for a busy leader (Queued.svelte) */
-.queued { width: min(var(--column, 720px), 100% - 2 * var(--space-5)); max-height: 30vh; overflow-y: auto; margin: var(--space-2) auto 0; padding: 0; list-style: none; }
-.queued li { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-3); border: 1px dashed var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
-.queued-mark { font-family: var(--font-mono); font-size: var(--font-size-xs); text-transform: uppercase; color: var(--color-text-muted); }
-.queued-text { flex: 1 1 200px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-size-sm); }
+.queued { width: min(var(--column, 720px), 100% - 2 * var(--space-5)); margin: var(--space-1) auto 0; font-size: var(--font-size-sm); color: var(--color-text-muted); }
+.queued-line { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: 0 var(--space-3); }
+.queued-count { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; font-family: var(--font-mono); font-size: var(--font-size-xs); text-transform: uppercase; cursor: pointer; }
+.queued-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent, #f0883e); }
+.queued-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.queued-text b { font-weight: 600; color: var(--color-text); }
+.link-btn { flex: none; padding: 0; border: 0; background: none; color: var(--color-text-muted); font: inherit; cursor: pointer; text-decoration: underline;
+  text-underline-offset: 3px; }
+.link-btn.strong { color: var(--color-accent, #f0883e); font-weight: 600; }
+.link-btn.armed { color: var(--color-danger, #e5534b); }
+.link-btn:disabled { opacity: .6; cursor: default; }
+.queued-list { max-height: 24vh; overflow-y: auto; margin: var(--space-1) 0 0; padding: var(--space-2) var(--space-3); list-style: none;
+  border-left: 2px solid var(--color-border); }
+.queued-list li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 2px 0; }
 
 .composer { position: relative; width: min(var(--column) + 2 * var(--space-5), 100%); margin: 0 auto; padding: var(--space-2) var(--space-5) var(--space-5);
   padding-bottom: max(var(--space-5), env(safe-area-inset-bottom)); }
