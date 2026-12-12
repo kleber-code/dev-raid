@@ -5,5 +5,5 @@
 - A leader showing a question with options is never typed into (the text would pick an option): it stays queued, or
   "Stop and send" presses Esc first.
 - Risk: with `[crew] yolo = false`, a permission prompt counts as "working", so Send now could answer that prompt.
-- Screenshots were taken with playwright on a throwaway home (desktop dark, phone light).
+- Screenshots were taken with playwright on a throwaway home (desktop and phone width, dark theme only; "Send now" clicked on the phone width).
 - Not deployed.
