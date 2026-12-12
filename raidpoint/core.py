@@ -824,8 +824,9 @@ def _mirror_to_main(project, m):
     if project.startswith("_") or m.get("kind") not in MIRROR_KINDS: return
     text = (m.get("text") or "").strip()
     if text.startswith("(answer to you)"): return                 # the delivery copy of a reply already shown on #main
-    if re.match(r"(?i)^(HEARTBEAT_OK|ACK|ROGER|WILCO|OK)\b[\s.!]*$", text.splitlines()[0] if text else "") or \
-       text.upper().startswith("HEARTBEAT_OK"):
+    has_file = "\n[image] /" in text or "\n[file] /" in text                  # "ok" + a file is not nothing
+    if not has_file and (re.match(r"(?i)^(HEARTBEAT_OK|ACK|ROGER|WILCO|OK)\b[\s.!]*$", text.splitlines()[0] if text else "") or
+                         text.upper().startswith("HEARTBEAT_OK")):
         return                                                      # "nothing new": never shown
     frm = m.get("from") or ""
     if frm == "Lead": frm = "@" + ((load_projects().get(project) or {}).get("alias") or project).lower()

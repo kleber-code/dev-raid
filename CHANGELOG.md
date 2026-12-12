@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Files and images in chat:** send any common file (up to 25 MB) in every channel; images show in the chat (tap for
+  full size) and other files download. Agents send files back (`team_post(files=[...])`). `/image <description>` and the
+  `image_generate` tool make pictures (OpenRouter; `[web] image_model` in config.toml). Phone upload and attachments in
+  docs/phone-api.md. Update the server.
 - **Agent icons:** a set of line icons replaces emoji and symbols. Leaders and Luna pick a name with `set_profile`,
   Kleber with `/avatar <name>`; old emojis are ignored. Luna is bigger, with an orange ring, a star and her own crown.
   The icons also show in the sidebar and Activity. Update the server (docs/agent-colors.md).

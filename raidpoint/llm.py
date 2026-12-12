@@ -4,7 +4,7 @@ OpenRouter speaks the OpenAI chat-completions API at https://openrouter.ai/api/v
 (anthropic/claude-opus-5.5, deepseek/deepseek-v4.1-flash, z-ai/glm-5.4 ...; list at https://openrouter.ai/models).
 The key comes from OPENROUTER_API_KEY by default, or a Project secret / private file; never from config.toml.
 """
-import json, os, re, time, urllib.error, urllib.parse, urllib.request
+import base64, json, os, re, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 from . import core
 
@@ -239,6 +239,33 @@ def with_cache_marks(messages, model):
         if isinstance(c, str) and c:
             out[i]["content"] = [{"type": "text", "text": c, "cache_control": {"type": "ephemeral"}}]
     return out
+
+
+IMAGE_MODEL = "google/gemini-nano-banana-3"             # [web] image_model in config.toml
+MAX_IMAGE_BODY = 40_000_000                              # the image comes back as base64 inside the JSON
+
+def generate_image(prompt, model=None, client=None):
+    """a description -> the bytes of an image, from an image model. Only an image sent inline (data: URL) is accepted:
+    a link in the answer is never fetched."""
+    c = client or OpenRouter(model=model or IMAGE_MODEL, timeout=180)
+    c.RETRIES = 1                                        # every try may be billed
+    body = {"model": c.model, "modalities": ["image", "text"], "messages": [{"role": "user", "content": prompt}]}
+    with c._open("POST", "/chat/completions", body) as r:
+        raw = r.read(MAX_IMAGE_BODY + 1)
+    if len(raw) > MAX_IMAGE_BODY: raise LLMError("OpenRouter: response too large")
+    try: out = json.loads(raw)
+    except ValueError: raise LLMError("OpenRouter: response is not JSON")
+    try:
+        msg = out["choices"][0]["message"]
+        url = msg["images"][0]["image_url"]["url"]
+        head, data = url.split(",", 1)
+        if not (head.startswith("data:image/") and head.endswith(";base64")): raise ValueError
+        return base64.b64decode(data, validate=True)
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        if isinstance(out, dict) and out.get("error"): raise LLMError(error_text(out))
+        try: said = clean(out["choices"][0]["message"]["content"] or "", 200)
+        except (KeyError, IndexError, TypeError): said = ""
+        raise LLMError("the model returned no image" + (f": {said}" if said else ""))
 
 
 STT_MODEL = "google/gemini-3.8-flash"

@@ -237,6 +237,7 @@ local function card_lines(c, prev)
       field("Did", d.did); field("Next", d.next); field("Need", d.need, true); field("Ref", d.ref)
       if d.ask and d.ask ~= "" then add("  ? " .. d.ask:gsub("\n", " "), "RaidAsk", 2) end
     end
+    for _, a in ipairs(d.attachments or {}) do add("    " .. a.line, "RaidSys") end
     tagged()
     return out, hls, folds
   end

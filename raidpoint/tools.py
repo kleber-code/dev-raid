@@ -211,6 +211,11 @@ def t_team_post(a):
     to = (a.get("to") or core.HUMAN).strip()
     from . import crew
     me = core.whoami(p); text = a.get("text", "")
+    if a.get("files"):                                        # copied into the uploads; the chat shows them
+        from . import files
+        lines = files.attach(p, a["files"])
+        keep = 800 if me.startswith(crew.WORKER_PREFIX) else 6000      # a long text must not push the file lines off
+        text = "\n".join([x for x in (text.strip()[:keep],) if x] + lines)
     # @leaders: to="@scm", to="Lead" (a worker reporting to its leader) or @mentions in the text wake them up
     targets = []
     if to.startswith("@") and crew.project_of(to): targets.append(crew.project_of(to))
@@ -311,6 +316,18 @@ def t_task_finish(a):
     return _fmt_task(core.task_finish(p, a["id"], core.whoami(p), a.get("status", "done"), a.get("result", "")))
 
 _P = {"project": {"type": "string", "description": "/dev/raid project name (optional if the cwd is inside one)"}}
+def t_image_generate(a):
+    p = _proj(a)
+    from . import crew, files
+    me = core.whoami(p)
+    made = files.generate(p, a.get("prompt"))
+    res = {"path": made["abs"], "name": made["name"], "bytes": made["bytes"], "posted": False}
+    worker = me.startswith(crew.WORKER_PREFIX) and me in crew.roster().get(p, {})          # workers message nobody
+    if a.get("post", True) and not worker:
+        to = (a.get("to") or "all").strip() or "all"
+        res.update(posted=core.team_post(p, me, to, f"{str(a.get('prompt')).strip()[:500]}\n{made['line']}")["id"], to=to)
+    return res
+
 def _s(props, req=()):
     return {"type": "object", "properties": {**_P, **props}, "required": list(req)}
 TOOLS = {
@@ -337,8 +354,14 @@ TOOLS = {
                   _s({"target": {"type": "string"}, "question": {"type": "string"}, "timeout": {"type": "integer"},
                       "lines": {"type": "integer"}}, ["target", "question"]), t_ask_agent),
     "team_post": ("Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into "
-                  "its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too)",
-                  _s({"text": {"type": "string"}, "to": {"type": "string"}, "deliver": {"type": "boolean"}}, ["text"]), t_team_post),
+                  "its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too). files=[paths] sends "
+                  "images or files with it (from this project or /tmp, up to 25 MB each): they show in the chat",
+                  _s({"text": {"type": "string"}, "to": {"type": "string"}, "deliver": {"type": "boolean"},
+                      "files": {"type": "array", "items": {"type": "string"}}}, ["text"]), t_team_post),
+    "image_generate": ("Generate an image from a description (OpenRouter, costs money) and post it on the project's channel "
+                       "(post=false: only save it; to= like team_post, without waking anyone). Returns the saved file's path",
+                       _s({"prompt": {"type": "string"}, "post": {"type": "boolean"}, "to": {"type": "string"}}, ["prompt"]),
+                       t_image_generate),
     "task_add": ("Queue a task on the project's task board (agents or `devraid work` pick it up); agent= preferred preset; "
                  "on_done= who gets a message when it is done or blocked: '@alias', 'luna', 'human' or an agent name (comma list)",
                  _s({"title": {"type": "string"}, "detail": {"type": "string"}, "agent": {"type": "string"},

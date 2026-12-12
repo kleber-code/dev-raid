@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import core
+from . import core, files
 
 UI = Path(__file__).resolve().parent / "webui"
 PREFIX = "/raid"
@@ -26,7 +26,8 @@ KEYS = {"enter": "Enter", "esc": "Escape", "up": "Up", "down": "Down", "left": "
         "ctrl-c": "C-c", "backspace": "BSpace", "y": "y", "n": "n", **{str(i): str(i) for i in range(10)}}
 MAX_TEXT = 4000
 MAX_BODY = 64_000
-MAX_UPLOAD = 8 * 1024 * 1024                     # bytes of the image itself (the JSON carries it as base64)
+MAX_UPLOAD = files.MAX_UPLOAD                    # bytes of one file (sent raw, or as base64 inside JSON)
+FILE_CSP = "default-src 'none'; sandbox"         # an uploaded file opened by itself can run nothing
 CSP = ("default-src 'self'; img-src 'self' data: blob: https:; style-src 'self'; script-src 'self'; connect-src 'self'; "
        "manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 # the live terminal is its own page in a frame of the app: xterm.js writes inline styles (cell metrics, 24-bit colors),
@@ -295,7 +296,10 @@ def act(path, b):
         if ch not in (crew.GENERAL, crew.DEPLOY, crew.TASKS) and ch not in {crew.super_channel(t) for t in crew.SUPER}: ch = _proj(ch)
         return {"ok": True, "result": crew.chat(ch, str(b.get("text", ""))[:MAX_TEXT], core.HUMAN)}
     if path == "/api/upload":
-        return {"ok": True, **save_upload(_proj(str(b.get("project", ""))), str(b.get("name", "")), str(b.get("data", "")))}
+        ch = files.scope_of(str(b.get("project") or b.get("channel") or ""))
+        if not ch.startswith("_"): _proj(ch)
+        name = str(b.get("name", ""))
+        return {"ok": True, **(files.save(ch, name, b["raw"]) if "raw" in b else save_upload(ch, name, str(b.get("data", ""))))}
     if path == "/api/transcribe":                                               # the microphone: speech -> text on the server
         from . import llm
         audio = str(b.get("audio", ""))
@@ -322,46 +326,10 @@ def act(path, b):
     raise LookupError("not found")
 
 
-# ---------------------------------------------------------------- images pasted in the web app
-IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"))
-UPLOADS = Path(".raid") / "uploads"
-
-def image_kind(raw):
-    """'png' | 'jpg' | 'gif' | 'webp' from the file's first bytes (never from its name), or None"""
-    for magic, kind in IMAGE_TYPES:
-        if raw.startswith(magic): return kind
-    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP": return "webp"
-    return None
-
+# ---------------------------------------------------------------- files in the chat (files.py)
 def save_upload(p, name, data):
-    """an image (base64 or a data: URL) -> <project>/.raid/uploads/<timestamp>-<name>.<ext>, never outside the
-    project folder. Returns {path (relative to the project), abs, bytes, type}."""
-    if data.startswith("data:") and "," in data[:200]: data = data.split(",", 1)[1]
-    if len(data) > MAX_UPLOAD * 4 // 3 + 8: raise ValueError("image too big (max 8 MB)")
-    try: raw = base64.b64decode(data, validate=True)
-    except ValueError: raise ValueError("the image is not valid base64")
-    if not raw: raise ValueError("empty image")
-    if len(raw) > MAX_UPLOAD: raise ValueError("image too big (max 8 MB)")
-    kind = image_kind(raw)
-    if not kind: raise ValueError("only png, jpg, webp or gif images")
-    d = core.pdir(p)
-    if not d or not os.path.isdir(d): raise ValueError("this project has no folder here")
-    root = Path(d).resolve()
-    stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(name.replace("\\", "/")).stem).strip("-")[:48] or "image"
-    folder = root / UPLOADS
-    folder.mkdir(parents=True, exist_ok=True)
-    if not folder.resolve().is_relative_to(root): raise ValueError("the uploads folder points outside the project")
-    folder = folder.resolve()
-    ign = folder / ".gitignore"                                          # never committed into the project by accident
-    if not ign.exists(): ign.write_text("*\n")
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    for i in range(100):
-        f = folder / f"{stamp}{'-' + str(i) if i else ''}-{stem}.{kind}"
-        try: fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
-        except FileExistsError: continue
-        with os.fdopen(fd, "wb") as fh: fh.write(raw)
-        return {"path": str(f.relative_to(root)), "abs": str(f), "bytes": len(raw), "type": kind}
-    raise ValueError("could not name the file")
+    """a file (base64 or a data: URL) -> the uploads folder of a project or channel (files.save)"""
+    return files.save_base64(p, name, data)
 
 
 # ---------------------------------------------------------------- static files (the Vite build in webui/)
@@ -552,7 +520,8 @@ class TermStream:
 
 # ---------------------------------------------------------------- HTTP
 PHONE_GET = ("/api/phone/projects", "/api/phone/team", "/api/phone/approvals")   # a paired phone's own token (Bearer), never the cookie
-PHONE_POST = ("/api/phone/pair/claim", "/api/phone/team", "/api/phone/approvals/decide")   # (claim has no auth at all: the code is the proof)
+PHONE_POST = ("/api/phone/pair/claim", "/api/phone/team", "/api/phone/approvals/decide",   # (claim has no auth at all:
+              "/api/phone/upload")                                                         # the code is the proof)
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "devraid-web"
@@ -624,6 +593,55 @@ class Handler(BaseHTTPRequestHandler):
         if ip == "127.0.0.1": ip = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or ip
         return ip
 
+    def _upload_body(self, q):
+        """the body of an upload -> {project, name, raw | data}, or None when it was refused (and answered). Either the
+        file's own bytes (Content-Type: application/octet-stream, ?project=&name=) or JSON {project, name, data: base64}.
+        Call it only after the login check."""
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype not in ("application/json", "application/octet-stream"):       # a cross-site form can't send either
+            self._send(415, {"error": "send application/octet-stream or application/json"}); return None
+        n = max(0, int(self.headers.get("Content-Length") or 0))
+        if n > (MAX_UPLOAD if ctype == "application/octet-stream" else MAX_UPLOAD * 4 // 3 + 4096):
+            self._send(413, {"error": "too big (max 25 MB)"}); return None
+        body = self.rfile.read(n)
+        if len(body) != n: raise ValueError("the upload was cut off")
+        q = {k: v for k, v in q.items() if k != "raw"}                          # only a body is ever the file's bytes
+        if ctype == "application/octet-stream": return {**q, "raw": body}
+        b = json.loads(body or b"{}")
+        if not isinstance(b, dict): raise ValueError("bad body")
+        b.pop("raw", None)
+        return {**q, **b}
+
+    def _file(self, q):
+        """GET /api/file?id=<scope>/<name>: one uploaded file. The web session, or a paired phone's token."""
+        phone_side = (self.headers.get("Authorization") or "").lower().startswith("bearer ")
+        if not (self._phone_auth() if phone_side else self._auth(True)): return
+        try: fd, size, scope, name = files.open_upload(q.get("id", ""))
+        except LookupError: return self._send(404, {"error": "not found"})
+        with os.fdopen(fd, "rb") as fh:
+            from . import crew
+            if phone_side and scope.startswith("_") and scope not in (crew.GENERAL, crew.DEPLOY):   # not a phone's channel
+                return self._send(404, {"error": "not found"})
+            ctype, image = files.content_type(os.pread(fh.fileno(), 16, 0), name)
+            safe = re.sub(r"[^A-Za-z0-9._-]+", "_", files.display_name(name))
+            try:
+                self.send_response(200)
+                for k, v in (("Content-Type", ctype), ("Content-Length", str(size)),
+                             ("Content-Disposition", f'{"inline" if image else "attachment"}; filename="{safe}"'),
+                             ("Content-Security-Policy", FILE_CSP), ("X-Content-Type-Options", "nosniff"),
+                             ("Cross-Origin-Resource-Policy", "same-origin"), ("Referrer-Policy", "same-origin"),
+                             ("Cache-Control", "private, max-age=86400")):
+                    self.send_header(k, v)
+                self.end_headers()
+                if self.command == "HEAD": return
+                left = size
+                while left > 0:
+                    chunk = fh.read(min(left, 1 << 16))
+                    if not chunk: break
+                    self.wfile.write(chunk); left -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                self._gone = True; self.close_connection = True
+
     def _phone_get(self, path, q):
         from . import phone
         try:
@@ -637,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e: return self._send(400, {"error": str(e)})
         except Exception as e: return self._send(500, {"error": type(e).__name__})
 
-    def _phone_post(self, path):
+    def _phone_post(self, path, q):
         from . import crew, phone
         claim = path == "/api/phone/pair/claim"; dev = None
         try:
@@ -646,6 +664,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 dev = self._phone_auth()
                 if not dev: return
+            if path == "/api/phone/upload":
+                b = self._upload_body(q)
+                if b is None: return
+                ch = phone.channel(str(b.get("project") or ""), _proj)
+                name = str(b.get("name", ""))
+                r = files.save(ch, name, b["raw"]) if "raw" in b else save_upload(ch, name, str(b.get("data", "")))
+                return self._send(200, {"ok": True, **{k: r[k] for k in ("line", "kind", "name", "bytes", "url")}})
             if "application/json" not in (self.headers.get("Content-Type") or ""):     # a cross-site form can't send it
                 return self._send(415, {"error": "send application/json"})
             n = max(0, int(self.headers.get("Content-Length") or 0))
@@ -711,6 +736,7 @@ class Handler(BaseHTTPRequestHandler):
             if HASHED.search(f.name): extra["Cache-Control"] = "private, max-age=31536000, immutable"
             return self._send(200, f.read_bytes(), ctype, extra, CSP_TERM if f.name == TERM_PAGE else None)
         if path == "/api/term": return self._terminal(q)
+        if path == "/api/file": return self._file(q)
         if path in PHONE_GET: return self._phone_get(path, q)
         if not self._auth(True): return
         try:
@@ -852,14 +878,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path, q = self._path()
         if self.path == "/webhook/whatsapp": return self._whatsapp_webhook()
-        if path in PHONE_POST: return self._phone_post(path)
+        if path in PHONE_POST: return self._phone_post(path, q)
         if not self._auth(True, cached=False): return
-        if self.headers.get("X-Raid") != "1" or "application/json" not in (self.headers.get("Content-Type") or ""):
+        ctype = self.headers.get("Content-Type") or ""
+        raw_upload = path == "/api/upload" and "application/octet-stream" in ctype
+        if self.headers.get("X-Raid") != "1" or not (raw_upload or "application/json" in ctype):
             return self._send(403, {"error": "missing X-Raid header"})          # a cross-site form can't send these
         try:
+            if path == "/api/upload":
+                b = self._upload_body(q)
+                return None if b is None else self._send(200, act(path, b))
             n = max(0, int(self.headers.get("Content-Length") or 0))
-            cap = MAX_UPLOAD * 4 // 3 + 4096 if path in ("/api/upload", "/api/transcribe") else MAX_BODY
-            if n > cap: return self._send(413, {"error": "too big" + (" (max 8 MB)" if path == "/api/upload" else "")})
+            cap = 14_100_000 if path == "/api/transcribe" else MAX_BODY
+            if n > cap: return self._send(413, {"error": "too big"})
             b = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(b, dict): raise ValueError("bad body")
             if "project" not in b and q.get("project"): b["project"] = q["project"]    # ?project= works too

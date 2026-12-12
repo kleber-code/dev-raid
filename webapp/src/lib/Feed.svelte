@@ -8,8 +8,13 @@
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
   import { expand, toolIcon } from "./supers.js";
+  import { fileHref, sizeText, withNames } from "./files.js";
 
   let box = $state(), atBottom = $state(true), expanded = $state({}), newBelow = $state(false);
+  let shown = $state(null), closeBtn = $state();                      // the image open full size
+  $effect(() => { closeBtn?.focus(); });
+  // an image grows the card when it arrives: stay at the bottom if you were there
+  function onThumb() { if (atBottom) toBottom(); }
   const CLAMP = 600;
   const FIELDS = [["did", "Did"], ["next", "Next"], ["need", "Need"], ["ref", "Ref"]];
   const STACK = new Set(["msg", "reply", "think"]);   // results, tasks and deploys keep their header (the status)
@@ -93,6 +98,23 @@
 
 {#snippet ask(text)}<div class="ask"><span class="ask-label">Question for you</span><span>{@render linked(text)}</span></div>{/snippet}
 
+<!-- images as thumbnails (tap = full size), other files as chips that download -->
+{#snippet attachments(list)}
+  <div class="files">
+    {#each list as a (a.line)}
+      {#if a.kind === "image"}
+        <button type="button" class="thumb" title={a.name} aria-label="Open image {a.name}" onclick={() => (shown = a)}>
+          <img src={fileHref(a.url)} alt={a.name} onload={onThumb} /></button>
+      {:else}
+        <a class="file-chip" href={fileHref(a.url)} download={a.name}>
+          <span class="file-ico"><Icon name="file" /></span>
+          <span class="file-info"><span class="file-name">{a.name}</span><span class="file-size">{sizeText(a.size)}</span></span>
+          <span class="file-get"><Icon name="download" size={16} /></span></a>
+      {/if}
+    {/each}
+  </div>
+{/snippet}
+
 {#snippet body(c)}
   {@const d = display(c)}
   {@const open = !!expanded[c.id]}
@@ -123,12 +145,13 @@
         <div class="card-text">{@render linked([d.task, d.evidence].filter(Boolean).join("\n"))}</div></details>
     {/if}
   {:else if d.collapsed}
-    <div class="card-text">{@render linked(open ? c.text : d.preview)}</div>
+    <div class="card-text">{@render linked(open ? d.text ?? c.text : d.preview)}</div>
     {#if d.ask && !open}{@render ask(d.ask)}{/if}
     {@render more(c, open)}
-  {:else}
-    <div class="card-text">{@render linked(c.text)}</div>
+  {:else if d.text ?? c.text}
+    <div class="card-text">{@render linked(d.text ?? c.text)}</div>
   {/if}
+  {#if d.attachments}{@render attachments(d.attachments)}{/if}
 {/snippet}
 
 {#snippet chips(list, mine)}
@@ -206,8 +229,19 @@
       {/if}
     {/each}
     {#each pending as p (p.id)}
-      <article class="card c-human mine pending"><div class="card-text">{@render linked(p.text)}</div><span class="sending">sending…</span></article>
+      <article class="card c-human mine pending"><div class="card-text">{@render linked(withNames(p.text))}</div><span class="sending">sending…</span></article>
     {/each}
   {/if}
 </div>
 {#if newBelow}<button class="new-below" onclick={() => toBottom(true)}>new messages ↓</button>{/if}
+
+<svelte:window onkeydowncapture={e => { if (shown && e.key === "Escape") { shown = null; e.preventDefault(); e.stopPropagation(); } }} />
+{#if shown}
+  <div class="lightbox" role="dialog" aria-modal="true" aria-label={shown.name}>
+    <button type="button" class="lightbox-back" aria-label="Close" onclick={() => (shown = null)}></button>
+    <img src={fileHref(shown.url)} alt={shown.name} />
+    <div class="lightbox-bar"><span class="file-name">{shown.name}</span>
+      <a class="btn small" href={fileHref(shown.url)} download={shown.name}>Download</a>
+      <button type="button" class="btn small" bind:this={closeBtn} onclick={() => (shown = null)}>Close</button></div>
+  </div>
+{/if}

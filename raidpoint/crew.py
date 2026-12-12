@@ -796,6 +796,7 @@ CHAT_HELP = """commands:
   /redeploy @x  /log @x  /rollback @x <release>         deploys (posted on #deploy)
   /steer w-x <text>  correct a worker                   /stop w-x        stop a worker
   /think <question>  a deeper answer (Opus first)       /night on|off    the night shift
+  /image <description>  generate an image and post it here
   /wake @scm  /sleep @scm      /alias <name> <project>
   /avatar <icon|https url>   your icon in every chat (/avatar off)
   /allow @scm  /deny @scm      answer a leader's request for a privileged worker on your PC
@@ -854,6 +855,12 @@ def chat(channel, text, who=core.HUMAN):
     cmd, _, rest = text[1:].partition(" "); cmd = cmd.lower(); rest = rest.strip()
     need = lambda: proj or (_ for _ in ()).throw(ValueError("use this in a project channel"))
     if cmd == "help": return CHAT_HELP
+    if cmd == "image":
+        if channel == TASKS: raise ValueError("use /image in a chat channel")
+        from . import files
+        made = files.generate(channel, rest)
+        core.team_post(channel, who, "all", f"/image {rest}\n{made['line']}")
+        return "image posted"
     if cmd == "avatar":
         from . import profiles
         return profiles.apply(rest, who)
@@ -1080,8 +1087,8 @@ def feed(channel, since=0.0, limit=300):
     """the conversation of a project (or #main/#deploy) as typed cards, oldest first:
     {type: msg|reply|result|task|deploy|system|privilege|think|progress, from, ts, text, status, id, display}
     (display: parse_message above)"""
-    from . import palette, profiles
-    out, saved = [], profiles._load()
+    from . import files, palette, profiles
+    out, saved, folders = [], profiles._load(), {}
     for m in core.team_read(channel, since=since, limit=limit):
         kind, text = m.get("kind", "msg"), m.get("text", "")
         if kind == "reply" and not clean_screen(text): continue     # screen leftovers (task panel, spinners): nothing said
@@ -1101,7 +1108,11 @@ def feed(channel, since=0.0, limit=300):
         elif kind in ("privilege", "think"): card["type"] = kind
         elif kind in ("reply", "progress"): card["type"] = kind
         else: card["type"] = "msg"
-        card["display"] = parse_message(text, kind, card["from"])
+        said, attachments = files.parse(text, folders) if kind != "progress" else (text, [])
+        card["display"] = parse_message(said, kind, card["from"])
+        if attachments:                                     # the file lines become attachments (display.text: the rest)
+            if card["display"]["kind"] == "reaction": card["display"] = {"kind": "text"}   # a chip can't hold a file
+            card["display"].update(attachments=attachments, text=said)
         if kind == "progress": card["parts"] = progress_parts(text, card["from"])
         card["color"] = palette.slot(card["from"])          # same colour per agent in every client
         p = profiles.get(card["from"], saved)               # and the same icon

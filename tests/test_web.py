@@ -245,9 +245,9 @@ class Web(unittest.TestCase):
         self.assertEqual(self.j("/api/upload", {"project": "alpha", "name": "a.png", "data": "not base64!!"})[0], 400)
         self.assertEqual(self.j("/api/upload", {"project": "nope", "name": "a.png", "data": b64(self.PNG)})[0], 400)
         self.assertEqual(self.j("/api/upload", {"project": "alpha", "name": "a.png", "data": b64(self.PNG)}, raid=False)[0], 403)
-        big = b64(self.PNG + b"\x00" * (8 * 1024 * 1024))
+        big = b64(self.PNG + b"\x00" * web.MAX_UPLOAD)
         code, r = self.j("/api/upload", {"project": "alpha", "name": "a.png", "data": big})
-        self.assertEqual(code, 400); self.assertIn("8 MB", r["error"])
+        self.assertEqual(code, 400); self.assertIn("25 MB", r["error"])
         import http.client
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)  # a huge body is refused unread
         c.putrequest("POST", "/raid/api/upload")
