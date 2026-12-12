@@ -322,7 +322,7 @@ export const closeTerm = () => { S.term = null; S.focusComposer++; };
 export function upload(file, channel, onProgress = () => {}) {
   const x = new XMLHttpRequest();
   const done = new Promise((resolve, reject) => {
-    if (file.size > MAX_UPLOAD) return reject(new Error("file too big (max 25 MB)"));
+    if (file.size > MAX_UPLOAD) return reject(new Error("file too big (max 500 MB)"));
     x.open("POST", base + "api/upload?" + new URLSearchParams({ project: channel, name: file.name || "pasted.png" }));
     x.setRequestHeader("Content-Type", "application/octet-stream");
     x.setRequestHeader("X-Raid", "1");

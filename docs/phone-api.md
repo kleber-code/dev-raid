@@ -99,6 +99,9 @@ GET /api/file?id=...          Authorization: Bearer <token>      // the attachme
 404 {"error": "not found"}
 ```
 
+`Range: bytes=a-b` (also `a-` and `-n`, one range) answers `206` with `Content-Range`; `416` when it is outside the file.
+Use it to resume a download or to play video and audio.
+
 The request needs the header, so an image loader must be given it. Files never change under the same url (cache them).
 
 ### Upload a file
@@ -109,11 +112,13 @@ Content-Type: application/octet-stream          // the body is the file itself
 
 200 {"ok": true, "line": "[image] /srv/...", "kind": "image", "name": "photo.jpg", "bytes": 48213, "url": "/api/file?id=..."}
 400 {"error": "this file type is not allowed (.apk)" | "empty file" | "unknown project" | ...}
-413 {"error": "too big (max 25 MB)"}
+413 {"error": "too big (max 500 MB)"}           // JSON: max 25 MB
 ```
 
 JSON also works: `{"project": "...", "name": "...", "data": "<base64>"}` with `Content-Type: application/json`.
-Up to 25 MB. Images (png, jpg, gif, webp, told by their content), pdf, text (txt, md, csv, tsv, json, log, yaml,
+Up to **500 MB** as raw bytes: stream the file from disk (do not load it in memory), with `Content-Length` (no chunked
+encoding). JSON is for small files, up to 25 MB. The server keeps 5 GB of disk free and answers
+`400 {"error": "not enough disk space on the server"}` otherwise. A connection silent for 2 minutes is dropped. Images (png, jpg, gif, webp, told by their content), pdf, text (txt, md, csv, tsv, json, log, yaml,
 toml), office (doc(x), xls(x), ppt(x), odt, ods), archives (zip, gz, tar, 7z), audio, video and heic.
 
 **Uploading does not post.** To send it, put each returned `line` on its own line of the text you post (below):

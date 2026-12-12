@@ -44,6 +44,8 @@ def setUpModule():
         d.mkdir(parents=True, exist_ok=True)
     for f in ("tmux.conf", "agents.json"):
         shutil.copy(ROOT / "config" / f, home / f)
+    from raidpoint import files
+    files.MIN_FREE = 0                         # the home is in /tmp, often a small tmpfs: the guard has its own test
     core.SOCKET = os.environ["RAIDPOINT_SOCKET"]
     core.TMUX = ["tmux", "-L", core.SOCKET, "-f", str(core.CFG / "tmux.conf")]
 

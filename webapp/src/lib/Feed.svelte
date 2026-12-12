@@ -8,7 +8,7 @@
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
   import { expand, toolIcon } from "./supers.js";
-  import { fileHref, sizeText, withNames } from "./files.js";
+  import { fileHref, mediaKind, sizeText, withNames } from "./files.js";
 
   let box = $state(), atBottom = $state(true), expanded = $state({}), newBelow = $state(false);
   let shown = $state(null), closeBtn = $state();                      // the image open full size
@@ -98,7 +98,7 @@
 
 {#snippet ask(text)}<div class="ask"><span class="ask-label">Question for you</span><span>{@render linked(text)}</span></div>{/snippet}
 
-<!-- images as thumbnails (tap = full size), other files as chips that download -->
+<!-- images as thumbnails (tap = full size), video and audio play in place, every other file is a chip that downloads -->
 {#snippet attachments(list)}
   <div class="files">
     {#each list as a (a.line)}
@@ -106,6 +106,12 @@
         <button type="button" class="thumb" title={a.name} aria-label="Open image {a.name}" onclick={() => (shown = a)}>
           <img src={fileHref(a.url)} alt={a.name} onload={onThumb} /></button>
       {:else}
+        {#if mediaKind(a.name) === "video"}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video class="player" controls playsinline preload="metadata" src={fileHref(a.url)} aria-label={a.name} onloadedmetadata={onThumb}></video>
+        {:else if mediaKind(a.name) === "audio"}
+          <audio class="player" controls preload="metadata" src={fileHref(a.url)} aria-label={a.name} onloadedmetadata={onThumb}></audio>
+        {/if}
         <a class="file-chip" href={fileHref(a.url)} download={a.name}>
           <span class="file-ico"><Icon name="file" /></span>
           <span class="file-info"><span class="file-name">{a.name}</span><span class="file-size">{sizeText(a.size)}</span></span>

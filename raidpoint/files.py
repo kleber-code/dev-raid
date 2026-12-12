@@ -4,13 +4,16 @@ of a message.
 Every file lives in an uploads folder: <project>/.raid/uploads for a project channel, DATA/uploads/<channel> for #main,
 #deploy and the others. Only those folders are ever served (web.py GET /api/file). A file is addressed by
 "<channel>/<file name>", never by a path, so nothing outside them can be asked for."""
-import base64, os, re, stat, tempfile, time, unicodedata
+import base64, io, os, re, shutil, stat, tempfile, time, unicodedata
 from pathlib import Path
 from urllib.parse import quote
 
 from . import core
 
-MAX_UPLOAD = 25 * 1024 * 1024                                # bytes of the file itself
+MAX_UPLOAD = 500 * 1024 * 1024                               # bytes of one file, streamed to disk
+MAX_JSON_UPLOAD = 25 * 1024 * 1024                           # sent as base64 inside JSON: it sits in memory
+MIN_FREE = 5 * 1024 ** 3                                     # disk space an upload must leave free (production server)
+CHUNK = 1 << 20
 MAX_ATTACH = 10                                              # files in one agent message
 UPLOADS = Path(".raid") / "uploads"
 IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"))
@@ -94,50 +97,108 @@ def _stem(name):
     return re.sub(r"[^A-Za-z0-9_-]+", "-", plain).strip("-")[:48]
 
 
-def save(channel, name, raw):
-    """bytes -> <uploads>/<time stamp>-<safe name>.<ext>: a new file, never executable, never outside the folder.
-    Images are told by their content; anything else needs an allowed extension. Returns {abs, path, bytes, type,
-    kind: image|file, name, line (what goes in the message), url}"""
-    if not raw: raise ValueError("empty file")
-    if len(raw) > MAX_UPLOAD: raise ValueError("file too big (max 25 MB)")
+def _named(name, head):
+    """(safe stem, extension, image kind or None) of a file called name that starts with head; raises when not allowed"""
     base = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
     stem, dot, ext = base.rpartition(".")
     if not dot: stem, ext = base, ""
     ext = ext.lower()
-    img = image_kind(raw)
+    img = image_kind(head)
     if img: ext = img
     elif ext in IMAGE_EXTS: raise ValueError("this is not a real png, jpg, webp or gif image")
     elif ext not in FILE_TYPES: raise ValueError(f"this file type is not allowed{f' (.{ext[:12]})' if ext else ''}")
+    return _stem(stem) or ("image" if img else "file"), ext, img
+
+
+def _check_space(path, coming):
+    if shutil.disk_usage(path).free - coming < MIN_FREE: raise ValueError("not enough disk space on the server")
+
+
+def _sweep(d):
+    """a killed server leaves half-written uploads behind: drop the ones nobody has touched for a day"""
+    for f in d.glob(".up-*.part"):
+        try:
+            if time.time() - f.lstat().st_mtime > 86400: f.unlink()
+        except OSError: pass
+
+
+def save(channel, name, raw):
+    """the same as save_stream, for bytes already in memory"""
+    return save_stream(channel, name, io.BytesIO(raw), len(raw))
+
+
+def save_stream(channel, name, src, size):
+    """size bytes read from src -> <uploads>/<time stamp>-<safe name>.<ext>: a new file, never executable, never outside
+    the folder. Written in chunks to a hidden temp file, then renamed: a half upload is never served. Images are told by
+    their content; anything else needs an allowed extension. Returns {abs, path, bytes, type, kind: image|file, name,
+    line (what goes in the message), url}"""
+    if size <= 0: raise ValueError("empty file")
+    if size > MAX_UPLOAD: raise ValueError("file too big (max 500 MB)")
+    head = b""
+    while len(head) < min(size, 16):
+        more = src.read(min(size, 16) - len(head))
+        if not more: raise ValueError("the upload was cut off")
+        head += more
+    stem, ext, img = _named(name, head)
     scope = scope_of(channel)
     d, root = folder(scope)
+    _check_space(root, size)
     d.mkdir(parents=True, exist_ok=True)
     try:                                                     # never committed into a project by accident
         fd = os.open(d / ".gitignore", os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o644)
         with os.fdopen(fd, "w") as fh: fh.write("*\n")
     except FileExistsError: pass
-    stamp, stem = time.strftime("%Y%m%d-%H%M%S"), _stem(stem) or ("image" if img else "file")
-    for i in range(100):
-        f = d / f"{stamp}{'-' + str(i) if i else ''}-{stem}.{ext}"
-        try: fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o644)
-        except FileExistsError: continue
-        with os.fdopen(fd, "wb") as fh: fh.write(raw)
-        kind = "image" if img else "file"
-        return {"abs": str(f), "path": str(f.relative_to(root)), "bytes": len(raw), "type": ext, "kind": kind,
-                "name": display_name(f.name), "line": f"[{kind}] {f}", "url": file_url(scope, f.name)}
-    raise ValueError("could not name the file")
+    _sweep(d)
+    fd, tmp = tempfile.mkstemp(prefix=".up-", suffix=".part", dir=d)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(head); left = size - len(head)
+            while left > 0:
+                chunk = src.read(min(left, CHUNK))
+                if not chunk: raise ValueError("the upload was cut off")
+                _check_space(d, left)                        # others may be filling the disk at the same time
+                fh.write(chunk); left -= len(chunk)
+            os.fchmod(fh.fileno(), 0o644)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        for i in range(100):
+            f = d / f"{stamp}{'-' + str(i) if i else ''}-{stem}.{ext}"
+            try: os.close(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o644))   # takes the name
+            except FileExistsError: continue
+            os.replace(tmp, f)
+            kind = "image" if img else "file"
+            return {"abs": str(f), "path": str(f.relative_to(root)), "bytes": size, "type": ext, "kind": kind,
+                    "name": display_name(f.name), "line": f"[{kind}] {f}", "url": file_url(scope, f.name)}
+        raise ValueError("could not name the file")
+    finally:
+        try: os.unlink(tmp)                                  # already renamed when all went well
+        except FileNotFoundError: pass
 
 
 def save_base64(channel, name, data):
     """the same, from base64 or a data: URL"""
     data = str(data or "")
     if data.startswith("data:") and "," in data[:200]: data = data.split(",", 1)[1]
-    if len(data) > MAX_UPLOAD * 4 // 3 + 8: raise ValueError("file too big (max 25 MB)")
+    if len(data) > MAX_JSON_UPLOAD * 4 // 3 + 8: raise ValueError("file too big (max 25 MB in JSON)")
     try: raw = base64.b64decode(data, validate=True)
     except ValueError: raise ValueError("the file is not valid base64")
+    if len(raw) > MAX_JSON_UPLOAD: raise ValueError("file too big (max 25 MB in JSON)")
     return save(channel, name, raw)
 
 
 # ---------------------------------------------------------------- read
+def byte_range(header, size):
+    """a Range header -> (first, last) byte, None to send the whole file (no header, or one we do not serve: several
+    ranges, other units), or False when the range is outside the file"""
+    m = re.fullmatch(r"\s*bytes\s*=\s*(\d{0,18})\s*-\s*(\d{0,18})\s*", header or "")
+    if not m or not (m[1] or m[2]): return None
+    if not m[1]:                                             # bytes=-n: the last n bytes
+        n = int(m[2])
+        return (max(0, size - n), size - 1) if n and size else False
+    first, last = int(m[1]), int(m[2]) if m[2] else size - 1
+    if m[2] and last < first: return None
+    return (first, min(last, size - 1)) if first < size else False
+
+
 def open_upload(fid):
     """"<scope>/<file name>" -> (open file descriptor, size, scope, file name); LookupError for anything else"""
     scope, sep, name = str(fid or "").rpartition("/")
@@ -210,24 +271,30 @@ def attach(project, paths):
     if core.CALLER.get(): raise ValueError("files can only be attached by an agent on this machine")
     if not isinstance(paths, list) or not all(isinstance(p, str) and p for p in paths): raise ValueError("files: a list of paths")
     if len(paths) > MAX_ATTACH: raise ValueError(f"at most {MAX_ATTACH} files in one message")
-    found = []
-    for p in paths:
-        real = os.path.realpath(os.path.expanduser(p))        # links are followed first, then the place is checked
-        try: fd = os.open(real, os.O_RDONLY | _NOFOLLOW | os.O_NONBLOCK)
-        except OSError: raise ValueError(f"no such file: {p}")
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            os.close(fd); raise ValueError(f"not a file: {p}")
-        with os.fdopen(fd, "rb") as fh:
+    found, saved = [], []                                    # found: (open file, name, size)
+    try:
+        for p in paths:
+            real = os.path.realpath(os.path.expanduser(p))    # links are followed first, then the place is checked
+            try: fd = os.open(real, os.O_RDONLY | _NOFOLLOW | os.O_NONBLOCK)
+            except OSError: raise ValueError(f"no such file: {p}")
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                os.close(fd); raise ValueError(f"not a file: {p}")
+            fh = os.fdopen(fd, "rb"); name = os.path.basename(real); found.append((fh, name, st.st_size))
             if not _allowed_source(real, project, st): raise ValueError(f"only files of this project or /tmp can be sent: {p}")
-            if st.st_size > MAX_UPLOAD: raise ValueError(f"file too big (max 25 MB): {p}")
-            raw = fh.read(MAX_UPLOAD + 1)
-        name = os.path.basename(real)
-        if not image_kind(raw) and name.rsplit(".", 1)[-1].lower() not in FILE_TYPES:
-            raise ValueError(f"this file type is not allowed: {p}")
-        if not raw: raise ValueError(f"empty file: {p}")
-        found.append((name, raw))
-    return [save(project, name, raw)["line"] for name, raw in found]
+            if st.st_size > MAX_UPLOAD: raise ValueError(f"file too big (max 500 MB): {p}")
+            if not st.st_size: raise ValueError(f"empty file: {p}")
+            if not image_kind(os.pread(fd, 16, 0)) and name.rsplit(".", 1)[-1].lower() not in FILE_TYPES:
+                raise ValueError(f"this file type is not allowed: {p}")
+        if found:
+            _check_space(folder(project)[1], sum(size for _, _, size in found))
+        for fh, name, size in found: saved.append(save_stream(project, name, fh, size))
+    except BaseException:
+        for s in saved: Path(s["abs"]).unlink(missing_ok=True)   # all or nothing
+        raise
+    finally:
+        for fh, _, _ in found: fh.close()
+    return [s["line"] for s in saved]
 
 
 # ---------------------------------------------------------------- generated images

@@ -26,7 +26,7 @@ KEYS = {"enter": "Enter", "esc": "Escape", "up": "Up", "down": "Down", "left": "
         "ctrl-c": "C-c", "backspace": "BSpace", "y": "y", "n": "n", **{str(i): str(i) for i in range(10)}}
 MAX_TEXT = 4000
 MAX_BODY = 64_000
-MAX_UPLOAD = files.MAX_UPLOAD                    # bytes of one file (sent raw, or as base64 inside JSON)
+MAX_UPLOAD = files.MAX_UPLOAD                    # bytes of one file sent raw (base64 inside JSON: files.MAX_JSON_UPLOAD)
 FILE_CSP = "default-src 'none'; sandbox"         # an uploaded file opened by itself can run nothing
 CSP = ("default-src 'self'; img-src 'self' data: blob: https:; style-src 'self'; script-src 'self'; connect-src 'self'; "
        "manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -299,7 +299,7 @@ def act(path, b):
         ch = files.scope_of(str(b.get("project") or b.get("channel") or ""))
         if not ch.startswith("_"): _proj(ch)
         name = str(b.get("name", ""))
-        return {"ok": True, **(files.save(ch, name, b["raw"]) if "raw" in b else save_upload(ch, name, str(b.get("data", ""))))}
+        return {"ok": True, **save_body(ch, name, b)}
     if path == "/api/transcribe":                                               # the microphone: speech -> text on the server
         from . import llm
         audio = str(b.get("audio", ""))
@@ -330,6 +330,32 @@ def act(path, b):
 def save_upload(p, name, data):
     """a file (base64 or a data: URL) -> the uploads folder of a project or channel (files.save)"""
     return files.save_base64(p, name, data)
+
+
+def save_body(p, name, b):
+    """what _upload_body gave -> saved: the raw body as it arrives, or the base64 of a JSON one"""
+    body = b.get("stream")
+    if isinstance(body, UploadBody): return files.save_stream(p, name, body, body.size)
+    return save_upload(p, name, str(b.get("data", "")))
+
+
+class UploadBody:
+    """the body of a raw upload, read while it is saved (never whole in memory)"""
+    def __init__(self, rfile, size):
+        self.rfile, self.size, self.left = rfile, size, size
+
+    def read(self, n):
+        try: data = self.rfile.read(min(n, self.left))
+        except OSError:                                                       # silent too long, or the connection broke
+            self.left = 0; raise ValueError("the upload was cut off")
+        self.left -= len(data)
+        return data
+
+    def drain(self):
+        """throw away what was not saved: a client still sending would otherwise never see the error"""
+        try:
+            while self.left and self.read(files.CHUNK): pass
+        except ValueError: pass
 
 
 # ---------------------------------------------------------------- static files (the Vite build in webui/)
@@ -594,23 +620,29 @@ class Handler(BaseHTTPRequestHandler):
         return ip
 
     def _upload_body(self, q):
-        """the body of an upload -> {project, name, raw | data}, or None when it was refused (and answered). Either the
-        file's own bytes (Content-Type: application/octet-stream, ?project=&name=) or JSON {project, name, data: base64}.
-        Call it only after the login check."""
+        """the body of an upload -> {project, name, stream | data}, or None when it was refused (and answered). Either the
+        file's own bytes (Content-Type: application/octet-stream, ?project=&name=; a stream, see UploadBody) or JSON
+        {project, name, data: base64}. Call it only after the login check, and drain the stream before answering."""
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if ctype not in ("application/json", "application/octet-stream"):       # a cross-site form can't send either
             self._send(415, {"error": "send application/octet-stream or application/json"}); return None
+        raw = ctype == "application/octet-stream"
         n = max(0, int(self.headers.get("Content-Length") or 0))
-        if n > (MAX_UPLOAD if ctype == "application/octet-stream" else MAX_UPLOAD * 4 // 3 + 4096):
-            self._send(413, {"error": "too big (max 25 MB)"}); return None
+        if n > (MAX_UPLOAD if raw else files.MAX_JSON_UPLOAD * 4 // 3 + 4096):
+            self._send(413, {"error": f"too big (max {500 if raw else 25} MB)"}); return None
+        self.connection.settimeout(120)                                         # a phone that vanished frees its thread
+        q = {k: v for k, v in q.items() if k != "stream"}                       # only a body is ever the file's bytes
+        if raw: return {**q, "stream": UploadBody(self.rfile, n)}
         body = self.rfile.read(n)
         if len(body) != n: raise ValueError("the upload was cut off")
-        q = {k: v for k, v in q.items() if k != "raw"}                          # only a body is ever the file's bytes
-        if ctype == "application/octet-stream": return {**q, "raw": body}
         b = json.loads(body or b"{}")
         if not isinstance(b, dict): raise ValueError("bad body")
-        b.pop("raw", None)
+        b.pop("stream", None)
         return {**q, **b}
+
+    def _drain(self, b):
+        body = b.get("stream")
+        if isinstance(body, UploadBody): body.drain()
 
     def _file(self, q):
         """GET /api/file?id=<scope>/<name>: one uploaded file. The web session, or a paired phone's token."""
@@ -625,8 +657,14 @@ class Handler(BaseHTTPRequestHandler):
             ctype, image = files.content_type(os.pread(fh.fileno(), 16, 0), name)
             safe = re.sub(r"[^A-Za-z0-9._-]+", "_", files.display_name(name))
             try:
-                self.send_response(200)
-                for k, v in (("Content-Type", ctype), ("Content-Length", str(size)),
+                span = files.byte_range(self.headers.get("Range"), size)          # players seek with it
+                if span is False:
+                    return self._send(416, {"error": "range not satisfiable"}, extra={"Content-Range": f"bytes */{size}"})
+                first, last = span or (0, size - 1)
+                left = max(0, last - first + 1)
+                self.send_response(206 if span else 200)
+                for k, v in (("Content-Type", ctype), ("Content-Length", str(left)), ("Accept-Ranges", "bytes"),
+                             *((("Content-Range", f"bytes {first}-{last}/{size}"),) if span else ()),
                              ("Content-Disposition", f'{"inline" if image else "attachment"}; filename="{safe}"'),
                              ("Content-Security-Policy", FILE_CSP), ("X-Content-Type-Options", "nosniff"),
                              ("Cross-Origin-Resource-Policy", "same-origin"), ("Referrer-Policy", "same-origin"),
@@ -634,7 +672,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header(k, v)
                 self.end_headers()
                 if self.command == "HEAD": return
-                left = size
+                fh.seek(first)
                 while left > 0:
                     chunk = fh.read(min(left, 1 << 16))
                     if not chunk: break
@@ -667,9 +705,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/phone/upload":
                 b = self._upload_body(q)
                 if b is None: return
-                ch = phone.channel(str(b.get("project") or ""), _proj)
-                name = str(b.get("name", ""))
-                r = files.save(ch, name, b["raw"]) if "raw" in b else save_upload(ch, name, str(b.get("data", "")))
+                try: r = save_body(phone.channel(str(b.get("project") or ""), _proj), str(b.get("name", "")), b)
+                finally: self._drain(b)
                 return self._send(200, {"ok": True, **{k: r[k] for k in ("line", "kind", "name", "bytes", "url")}})
             if "application/json" not in (self.headers.get("Content-Type") or ""):     # a cross-site form can't send it
                 return self._send(415, {"error": "send application/json"})
@@ -887,7 +924,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/upload":
                 b = self._upload_body(q)
-                return None if b is None else self._send(200, act(path, b))
+                if b is None: return None
+                try: r = act(path, b)
+                finally: self._drain(b)
+                return self._send(200, r)
             n = max(0, int(self.headers.get("Content-Length") or 0))
             cap = 14_100_000 if path == "/api/transcribe" else MAX_BODY
             if n > cap: return self._send(413, {"error": "too big"})
