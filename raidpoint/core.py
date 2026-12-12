@@ -350,8 +350,20 @@ def _q(args):
     """join args for the remote shell, ALWAYS quoted (an unquoted '=name' would be expanded by zsh)"""
     return " ".join("'" + str(x).replace("'", "'\\''") + "'" for x in args)
 
+def _own_scope():
+    """the command that starts the tmux server in its OWN systemd scope. Started from a service (crew watch, web, hub),
+    the server would sit in that service's cgroup, and every restart of it (each deploy) would kill every agent."""
+    if os.environ.get("RAIDPOINT_TESTING") or not shutil.which("systemd-run") or not os.environ.get("XDG_RUNTIME_DIR"): return []
+    if subprocess.run(TMUX + ["list-sessions"], capture_output=True, timeout=10).returncode == 0: return []   # already up
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit=devraid-tmux-{os.getpid()}-{int(time.time())}"]
+
 def tmux_local(*a, timeout=15):
-    try: return subprocess.run(TMUX + list(a), text=True, capture_output=True, timeout=timeout)
+    try:
+        pre = _own_scope() if a and a[0] == "new-session" else []
+        r = subprocess.run(pre + TMUX + list(a), text=True, capture_output=True, timeout=timeout)
+        if pre and r.returncode != 0 and "systemd" in (r.stderr or ""):          # no user manager here: start it plainly
+            r = subprocess.run(TMUX + list(a), text=True, capture_output=True, timeout=timeout)
+        return r
     except Exception as e: return subprocess.CompletedProcess(TMUX + list(a), 1, "", str(e))
 
 def alive():

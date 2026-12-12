@@ -2012,6 +2012,8 @@ After=network-online.target
 ExecStart={sys.executable} {core.APP_ROOT / "bin" / "raidpoint"} crew watch
 Restart=on-failure
 RestartSec=5
+# a restart (each deploy) stops only the supervisor, never the agents' tmux sessions it started
+KillMode=process
 
 [Install]
 WantedBy=default.target

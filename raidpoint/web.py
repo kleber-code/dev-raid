@@ -977,6 +977,7 @@ After=network-online.target
 ExecStart={sys.executable} {exe} web
 Restart=on-failure
 RestartSec=3
+KillMode=process
 
 [Install]
 WantedBy=default.target

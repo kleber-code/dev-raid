@@ -104,6 +104,7 @@ After=network-online.target
 ExecStart={sys.executable} {core.APP_ROOT / "bin" / "raidpoint"} hub serve
 Restart=on-failure
 RestartSec=5
+KillMode=process
 
 [Install]
 WantedBy=default.target
