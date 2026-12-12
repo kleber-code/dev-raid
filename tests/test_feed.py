@@ -106,6 +106,20 @@ class Parse(unittest.TestCase):
         self.assertEqual(crew.clean_screen(junk), "")
         self.assertEqual(crew.clean_screen("Merged it.\nCompleted the deploy at 00:53."), "Merged it.\nCompleted the deploy at 00:53.")
 
+    def test_recap_and_usage_line_are_not_a_reply(self):             # seen on #vulnix-studio 12/12
+        screen = ("Does the test say OK?\n\n※ recap: We're getting your OBS plugin ready.\n  Next: answer /allow on the two\n"
+                  "  requests. (turn off recaps in /config)\n\n  5h 36% · 7d 57%")
+        self.assertEqual(crew.clean_screen(screen), "Does the test say OK?")
+
+    def test_named_image_becomes_a_file(self):
+        d = Path(tempfile.mkdtemp()); (d / "docs" / "fotos").mkdir(parents=True)
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+        (d / "docs" / "fotos" / "pagina-ia.png").write_bytes(png)
+        core.update_projects(lambda db: db.__setitem__("imgp", {"dir": str(d)}))
+        from raidpoint import files
+        self.assertEqual(files.mentioned_images("imgp", "see fotos/pagina-ia.png and nope.png"), [str(d / "docs" / "fotos" / "pagina-ia.png")])
+        self.assertEqual(files.mentioned_images("imgp", "no image here, v1.2 png"), [])
+
     def test_malformed_is_plain_text(self):
         for text in ("", "STATUS? one line, nothing else", "RESULT maybe\nDID: x", "result done", "ACKNOWLEDGED",
                      "ack", "ACK\nand then a normal second line", "[worker ] x", "[raid] FINISHED: no", "(answer to you) all good",

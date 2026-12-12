@@ -297,6 +297,34 @@ def attach(project, paths):
     return [s["line"] for s in saved]
 
 
+IMG_MENTION = re.compile(r"(?<![\w/.\]-])((?:~|/)?[\w.\-/]*[\w-]\.(?:png|jpe?g|gif|webp))\b", re.I)
+_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".raid", "dist", "build", ".next", ".godot"}
+
+
+def mentioned_images(project, text, limit=4):
+    """image paths an agent NAMED in plain text ("fotos/pagina-ia.png", "/tmp/shot.png") -> real files of its project
+    (a relative path may start in a subfolder: docs/canal/fotos/pagina-ia.png), so the chat shows them, not the name"""
+    if "[image] /" in text: return []                         # it attached them itself
+    d = None if (core.load_projects().get(project) or {}).get("host") else core.pdir(project)
+    out = []
+    for m in IMG_MENTION.finditer(text or ""):
+        rel = m.group(1)
+        cands = [os.path.expanduser(rel)] if rel.startswith(("/", "~")) else ([os.path.join(d, rel)] if d else [])
+        if d and not rel.startswith(("/", "~")) and not os.path.isfile(cands[0]):
+            n = 0
+            for root, dirs, fs in os.walk(d):                 # a short walk: the path from a subfolder
+                dirs[:] = [x for x in dirs if x not in _SKIP_DIRS]
+                n += len(fs)
+                cand = os.path.join(root, rel)
+                if os.path.isfile(cand): cands = [cand]; break
+                if n > 20000: break
+        for c in cands:
+            real = os.path.realpath(c)
+            if os.path.isfile(real) and real not in out: out.append(real)
+        if len(out) >= limit: break
+    return out
+
+
 # ---------------------------------------------------------------- generated images
 def generate(channel, prompt):
     """an image from a description (OpenRouter), saved in the channel's uploads"""

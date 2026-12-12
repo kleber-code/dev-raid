@@ -566,11 +566,18 @@ def _turn_start(project, pn_id, items, keep=False):
                   "askers": sorted({i.get("from", "") for i in items})}
     _save_state(project, st)
 
+USAGE_LINE = re.compile(r"^\s*(\d+h \d+%|\d+d \d+%)( · (\d+h|\d+d) \d+%)*\s*$")
+
 def clean_screen(text):
-    """an agent's terminal output -> just what it said (no boxes, prompts, spinners, tool-call lines)"""
-    out = []
+    """an agent's terminal output -> just what it said (no boxes, prompts, spinners, tool-call lines, the "※ recap"
+    block Claude Code prints after a pause, the plan usage line "5h 36% · 7d 57%")"""
+    out = []; recap = False
     for l in text.splitlines():
-        if TUI_NOISE.match(l): continue
+        if l.lstrip().startswith("※"): recap = True; continue
+        if recap:
+            if l.strip() and l.startswith("  "): continue           # the recap's indented lines
+            recap = False
+        if TUI_NOISE.match(l) or USAGE_LINE.match(l): continue
         l = l.rstrip()
         out.append(l[2:] if l.startswith(("● ", "⏺ ")) else l)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
@@ -591,12 +598,18 @@ def relay_reply(project, text, source=""):
         turn["relayed"] = True; st["turn"] = turn; _save_state(project, st); return ""   # it already spoke on the channel
     if len(text) > 3500:                                            # from the screen the answer is at the END
         text = ("…" + text[-3500:]) if source in ("", "screen") else (text[:3500] + "…")
+    try:                                                            # "see fotos/x.png" -> the picture itself in the chat
+        from . import files
+        imgs = files.mentioned_images(project, text)
+        if imgs: text += "\n" + "\n".join(files.attach(project, imgs))
+    except Exception: pass                                          # not an image, outside the project: the name stays
     core.team_post(project, LEADER, "all", text, kind="reply")
     me = f"@{alias_of(project)}"
     if turn.get("from_suna") and not quiet:
         pass                                                        # the project post above is mirrored to #main
         to_master(project, text, post=False, force=True)            # the answer to HER question: she reads it
-    for a in turn.get("askers", []):                                # another leader asked: its answer wakes the asker
+    for_kleber = core.HUMAN in turn.get("askers", [])                # Kleber asked too: the answer is his, another leader
+    for a in turn.get("askers", []) if not for_kleber else []:      # woken with it only answered "UNABLE, that is for Kleber"
         other = project_of(a) if a.startswith("@") else None
         if other and other != project and not quiet and hop_ok(me, a): wake(other, me, f"(answer to you) {text}")
     turn["relayed"] = True; st["turn"] = turn; _save_state(project, st)
