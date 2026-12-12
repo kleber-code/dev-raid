@@ -755,9 +755,17 @@ HUMAN = "human"
 LIVE = DATA / "live-agents.json"   # {project: {pane_id: {"name", "role", "by", "ts"}}}: agent panes opened by /dev/raid
 TEAM_MAX = 8000                    # longest message kept on the channel
 
+def leave_mode(project, pid):
+    """a pane in copy/view mode (scrolled back in the web terminal, or tmux showing config errors) eats typed keys:
+    messages were marked delivered while the leader never saw them (12/12). Leave the mode first"""
+    r = run_tmux(project, "display-message", "-p", "-t", pid, "#{pane_in_mode}")
+    if r.returncode == 0 and r.stdout.strip() not in ("", "0"):
+        run_tmux(project, "send-keys", "-t", pid, "-X", "cancel")
+
 def type_into(project, pid, text, enter=True):
     """type text into a pane like a person would (literal) and press Enter. The short pause matters: agent TUIs treat
     pasted text immediately followed by Enter as a newline inside the box instead of a submit."""
+    leave_mode(project, pid)
     r = run_tmux(project, "send-keys", "-t", pid, "-l", "--", text)
     if r.returncode != 0: return False
     if enter:
