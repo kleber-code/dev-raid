@@ -1423,7 +1423,7 @@ def secret_names(project):
 
 SECRET_HOWTO = ("You only ever see secret NAMES, never values. To use one, call the MCP tool raidpoint.run_with_secrets "
                 "(command, secrets=[NAMES], purpose): Kleber approves it with one tap on his phone or in the web app "
-                "(Approvals; it waits up to 10 min, then the same secrets run without a tap for 30 min), the value is injected only into that "
+                "(Approvals; it waits up to 10 min, then the same secrets run without a tap for 6 hours), the value is injected only into that "
                 "command's environment and is masked in its output. Never ask the user to paste a secret into the chat; "
                 "if one is missing, ask them to add it in Project secrets (the lock button in the /dev/raid title bar).")
 
@@ -1513,10 +1513,10 @@ SECRET_WAIT = 600                                    # s an agent waits for Kleb
 SECRET_GRANTS = DATA / "secret-grants.json"          # {project: {NAME: until_ts}}: approved a moment ago, no new tap
 
 def _grant_minutes():
-    """[secrets] approve_window_min (default 30, 0 = off): after Kleber approves a secret, the same project may use the
+    """[secrets] approve_window_min (default 360 = 6 h, Kleber 12/12: "allow for the day or 6 hours", 0 = off): after Kleber approves a secret, the same project may use the
     same secret again for that many minutes without a new tap (one job = several commands, he was asked 5 times)"""
-    try: return max(0, int((load_config().get("secrets") or {}).get("approve_window_min", 30)))
-    except (TypeError, ValueError): return 30
+    try: return max(0, int((load_config().get("secrets") or {}).get("approve_window_min", 360)))
+    except (TypeError, ValueError): return 360
 
 def secret_granted(project, name):
     until = (_json_file(SECRET_GRANTS).get(project) or {}).get(name, 0)
