@@ -104,7 +104,7 @@ class Tools:
         self.cwd, self.approve, self.project = os.path.realpath(cwd), approve, project
         self.read_at = {}                     # path -> mtime when last read (edits need a fresh read)
         self.todos = []
-        self.secrets = [s for s in secrets if s and len(s) >= 8]
+        self.secrets = sorted({x for s in secrets if s for x in (s, s.strip()) if len(x) >= 8}, key=len, reverse=True)
 
     # ---- helpers
     def path(self, p):

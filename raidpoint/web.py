@@ -427,7 +427,7 @@ class Redactor:
     """masks the project's secrets in a byte stream with '*' of the same length (the layout stays right). A chunk that
     ends with the start of a secret keeps that tail until the next chunk shows whether it is one (or TERM_HOLD_S)."""
     def __init__(self, values):
-        self.vals = sorted({v.encode() for v in values if v and len(v) >= 4}, key=len, reverse=True)
+        self.vals = sorted({x.encode() for v in values if v for x in (v, v.strip()) if len(x) >= 4}, key=len, reverse=True)
         self.held = b""
 
     def feed(self, data):

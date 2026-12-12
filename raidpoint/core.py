@@ -1458,7 +1458,13 @@ def secret_announcement(session_id, project, event):
     return out + (f"{SECRET_HOWTO}\n" if added else "")
 
 def redact(text, values):
-    for v in sorted(values, key=len, reverse=True):
+    """every secret value hidden in text. A value is also hidden without the spaces or line breaks around it (a saved
+    secret that ends with a newline once leaked: the command printed it without the newline)"""
+    vals = set()
+    for v in values or ():
+        v = str(v or "")
+        vals.update(x for x in (v, v.strip(), v.strip("\r\n")) if x)
+    for v in sorted(vals, key=len, reverse=True):
         if v and len(v) >= 4:
             text = text.replace(v, "«secret»")
             text = text.replace(shlex.quote(v), "«secret»")
