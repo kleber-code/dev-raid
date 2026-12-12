@@ -195,7 +195,10 @@ def _last(ch):
     from . import crew
     cards = crew.feed(ch, limit=5)                 # a few: feed drops screen leftovers
     if not cards: return 0, ""
-    return cards[-1]["ts"], crew._preview(cards[-1]["text"])
+    d = cards[-1]["display"]
+    text = cards[-1]["text"]
+    if d.get("attachments"): text = d["text"] or "📎 " + ", ".join(a["name"] for a in d["attachments"])
+    return cards[-1]["ts"], crew._preview(text)
 
 
 def channels():
@@ -218,7 +221,8 @@ def messages(ch, since=0.0, limit=100):
     if not math.isfinite(since): raise ValueError("bad since")
     limit = max(1, min(int(limit), 500))
     return [{"id": c["id"], "ts": c["ts"], "from": c["from"], "to": c["to"], "text": c["text"], "kind": c["type"],
-             "avatar": c.get("image_url") or c["initial"], "icon": c["icon"], "featured": c.get("featured", False)}
+             "avatar": c.get("image_url") or c["initial"], "icon": c["icon"], "featured": c.get("featured", False),
+             "attachments": c["display"].get("attachments", [])}
             for c in crew.feed(ch, since, limit)]
 
 

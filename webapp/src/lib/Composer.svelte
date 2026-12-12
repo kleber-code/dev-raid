@@ -1,20 +1,23 @@
 <script>
   // The message box (always at the bottom): Enter sends to /api/chat, Shift+Enter is a new line. "/" and "@" suggest
-  // commands and leaders. Images (attach or paste) are uploaded into the project and sent as "[image] <path>" lines,
-  // so the leader can open them. The mic dictates live: the text builds in the box while you talk (server transcription).
+  // commands and leaders. Files (attach, paste or drop) are uploaded and sent as "[image] <path>" / "[file] <path>"
+  // lines, so agents can open them and the chat shows them. The mic dictates live: the text builds in the box while you talk (server transcription).
   import { untrack } from "svelte";
   import { S, isProject, superOf, label, chat, upload, toast } from "./store.svelte.js";
   import { segmenter, wavB64 } from "./dictation.js";
   import { post } from "./api.js";
+  import { sizeText, withNames } from "./files.js";
   import Icon from "./Icon.svelte";
 
   let ta = $state(), fileIn = $state();
-  let atts = $state([]);                 // {id, name, url (blob preview), path?, abs?, error?, busy}
+  let atts = $state([]);                 // {id, name, size, url (blob preview of an image), line?, busy, pct, abort}
+  let dragging = $state(false);
   let sending = $state(false), sel = $state(0);
 
   const COMMANDS = [
     ["/task ", "a task for this project (/task @x … for another)"], ["/worker ", "start a worker now"],
-    ["/think ", "a deeper answer (Opus first)"], ["/done ", "close a task by id"], ["/stop ", "stop a worker"],
+    ["/think ", "a deeper answer (Opus first)"],
+    ["/image ", "generate an image: /image a red fox"], ["/done ", "close a task by id"], ["/stop ", "stop a worker"],
     ["/steer ", "correct a worker: /steer w-x text"], ["/wake ", "wake a leader"], ["/sleep ", "put a leader to sleep"],
     ["/allow ", "allow a privileged PC worker"], ["/deny ", "deny a privileged PC worker"],
     ["/redeploy ", "redeploy the app"], ["/log ", "the last deploy log"], ["/night ", "night shift on|off"],
@@ -57,9 +60,9 @@
 
   async function send() {
     if (sending) return;
-    if (atts.some(a => a.busy)) { toast("wait for the image to upload", "error"); return; }
-    const imgs = atts.filter(a => a.abs).map(a => `[image] ${a.abs}`);
-    const text = [S.draft.trim(), ...imgs].filter(Boolean).join("\n");
+    if (atts.some(a => a.busy)) { toast("wait for the file to upload", "error"); return; }
+    const lines = atts.filter(a => a.line).map(a => a.line);
+    const text = [S.draft.trim(), ...lines].filter(Boolean).join("\n");
     if (!text) return;
     // the box clears at once (waking a leader can take seconds); the text comes back if the server refuses it
     const draft = S.draft, kept = atts, pid = Date.now() + Math.random();
@@ -68,7 +71,7 @@
     const ok = await chat(text);
     S.pending = S.pending.filter(x => x.id !== pid);
     sending = false;
-    if (ok) kept.forEach(a => URL.revokeObjectURL(a.url));
+    if (ok) kept.forEach(forget);
     else if (!S.draft && !atts.length) { S.draft = draft; atts = kept; }
     ta?.focus();
   }
@@ -84,30 +87,34 @@
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   }
 
-  // ------------------------------------------------------------ images
+  // ------------------------------------------------------------ files
   let attId = 0;
+  const forget = a => { if (a.url) URL.revokeObjectURL(a.url); };
+  const update = (id, change) => { atts = atts.map(x => (x.id === id ? { ...x, ...change } : x)); };
   async function addFiles(files) {
-    if (!isProject(S.channel)) { toast("images go to a project channel", "error"); return; }
-    const project = S.channel;
-    for (const f of files) {
-      if (!f.type.startsWith("image/")) continue;
-      const a = { id: ++attId, name: f.name || "pasted image", url: URL.createObjectURL(f), busy: true };
-      atts.push(a);
+    const channel = S.channel;
+    await Promise.all([...files].map(async f => {
+      const id = ++attId;
+      const up = upload(f, channel, pct => update(id, { pct }));
+      atts.push({ id, name: f.name || "pasted image", size: f.size, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : "",
+        busy: true, pct: 0, abort: up.abort });
       try {
-        const r = await upload(f, project);
-        atts = atts.map(x => (x.id === a.id ? { ...x, busy: false, path: r.path, abs: r.abs } : x));
+        const r = await up.done;
+        update(id, { busy: false, line: r.line });
       } catch (e) {
-        toast(e.message, "error");
-        URL.revokeObjectURL(a.url); atts = atts.filter(x => x.id !== a.id);
+        if (!e.aborted) toast(`${f.name || "file"}: ${e.message}`, "error");
+        atts.filter(x => x.id === id).forEach(forget); atts = atts.filter(x => x.id !== id);
       }
-    }
+    }));
   }
   function onPaste(e) {
-    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
+    const files = [...(e.clipboardData?.files || [])];
     if (files.length) { e.preventDefault(); addFiles(files); }
   }
-  function removeAtt(a) { URL.revokeObjectURL(a.url); atts = atts.filter(x => x.id !== a.id); }
-  $effect(() => { S.channel; untrack(() => { atts.forEach(a => URL.revokeObjectURL(a.url)); atts = []; }); });
+  function onDrop(e) { e.preventDefault(); dragging = false; addFiles(e.dataTransfer.files); }
+  function onDragOver(e) { e.preventDefault(); dragging = [...(e.dataTransfer?.types || [])].includes("Files"); }
+  function removeAtt(a) { a.abort?.(); forget(a); atts = atts.filter(x => x.id !== a.id); }
+  $effect(() => { S.channel; untrack(() => { atts.forEach(a => { a.abort?.(); forget(a); }); atts = []; }); });
 
   // ------------------------------------------------------------ dictation, live: the text builds while you talk
   // The mic is read as raw audio (16 kHz mono). At every pause (or every 12 s) that piece is sent to /api/transcribe at
@@ -182,8 +189,8 @@
   function toggleLang() { lang = lang === "pt-BR" ? "en-US" : "pt-BR"; localStorage.setItem("devraid.lang", lang); }
 </script>
 
-<form class="composer" onsubmit={e => { e.preventDefault(); send(); }}
-  ondragover={e => e.preventDefault()} ondrop={e => { e.preventDefault(); addFiles([...e.dataTransfer.files]); }}>
+<form class="composer" class:dragging onsubmit={e => { e.preventDefault(); send(); }}
+  ondragover={onDragOver} ondragleave={e => { if (!e.currentTarget.contains(e.relatedTarget)) dragging = false; }} ondrop={onDrop}>
   {#if suggestions.length}
     <ul class="suggest" role="listbox">
       {#each suggestions as s, i}
@@ -196,9 +203,11 @@
     <div class="atts">
       {#each atts as a (a.id)}
         <div class="att" class:busy={a.busy}>
-          <img src={a.url} alt="" />
-          <span class="att-name">{a.busy ? "uploading…" : a.name}</span>
-          <button type="button" class="icon-btn small" aria-label="Remove image" onclick={() => removeAtt(a)}><Icon name="x" size={14} /></button>
+          {#if a.url}<img src={a.url} alt="" />{:else}<span class="att-icon"><Icon name="file" /></span>{/if}
+          <span class="att-info"><span class="att-name">{a.name}</span>
+            <span class="att-meta">{a.busy ? `uploading ${a.pct}%` : sizeText(a.size)}</span>
+            {#if a.busy}<progress max="100" value={a.pct} aria-label="Uploading {a.name}"></progress>{/if}</span>
+          <button type="button" class="icon-btn small" aria-label="Remove {a.name}" onclick={() => removeAtt(a)}><Icon name="x" size={14} /></button>
         </div>
       {/each}
     </div>
@@ -207,11 +216,8 @@
     <textarea bind:this={ta} bind:value={S.draft} rows="2" {placeholder} aria-label="Message"
       onkeydown={onKey} onpaste={onPaste} enterkeyhint="send"></textarea>
     <span class="composer-gap"></span>
-    {#if isProject(S.channel)}
-      <button type="button" class="icon-btn" title="Attach an image (or paste one)" aria-label="Attach an image" onclick={() => fileIn.click()}><Icon name="clip" /></button>
-      <input bind:this={fileIn} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden
-        onchange={e => { addFiles([...e.target.files]); e.target.value = ""; }} />
-    {/if}
+    <button type="button" class="icon-btn" title="Attach files (or paste, or drop them here)" aria-label="Attach files" onclick={() => fileIn.click()}><Icon name="clip" /></button>
+    <input bind:this={fileIn} type="file" multiple hidden onchange={e => { addFiles([...e.target.files]); e.target.value = ""; }} />
     {#if SR}
       <button type="button" class="lang-btn" title="Dictation language" onclick={toggleLang}>{lang === "pt-BR" ? "PT" : "EN"}</button>
       {#if failedAudio && !listening}
@@ -221,7 +227,7 @@
         title={busy ? "Finishing the transcription…" : listening ? `Recording ${secs}s — tap to stop` : "Dictate (the text appears while you talk)"}
         aria-label="Dictate" aria-pressed={listening} onclick={toggleMic}>{#if listening}<span class="rec-secs">{secs}s{live}</span>{:else if busy}…{:else}<Icon name="mic" />{/if}</button>
     {/if}
-    <button type="submit" class="send-btn" disabled={sending || (!S.draft.trim() && !atts.some(a => a.abs))} aria-label="Send"><Icon name="send" /></button>
+    <button type="submit" class="send-btn" disabled={sending || (!S.draft.trim() && !atts.some(a => a.line))} aria-label="Send"><Icon name="send" /></button>
   </div>
   {#if S.channel === "_general"}<p class="composer-hint">No @ = Luna only · @name = that agent · @all = everyone</p>{/if}
 </form>

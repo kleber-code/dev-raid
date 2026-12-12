@@ -1,7 +1,8 @@
 // The app's state and everything that talks to the server: the project list (/api/overview), the open channel's
 // conversation (/api/feed, fetched incrementally with ?since=), its activity (/api/activity), the leader working live
 // (/api/live, its transcript, fetched incrementally by byte offset), chat, interrupt, approvals, uploads.
-import { get, post } from "./api.js";
+import { base, get, post } from "./api.js";
+import { MAX_UPLOAD } from "./files.js";
 import { findCard, keyOf, moveLocal, todayStart } from "./kanban.js";
 
 export const GENERAL = "_general", DEPLOY = "_deploy";
@@ -317,15 +318,26 @@ export function openTerm(project, pane, name) {
 }
 export const closeTerm = () => { S.term = null; S.focusComposer++; };
 
-export function upload(file, project) {
-  return new Promise((resolve, reject) => {
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return reject(new Error("only png, jpg, webp or gif images"));
-    if (file.size > 8 * 1024 * 1024) return reject(new Error("image too big (max 8 MB)"));
-    const rd = new FileReader();
-    rd.onerror = () => reject(new Error("could not read the image"));
-    rd.onload = () => post("upload", { project, name: file.name || "pasted.png", data: rd.result }).then(resolve, reject);
-    rd.readAsDataURL(file);
+// a file's own bytes to /api/upload (XMLHttpRequest: fetch has no upload progress). -> {done: promise, abort()}
+export function upload(file, channel, onProgress = () => {}) {
+  const x = new XMLHttpRequest();
+  const done = new Promise((resolve, reject) => {
+    if (file.size > MAX_UPLOAD) return reject(new Error("file too big (max 25 MB)"));
+    x.open("POST", base + "api/upload?" + new URLSearchParams({ project: channel, name: file.name || "pasted.png" }));
+    x.setRequestHeader("Content-Type", "application/octet-stream");
+    x.setRequestHeader("X-Raid", "1");
+    x.upload.onprogress = e => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
+    x.onload = () => {
+      let j = {};
+      try { j = JSON.parse(x.responseText); } catch { /* not JSON */ }
+      if (x.status === 401 && j.login) location.href = j.login;
+      if (x.status === 200) resolve(j); else reject(new Error(j.error || `HTTP ${x.status}`));
+    };
+    x.onerror = () => reject(new Error("the upload failed (connection)"));
+    x.onabort = () => reject(Object.assign(new Error("removed"), { aborted: true }));
+    x.send(file);
   });
+  return { done, abort: () => x.abort() };
 }
 
 export function openPhone() { S.phone = true; S.palette = false; }

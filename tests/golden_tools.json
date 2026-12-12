@@ -218,11 +218,17 @@
   "name": "ask_agent"
  },
  {
-  "description": "Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too)",
+  "description": "Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too). files=[paths] sends images or files with it (from this project or /tmp, up to 25 MB each): they show in the chat",
   "inputSchema": {
    "properties": {
     "deliver": {
      "type": "boolean"
+    },
+    "files": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
     },
     "project": {
      "description": "/dev/raid project name (optional if the cwd is inside one)",
@@ -241,6 +247,31 @@
    "type": "object"
   },
   "name": "team_post"
+ },
+ {
+  "description": "Generate an image from a description (OpenRouter, costs money) and post it on the project's channel (post=false: only save it; to= like team_post, without waking anyone). Returns the saved file's path",
+  "inputSchema": {
+   "properties": {
+    "post": {
+     "type": "boolean"
+    },
+    "project": {
+     "description": "/dev/raid project name (optional if the cwd is inside one)",
+     "type": "string"
+    },
+    "prompt": {
+     "type": "string"
+    },
+    "to": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "prompt"
+   ],
+   "type": "object"
+  },
+  "name": "image_generate"
  },
  {
   "description": "Queue a task on the project's task board (agents or `devraid work` pick it up); agent= preferred preset; on_done= who gets a message when it is done or blocked: '@alias', 'luna', 'human' or an agent name (comma list)",

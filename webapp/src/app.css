@@ -392,7 +392,34 @@ button.via-tag:hover { border-color: var(--color-accent); color: var(--color-acc
   border-radius: var(--radius-lg); background: var(--color-surface); max-width: 280px; }
 .att img { width: 44px; height: 44px; object-fit: cover; border-radius: var(--radius-sm); }
 .att.busy img { opacity: .5; }
-.att-name { font-size: var(--font-size-sm); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-name { font-size: var(--font-size-sm); color: var(--color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-info { display: flex; flex-direction: column; min-width: 0; }
+.att-meta { font-size: var(--font-size-xs); color: var(--color-text-muted); }
+.att-info progress { width: 100%; max-width: 160px; height: 4px; accent-color: var(--color-accent); }
+.att-icon { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: var(--radius-sm); background: var(--color-surface-2); }
+.composer.dragging .composer-row { border-color: var(--color-accent); border-style: dashed; }
+
+/* ---------------------------------------------------------------- files in messages */
+.files { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); max-width: 100%; }
+.thumb { display: block; max-width: 100%; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden;
+  background: var(--color-surface-2); cursor: zoom-in; }
+.thumb img { display: block; min-width: 96px; min-height: 64px; max-width: min(320px, 68vw); max-height: 260px; object-fit: contain; }
+.file-chip { display: flex; align-items: center; gap: var(--space-2); max-width: min(320px, 100%); min-height: var(--space-touch);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1); border: 1px solid var(--color-border-control); border-radius: var(--radius-lg);
+  background: var(--color-surface); color: var(--color-text); text-decoration: none; }
+.file-chip:hover { background: var(--color-surface-2); }
+.file-ico { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: var(--radius-sm); background: var(--color-surface-2);
+  color: var(--color-accent); }
+.file-info { display: flex; flex-direction: column; min-width: 0; }
+.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
+.file-size { font-size: var(--font-size-xs); color: var(--color-text-muted); }
+.file-get { display: grid; place-items: center; flex: none; color: var(--color-text-muted); }
+.lightbox { position: fixed; inset: 0; z-index: var(--z-overlay); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3);
+  padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-3) max(var(--space-4), env(safe-area-inset-bottom)); background: rgb(0 0 0 / 88%); }
+.lightbox-back { position: absolute; inset: 0; border: 0; background: none; cursor: zoom-out; }
+.lightbox img { position: relative; min-height: 0; max-width: 100%; max-height: calc(100% - 64px); object-fit: contain; }
+.lightbox-bar { position: relative; display: flex; align-items: center; gap: var(--space-2); max-width: 100%; color: #ffffff; }
+.lightbox-bar .btn { display: inline-flex; align-items: center; flex: none; background: var(--color-surface); color: var(--color-text); text-decoration: none; }
 
 /* ---------------------------------------------------------------- activity */
 .act-head { display: flex; align-items: center; gap: var(--space-2); min-height: 68px; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);

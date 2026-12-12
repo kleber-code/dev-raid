@@ -68,7 +68,8 @@ A channel with no message has `last_ts` 0.
 GET /api/phone/team?project=<channel id>&since=<ts>&limit=100
 
 200 {"messages": [
-  {"id": "1a2b3c4d", "ts": 1796900000.0, "from": "@raid", "to": "you", "text": "plain text", "kind": "msg", "avatar": "R", "icon": "terminal", "featured": false}
+  {"id": "1a2b3c4d", "ts": 1796900000.0, "from": "@raid", "to": "you", "text": "plain text", "kind": "msg", "avatar": "R", "icon": "terminal", "featured": false,
+   "attachments": []}
 ]}
 400 {"error": "unknown project"}
 ```
@@ -77,6 +78,46 @@ Oldest first: the newest `limit` messages (default 100, 1..500) with `ts` greate
 the last `ts` you have. Kleber is `"you"`. `kind`: `msg`, `reply`, `progress`, `result`, `task`, `deploy`, `system`,
 `privilege`, `think` (treat an unknown one as `msg`). A message can have fewer items than `limit` even when older ones
 exist (empty screen leftovers are dropped).
+
+`attachments` lists the files sent with the message (empty for most):
+
+```
+{"kind": "image", "name": "chart.png", "size": 48213, "url": "/api/file?id=dev-raid%2F20261212-101500-chart.png",
+ "line": "[image] /srv/.../.raid/uploads/20261212-101500-chart.png"}
+```
+
+`text` is unchanged and still has those lines: **when you draw the files, hide the lines equal to each `line`**.
+`kind`: `image` (show a thumbnail; tap = full size) or `file` (a chip with `name` and `size`; tap = download and open).
+
+### Download a file
+
+```
+GET /api/file?id=...          Authorization: Bearer <token>      // the attachment's url, as it is
+
+200 the bytes. Images: Content-Type image/png|jpeg|gif|webp, inline. Other files: Content-Disposition: attachment
+401 {"error": "unpaired"}
+404 {"error": "not found"}
+```
+
+The request needs the header, so an image loader must be given it. Files never change under the same url (cache them).
+
+### Upload a file
+
+```
+POST /api/phone/upload?project=<channel id>&name=<file name>
+Content-Type: application/octet-stream          // the body is the file itself
+
+200 {"ok": true, "line": "[image] /srv/...", "kind": "image", "name": "photo.jpg", "bytes": 48213, "url": "/api/file?id=..."}
+400 {"error": "this file type is not allowed (.apk)" | "empty file" | "unknown project" | ...}
+413 {"error": "too big (max 25 MB)"}
+```
+
+JSON also works: `{"project": "...", "name": "...", "data": "<base64>"}` with `Content-Type: application/json`.
+Up to 25 MB. Images (png, jpg, gif, webp, told by their content), pdf, text (txt, md, csv, tsv, json, log, yaml,
+toml), office (doc(x), xls(x), ppt(x), odt, ods), archives (zip, gz, tar, 7z), audio, video and heic.
+
+**Uploading does not post.** To send it, put each returned `line` on its own line of the text you post (below):
+`{"project": "dev-raid", "text": "look at this\n[image] /srv/..."}`.
 
 ### Post
 
