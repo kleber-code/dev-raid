@@ -190,7 +190,7 @@ POST /api/phone/inbox/force
 
 A sleeping leader is woken with the message.
 
-### Approve or decline `@root` / `@home` / a PC worker
+### Approve or decline `@root` / `@home` / a PC worker / a secret / a send
 
 Leaders and Luna send tasks for the super agents, and leaders ask for a privileged worker on Kleber's PC; nothing runs
 until Kleber taps. These two routes are the only way a phone touches `@root`/`@home` (the paired phone is Kleber's own
@@ -227,6 +227,22 @@ POST /api/phone/approvals/decide
 - A request expires after its session length (at most 24 h); a follow-up also expires when its session ends.
 - The decision is written on the `#root`/`#home` channel with the device: `approved by Kleber (phone: Pixel 9 #3)`.
 - New requests also arrive as an urgent `approval` event (title `[@root] <first line of the task>`).
+- **Trust ladder is OFF** until Kleber turns it on (`[crew] trust_ladder = true`): then `trust_hours` is `0`, the
+  button is plain **Allow**, and `trust` is empty.
+- `kind` `secret` (`target` `secrets`): an agent wants to run ONE command with a Project secret. `task` is the whole
+  request text (`Command: ...`, the secret names, `Purpose: ...`); `why` is the purpose line; `by` is the agent;
+  `project` its project. An approval covers that project's secrets for a while (the server's
+  `[secrets] approve_window_min`).
+- `kind` `connector` (`target` = the tool, e.g. `whatsapp_send`, `calendar_create`): an agent wants to send a WhatsApp
+  message or create a calendar event; `task` shows exactly what will be sent.
+- `secret` and `connector` items also carry `expires_in` (seconds left); `minutes` is `0` (hide it). Decide them with
+  the same `POST /api/phone/approvals/decide`; answer `{"ok": true, "status": "approved" | "denied"}`.
+
+```
+  {"id": "0bb33bfb7d", "target": "secrets", "task": "Command: ...\nSecrets: HERMES_TOKEN\nPurpose: test the API",
+   "by": "Lead", "why": "test the API", "minutes": 0, "kind": "secret", "ts": 1797108110.7, "project": "suna-v2",
+   "expires_in": 540}
+```
 
 ## Manage phones (owner: web session, or the CLI)
 
