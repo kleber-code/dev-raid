@@ -24,6 +24,16 @@ _defaults = Path(__file__).resolve().parent.parent / "config"
 for _f in ("tmux.conf", "agents.json"):
     if not (CFG / _f).exists() and (_defaults / _f).exists():
         shutil.copy(_defaults / _f, CFG / _f)
+def _quiet_new_tmux_keys(conf):
+    """tmux < 3.8 does not know the floating-pane mouse keys: a plain `unbind` of them printed "unknown key" in every
+    pane. Installed configs are only copied once, so the old lines get their -q here"""
+    try:
+        t = conf.read_text()
+        q = re.sub(r"(?m)^unbind (-n (?:C-MouseDrag1Pane|C-MouseDrag1Empty|MouseDown1Control7|MouseDown3Empty|M-MouseDown3Empty)|\*|Tab|BTab|@)$",
+                   r"unbind -q \1", t)
+        if q != t: conf.write_text(q)
+    except OSError: pass
+_quiet_new_tmux_keys(CFG / "tmux.conf")
 SOCKET = os.environ.get("RAIDPOINT_SOCKET", "tp")   # tmux socket name (dedicated server, separate from your own tmux)
 TMUX = ["tmux", "-L", SOCKET, "-f", str(CFG / "tmux.conf")]
 
