@@ -218,7 +218,7 @@
   "name": "ask_agent"
  },
  {
-  "description": "Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too). files=[paths] sends images or files with it (from this project or /tmp, up to 25 MB each): they show in the chat",
+  "description": "Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too). files=[paths] sends images or files with it (from this project or /tmp, up to 500 MB each): they show in the chat",
   "inputSchema": {
    "properties": {
     "deliver": {

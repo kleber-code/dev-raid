@@ -88,6 +88,45 @@ class Http(Base):
             self.assertEqual(self.upload("alpha", "a.txt", b"x" * 11)[0], 400)
         self.assertFalse((self.dir / ".raid").exists())
 
+    def test_a_big_upload_is_streamed(self):
+        raw = os.urandom(3 * files.CHUNK + 7)
+        with mock.patch.object(files, "save", side_effect=AssertionError("whole file in memory")):
+            code, r = self.upload("alpha", "clip.mp4", raw)
+            self.assertEqual((code, r["bytes"]), (200, len(raw)))
+            self.assertEqual(Path(r["abs"]).read_bytes(), raw)
+            code, r = self.upload("alpha", "clip.mp4", raw, self.phone_headers(), "/api/phone/upload")
+            self.assertEqual((code, r["bytes"]), (200, len(raw)))
+        self.assertEqual(list((self.dir / ".raid" / "uploads").glob(".up-*")), [])
+
+    def test_the_disk_is_never_filled(self):
+        with mock.patch.object(files, "MIN_FREE", 1 << 60):
+            code, r = self.upload("alpha", "a.txt", b"x" * (2 * files.CHUNK))       # refused unread: the answer still arrives
+            self.assertEqual(code, 400); self.assertIn("disk space", r["error"])
+        self.assertFalse((self.dir / ".raid").exists())
+
+    def test_a_cut_upload_leaves_nothing(self):
+        with self.assertRaisesRegex(ValueError, "cut off"):
+            files.save_stream("alpha", "a.txt", io.BytesIO(b"x" * 100), 200)
+        self.assertEqual([f.name for f in (self.dir / ".raid" / "uploads").iterdir()], [".gitignore"])
+
+    def test_json_stays_small(self):
+        with mock.patch.object(files, "MAX_JSON_UPLOAD", 10):
+            with self.assertRaisesRegex(ValueError, "25 MB"):
+                files.save_base64("alpha", "a.txt", base64.b64encode(b"x" * 11).decode())
+            self.assertEqual(self.upload("alpha", "a.txt", b"x" * 11)[0], 200)       # raw is not held to it
+
+    def test_range(self):
+        _, r = self.upload("alpha", "a.mp4", b"0123456789")
+        auth = {"Cookie": "sid=admin"}
+        for asked, code, body, span in (("bytes=2-4", 206, b"234", "bytes 2-4/10"), ("bytes=7-", 206, b"789", "bytes 7-9/10"),
+                                        ("bytes=-3", 206, b"789", "bytes 7-9/10"), ("bytes=8-99", 206, b"89", "bytes 8-9/10"),
+                                        ("bytes=0-1,4-5", 200, b"0123456789", None), ("lines=1-2", 200, b"0123456789", None)):
+            got, h, data = self.get(r["url"], {**auth, "Range": asked})
+            self.assertEqual((got, data, h.get("Content-Range"), h["Accept-Ranges"]), (code, body, span, "bytes"), asked)
+        got, h, _ = self.get(r["url"], {**auth, "Range": "bytes=10-"})
+        self.assertEqual((got, h["Content-Range"]), (416, "bytes */10"))
+        self.assertEqual(self.get(r["url"], {"Range": "bytes=0-1"})[0], 401)
+
     def test_uploads_folder_behind_a_link_is_refused(self):
         outside = Path(tempfile.mkdtemp(prefix="devraid-test-out-"))
         (self.dir / ".raid").symlink_to(outside)

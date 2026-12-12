@@ -355,7 +355,7 @@ TOOLS = {
                       "lines": {"type": "integer"}}, ["target", "question"]), t_ask_agent),
     "team_post": ("Post on the project's team channel: to='human' (report, ask a decision), an agent name (also typed into "
                   "its pane), 'all', or '@alias' to wake that project's leader (an @alias in the text wakes it too). files=[paths] sends "
-                  "images or files with it (from this project or /tmp, up to 25 MB each): they show in the chat",
+                  "images or files with it (from this project or /tmp, up to 500 MB each): they show in the chat",
                   _s({"text": {"type": "string"}, "to": {"type": "string"}, "deliver": {"type": "boolean"},
                       "files": {"type": "array", "items": {"type": "string"}}}, ["text"]), t_team_post),
     "image_generate": ("Generate an image from a description (OpenRouter, costs money) and post it on the project's channel "

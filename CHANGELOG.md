@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Uploads up to 500 MB:** files are written to disk as they arrive (web and phone; base64 in JSON stays at 25 MB), the
+  server keeps 5 GB of disk free, agents attach up to 500 MB, video and audio play in the chat and `/api/file` answers
+  `Range`. Update the server.
 - **Files and images in chat:** send any common file (up to 25 MB) in every channel; images show in the chat (tap for
   full size) and other files download. Agents send files back (`team_post(files=[...])`). `/image <description>` and the
   `image_generate` tool make pictures (OpenRouter; `[web] image_model` in config.toml). Phone upload and attachments in
