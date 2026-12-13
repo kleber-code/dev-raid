@@ -577,6 +577,12 @@ def cmd_node(a):
                 from raidpoint import root_deploy                      # off unless [root_deploy.<name>] enabled, root only
                 root_deploy.node_hook(hub, wait="--once" in a)
             except Exception as e: print(time.strftime("%H:%M:%S"), "root-deploy:", e, flush=True)
+            try:                                                       # children left over from before a self-update
+                from raidpoint import luna_deploy, root_deploy
+                known = [p.pid for p in [luna_deploy._child["proc"], *(v[0] for v in root_deploy._children.values())] if p]
+                n = crew.reap_strays(known)
+                if n: print(time.strftime("%H:%M:%S"), f"reaped {n} finished child process(es)", flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "reap:", e, flush=True)
             if "--once" in a: return
             time.sleep(15)
     print(__doc__)
