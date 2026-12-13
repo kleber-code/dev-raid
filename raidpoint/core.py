@@ -1218,19 +1218,21 @@ def project_context(project):
     return ctx
 
 def _tool_lines():
+    """names only: MCP already gives every agent each tool's description, and repeating them made the briefing so long
+    (17 KB) that Claude Code saved it to a file and showed the agent only the first 2 KB"""
     from . import tools          # imported here: tools imports core
-    return "\n".join(f"- `{n}` — {v[0]}" for n, v in tools.TOOLS.items())
+    return "Each describes itself: " + ", ".join(f"`{n}`" for n in tools.TOOLS)
 
-def _memory_section(project):
+def _memory_section(project, worker=False):
     recent = mem_recent(project, 40)
     keep = [m for m in recent if m["kind"] != "session"][:6]; logs = [m for m in recent if m["kind"] == "session"][:2]
     if not (keep or logs):
-        return "No memories recorded yet for this project: you are starting its memory. " + MEM_PROTOCOL
+        return "No memories recorded yet for this project." + ("" if worker else " You are starting its memory. " + MEM_PROTOCOL)
     out = ["Most recent entries (search the rest with `memory_search`):"]
     out += [f"- [{m['kind']}] {m['text'][:240].strip()}  ({m['ts'][:10]})" for m in keep + logs]
-    return "\n".join(out) + "\n\n" + MEM_PROTOCOL
+    return "\n".join(out) + ("" if worker else "\n\n" + MEM_PROTOCOL)
 
-def briefing(project, secrets=False):
+def briefing(project, secrets=False, worker=False):
     """markdown an agent receives when a session starts: where it is, the project context, its tools and the project memory"""
     p = load_projects().get(project, {})
     c = project_context(project)
@@ -1256,8 +1258,8 @@ def briefing(project, secrets=False):
            "", "## Your tools (MCP server `raidpoint`)", _tool_lines(), CLI_FALLBACK,
            "Use `spawn_agent` with worktree=true for parallel work so agents never edit the same checkout. You only ever see secret "
            "NAMES, never values; `run_with_secrets` injects them into one command after the human approves.",
-           "", "## Your team", TEAM_PROTOCOL,
-           "", "## Project memory", _memory_section(project)]
+           *([] if worker else ["", "## Your team", TEAM_PROTOCOL]),
+           "", "## Project memory", _memory_section(project, worker)]
     if secrets:
         names = secret_names(project)
         if names: out += ["", "## Secrets (names only)", ", ".join(names)]

@@ -121,7 +121,10 @@ def cmd_hook():
             if pane and pane["title"] == crew.LEADER and d.get("transcript_path"):
                 crew.relay_reply(proj, crew.last_assistant_text(d["transcript_path"]), "transcript")
         if ev == "SessionStart" and proj and d.get("source") != "resume":      # on resume the conversation already has it
-            print(core.briefing(proj))                                          # context + tools + memory (secrets come right below)
+            from raidpoint import crew
+            me = core.whoami(proj)
+            worker = me.startswith(crew.WORKER_PREFIX) and me in crew.roster().get(proj, {})
+            print(core.briefing(proj, worker=worker))                           # context + tools + memory (secrets come right below)
         if ev == "SessionEnd" and proj:
             core.mem_session_log(proj, d.get("session_id"))                     # automatic project log, so the memory is never empty
         if ev in ("SessionStart", "UserPromptSubmit") and proj:
