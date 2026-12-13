@@ -80,7 +80,7 @@
       {#if e.kind === "user"}
         <div class="lv-user" class:interrupted={e.summary === "interrupted"}>
           {#if e.summary === "interrupted"}<span class="lv-int"><Icon name="stop" size={14} /> interrupted</span>
-          {:else}<div class="card c-human mine"><div class="card-text">{e.text}</div><time class="lv-time">{hm(e.ts)}</time></div>{/if}
+          {:else}<div class="card c-human mine"><div class="bubble"><div class="card-text">{e.text}</div><time class="lv-time">{hm(e.ts)}</time></div></div>{/if}
         </div>
       {:else if e.kind === "text"}
         <div class="lv-msg c-{slot(label(S.channel))}" class:head={r.head}>
@@ -125,7 +125,7 @@
       {/if}
     {/each}
     {#each pending as m (m.id)}
-      <div class="lv-user"><div class="card c-human mine pending"><div class="card-text">{m.text}</div><span class="sending">sending…</span></div></div>
+      <div class="lv-user"><div class="card c-human mine pending"><div class="bubble"><div class="card-text">{m.text}</div><span class="sending">sending…</span></div></div></div>
     {/each}
   {/if}
   {#if working}

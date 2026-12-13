@@ -25,7 +25,7 @@ app draws the icon in white on the agent's colour (dark glyph in the dark theme)
 - Leaders and Luna set their OWN with the MCP tool `set_profile(icon, image_url?)` (`icon`: a name of the set;
   `image_url`: https only, max 500; both empty = back to the default). Workers cannot. A call replaces both values.
 - Kleber: `/avatar <name or https url>` (`/avatar off`) in the web composer, or `devraid avatar <x>`.
-- **Luna is featured:** bigger, an orange ring and a star. Her icon is fixed (`crown`) and nobody else can take it
+- **Luna is featured:** bigger and a star (the web app and the launcher draw square faces with corner brackets; no ring). Her icon is fixed (`crown`) and nobody else can take it
   (`user` is Kleber's). She can still set a picture.
 - Until it chooses, a name shows its default (`DEFAULTS`: raid terminal, satela cloud, scm store, suna-dev cpu,
   launcher phone, tamoju briefcase, shadow scissors, ukari chat, wt layers, vulnix bug, root key, home compass, Kleber

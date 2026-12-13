@@ -2,7 +2,7 @@
   // Small stroke icons (24×24 paths), so no icon font or library is loaded.
   let { name, size = 20 } = $props();
   const P = {
-    send: "M4 12l16-8-6 16-3-7-7-1z",
+    send: "M12 19V5M6 11l6-6 6 6",
     mic: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
     clip: "M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8",
     x: "M6 6l12 12M18 6L6 18",

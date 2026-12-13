@@ -1,6 +1,7 @@
 <script>
-  // An agent's face (docs/agent-colors.md, "Profiles"): a picture, else its icon from the set in white on its colour,
-  // else its initial. A picture that does not load falls back to the icon. `featured` (Luna): bigger, an orange ring and
+  // An agent's face (docs/agent-colors.md, "Profiles"): a picture, else its icon from the set in its colour on a tint,
+  // else its initial. A picture that does not load falls back to the icon. Square with corner brackets, as in the
+  // launcher. `featured` (Luna): bigger and
   // a star. `status`: the leader's state dot on the corner.
   import { AGENT_ICONS } from "./agenticons.js";
   import { face } from "./avatar.js";

@@ -22,9 +22,13 @@
 
   onMount(startPolling);
 
+  const hm = () => new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  let clock = $state(hm());
+  $effect(() => { const t = setInterval(() => (clock = hm()), 15000); return () => clearInterval(t); });
+
   $effect(() => {
     document.documentElement.dataset.theme = S.theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", S.theme === "dark" ? "#191919" : "#fafafa");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", S.theme === "dark" ? "#0a0a09" : "#ece7d9");
   });
 
   const p = $derived(projectOf(S.channel));
@@ -65,6 +69,8 @@
   <aside class="side"><Sidebar /></aside>
 
   <main class="center">
+    <!-- the file header of the launcher: decoration, the channel and the state are said below it -->
+    <div class="file-strip" aria-hidden="true">ITEM #RAID-04 · LOG {clock}</div>
     {#if S.page === "prs"}
     <Approvals />
     <PrInbox />

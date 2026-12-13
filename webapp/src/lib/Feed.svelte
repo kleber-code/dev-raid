@@ -9,6 +9,7 @@
   import Icon from "./Icon.svelte";
   import { expand, toolIcon } from "./supers.js";
   import { fileHref, mediaKind, sizeText, withNames } from "./files.js";
+  import { containment } from "./report.js";
 
   let box = $state(), atBottom = $state(true), expanded = $state({}), newBelow = $state(false);
   let shown = $state(null), closeBtn = $state();                      // the image open full size
@@ -194,7 +195,7 @@
         <div class="day-sep"><span>{r.sep}</span></div>
       {:else if r.c.type === "system"}
         <div class="sys-line">
-          <span class="sys-text">{r.c.display?.collapsed && !expanded[r.c.id] ? r.c.display.preview : r.c.text}
+          <span class="sys-text">{#if r.c.from}<span class="sys-who">{r.c.from}</span>{" · "}{/if}{r.c.display?.collapsed && !expanded[r.c.id] ? r.c.display.preview : r.c.text}
             {#if r.c.display?.collapsed}{@render more(r.c, !!expanded[r.c.id])}{/if}</span><time>{hm(r.c.ts)}</time></div>
         {#if r.reactions.length}{@render chips(r.reactions)}{/if}
       {:else if r.c.type === "tools"}
@@ -210,32 +211,37 @@
         {@const rc = recipients(c.to, mine)}
         <article class="card c-{c.color || 'system'} t-{c.type} k-{display(c).kind}" class:question={display(c).highlight === "question"} class:mine class:cont={r.cont} title={mine ? hm(c.ts) : undefined}>
           {#if mine}<span class="sr-only">you, {hm(c.ts)}</span>{/if}
-          {#if !r.cont}
+          {#if !r.cont && (!mine || rc.length || c.via || typeLabel[c.type] || statusOf(c))}
             <header class="card-head">
-              <Avatar name={c.from} icon={c.icon} initial={c.initial} url={c.image_url} color={c.color || "system"} featured={c.featured} />
-              {#if !mine}<span class="who">{c.from}</span>{/if}
+              {#if !mine}
+                <Avatar name={c.from} icon={c.icon} initial={c.initial} url={c.image_url} color={c.color || "system"} featured={c.featured} />
+                <span class="who">{c.from}</span>
+              {/if}
               {@render via(c)}
               {#if rc.length}<span class="rcpt" aria-label="to {rc.join(', ')}">{#each rc as x}<span class="rcpt-chip">{x}</span>{/each}</span>{/if}
               {#if typeLabel[c.type]}<span class="tag">{typeLabel[c.type]}{#if c.task} {c.task}{/if}</span>{/if}
-              {#if statusOf(c)}<span class="badge status {statusClass(statusOf(c))}">{statusOf(c)}</span>{/if}
+              {#if containment(statusOf(c))}{@const k = containment(statusOf(c))}<span class="badge status chip-class {k.toLowerCase()}">{statusOf(c)} · {k}</span>
+              {:else if statusOf(c)}<span class="badge status {statusClass(statusOf(c))}">{statusOf(c)}</span>{/if}
               {#if !mine}<time>{hm(c.ts)}</time>{/if}
             </header>
           {:else if rc.length}
             <span class="rcpt" aria-label="to {rc.join(', ')}">{#each rc as x}<span class="rcpt-chip">{x}</span>{/each}</span>
           {/if}
-          {@render body(c)}
-          {#if rv}
-            <div class="btn-row">
-              {#if rv.branch}<button class="btn small" onclick={() => openDiff(S.channel, rv.branch)}>Diff</button>{/if}
-              {#if rv.group}<button class="btn small" onclick={() => openCompare(S.channel, rv.group)}>Compare variants</button>{/if}
-            </div>
-          {/if}
+          <div class="bubble">
+            {@render body(c)}
+            {#if rv}
+              <div class="btn-row">
+                {#if rv.branch}<button class="btn small" onclick={() => openDiff(S.channel, rv.branch)}>Diff</button>{/if}
+                {#if rv.group}<button class="btn small" onclick={() => openCompare(S.channel, rv.group)}>Compare variants</button>{/if}
+              </div>
+            {/if}
+          </div>
         </article>
         {#if r.reactions.length}{@render chips(r.reactions, mine)}{/if}
       {/if}
     {/each}
     {#each pending as p (p.id)}
-      <article class="card c-human mine pending"><div class="card-text">{@render linked(withNames(p.text))}</div><span class="sending">sending…</span></article>
+      <article class="card c-human mine pending"><div class="bubble"><div class="card-text">{@render linked(withNames(p.text))}</div><span class="sending">sending…</span></div></article>
     {/each}
   {/if}
 </div>
