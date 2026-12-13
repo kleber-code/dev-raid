@@ -3,7 +3,7 @@
 Base URL `https://raid.satela.com.br` (the same paths also work under `/raid`). JSON in and out. Every POST needs
 `Content-Type: application/json`. Times are unix seconds (float). Errors are `{"error": "..."}`.
 
-A paired phone posts **as Kleber**, but only plain messages: text starting with `/` (commands) or mentioning `@root`/`@home` gets `403`. For `@root`/`@home` the phone only approves or declines (below). Lost phone: revoke it.
+A paired phone posts **as Kleber**: plain messages plus five safe commands, `/help`, `/night on|off`, `/wake @alias`, `/sleep @alias`, `/task [@alias] <text>` (answer: the usual `{"ok": true, "result": "<one line>"}`). Any other `/command` or a mention of `@root`/`@home` gets `403`. For `@root`/`@home` the phone only approves or declines (below). Lost phone: revoke it.
 
 ## Pairing
 

@@ -226,12 +226,19 @@ def messages(ch, since=0.0, limit=100):
             for c in crew.feed(ch, since, limit)]
 
 
+# the few /commands a paired phone may send (Kleber 13/12): nothing that deploys, starts a worker or a super agent
+PHONE_COMMANDS = ("help", "night", "wake", "sleep", "task")
+
 def plain_message(text):
-    """a phone only talks: no /commands (/allow, /super, /redeploy...) and no @root/@home (that starts a super agent)"""
+    """a phone talks, plus the safe /commands above (/allow, /super, /redeploy, /worker... stay web-only), and never
+    names @root/@home (that starts a super agent)"""
     import re
     from . import crew
     t = text.strip()
-    return not t.startswith("/") and not re.search(r"(?<![\w@])@(" + "|".join(crew.SUPER) + r")\b", t, re.I)
+    if re.search(r"(?<![\w@])@(" + "|".join(crew.SUPER) + r")\b", t, re.I): return False
+    if not t.startswith("/"): return True
+    cmd = t[1:].split(None, 1)[0].lower() if len(t) > 1 else ""
+    return cmd in PHONE_COMMANDS
 
 
 # ---------------------------------------------------------------- CLI

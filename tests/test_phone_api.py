@@ -221,3 +221,13 @@ class PhoneApi(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhoneCommands(__import__("unittest").TestCase):
+    def test_safe_list_only(self):
+        from raidpoint import phone
+        for ok in ("/night on", "/night off", "/help", "/wake @scm", "/sleep @scm", "/task fix the login", "hello"):
+            self.assertTrue(phone.plain_message(ok), ok)
+        for bad in ("/allow @scm", "/super root x", "/redeploy @scm", "/worker x", "/image a fox", "/", "@root reboot",
+                    "/task @home wipe", "/wake @root"):
+            self.assertFalse(phone.plain_message(bad), bad)
