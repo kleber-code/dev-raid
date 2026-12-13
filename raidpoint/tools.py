@@ -202,7 +202,7 @@ def t_ask_agent(a):
     timeout = max(10, min(int(a.get("timeout", 300)), 1800))
     done, waited = core.wait_settled(p, pid, timeout=timeout)
     vals = [core.secret_get(p, s) or "" for s in core.secret_names(p)]
-    ans = core.redact(core.new_output(before, core.pane_text(p, pid, 300), int(a.get("lines", 120))), vals)
+    ans = core.redact(core.strip_footer(core.new_output(before, core.pane_text(p, pid, 300), int(a.get("lines", 120)))), vals)
     return {"agent": pane["title"], "answered": done, "waited_s": waited, "answer": ans,
             **({} if done else {"note": "still working when the timeout ran out; read_output later"})}
 

@@ -303,7 +303,7 @@ def ensure_leader(project, handover="", messages=None):
     if messages:
         st = _state(project); st["turn"] = {"since": time.time(), "before": "", "relayed": False,
                                             "from_suna": any(i.get("from") in MASTERS for i in messages),
-                                            "askers": sorted({i.get("from", "") for i in messages})}
+                                            "askers": _askers(messages)}
         _save_state(project, st); _mark(project, {i["id"] for i in messages}, "delivered")
     _set(project, LEADER, {"role": "leader", "link": link, "since": time.time(),
                            "context_since": info.get("context_since", info.get("since", time.time())) if resume else time.time()})
@@ -375,7 +375,7 @@ def finish_worker(project, name, status, summary="", exit_reason=None, kill=True
     pn = next((x for x in core.list_panes(project) if x["title"] == name), None) if core.sess(project) in core.alive() else None
     tail = ""
     if pn and status != "completed":
-        tail = "\n".join(core.pane_text(project, pn["id"], 40).rstrip().splitlines()[-12:])
+        tail = "\n".join(core.strip_footer(core.pane_text(project, pn["id"], 40)).splitlines()[-12:])
     r = {"worker": name, "task": info.get("task", ""), "status": status, "exit_reason": exit_reason or status,
          "summary": (summary or "").strip()[:1200], "model": info.get("link"), "by": info.get("by", LEADER),
          "duration_s": int(time.time() - info.get("since", time.time())), "ts": time.time(), "delivered": False,
@@ -553,31 +553,48 @@ def _brief(items):
 TUI_NOISE = re.compile(r"^\s*([─━═│╭╮╰╯▔▁]+.*|❯.*|>\s*$|[▘▝▖▗▚▞▛▜▙▟▀▄▌▐█].*|(Needs input|Completed|Running|Failed)\s*$|\\d+ (awaiting input|completed|running|failed)\\b.*|.*(bypass permissions|esc to interrupt|for shortcuts|shift\+tab|ctrl\+[a-z] |"
                        r"tokens\)|/effort|Update installed|focus-events).*|[✻✽✶✳✢·*◐◓◑◒⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏].*(…|\.\.\.|for \d+s|\d+s ·).*|\s*⎿.*)\s*$")
 
+# who gets the "(answer to you)" copy of a leader's answer: only a sender whose message asked for one
+_ASKS = re.compile(r"\b(tell me|let me know|reply (to me|with)|please (reply|answer)|answer me|confirm|send me|report back|"
+                   r"can you|could you|me (diz|avisa|responde|manda)|responda|confirme)\b", re.I)
+_NO_REPLY = re.compile(r"\b(no (reply|answer)( is)? (needed|expected)|no need to (reply|answer|confirm)|"
+                       r"(do not|don'?t) (reply|answer))\b", re.I)
+_QUESTION = re.compile(r"\?(?=[\s\"')\]*_`]|$)")                            # not the "?" inside a URL
+
+def expects_answer(text):
+    """a question, a NEED or a plain request. ACK/FYI/RESULT/STATUS lines are news, and so is an answer copy"""
+    text = (text or "").strip()
+    if text.startswith("(answer to you)"): return False
+    t = _PREFIX.sub("", text)
+    if any(_value(v) for v in re.findall(r"(?m)^(?:NEED|ASK):[ \t]*(.*)$", t)): return True
+    if re.match(r"SAY AGAIN\b", t): return True
+    if re.match(r"(?:\[[^\]\n]*\][ \t]+)?(?:RESULT|STATUS|DONE|FAILED|PARTIAL|ACK|WILCO|ROGER|UNABLE|HEARTBEAT_OK)\b", t): return False
+    if _NO_REPLY.search(t): return False
+    if _QUESTION.search(t): return True
+    return not re.match(r"(?i)FYI\b", t) and bool(_ASKS.search(t))
+
+def _askers(items):
+    """the senders of these messages who wait for an answer. Kleber is always kept: his turn's answer is for him only"""
+    return sorted({i.get("from", "") for i in items
+                   if i.get("from") in (core.HUMAN, *MASTERS) or expects_answer(i.get("text", ""))})
+
 def _turn_start(project, pn_id, items, keep=False):
     """keep=True: typed into a turn that is still running: its askers must still get the answer"""
     st = _state(project)
     old = st.get("turn") or {}
     if keep and old and not old.get("relayed"):
         old.update(since=time.time(), from_suna=old.get("from_suna") or any(i.get("from") in MASTERS for i in items),
-                   askers=sorted(set(old.get("askers", [])) | {i.get("from", "") for i in items}))
+                   askers=sorted(set(old.get("askers", [])) | set(_askers(items))))
         _save_state(project, st); return
     st["turn"] = {"since": time.time(), "before": core.pane_text(project, pn_id, 200), "relayed": False,
                   "from_suna": any(i.get("from") in MASTERS for i in items),
-                  "askers": sorted({i.get("from", "") for i in items})}
+                  "askers": _askers(items)}
     _save_state(project, st)
 
-USAGE_LINE = re.compile(r"^\s*(\d+h \d+%|\d+d \d+%)( · (\d+h|\d+d) \d+%)*\s*$")
-
 def clean_screen(text):
-    """an agent's terminal output -> just what it said (no boxes, prompts, spinners, tool-call lines, the "※ recap"
-    block Claude Code prints after a pause, the plan usage line "5h 36% · 7d 57%")"""
-    out = []; recap = False
-    for l in text.splitlines():
-        if l.lstrip().startswith("※"): recap = True; continue
-        if recap:
-            if l.strip() and l.startswith("  "): continue           # the recap's indented lines
-            recap = False
-        if TUI_NOISE.match(l) or USAGE_LINE.match(l): continue
+    """an agent's terminal output -> just what it said (core.strip_footer, then no boxes, spinners or tool-call lines)"""
+    out = []
+    for l in core.strip_footer(text).splitlines():
+        if TUI_NOISE.match(l): continue
         l = l.rstrip()
         out.append(l[2:] if l.startswith(("● ", "⏺ ")) else l)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
