@@ -2330,6 +2330,24 @@ def self_rollback(restart=True):
         subprocess.run(["systemctl", "--user", "--no-block", "restart", "devraid-crew"], capture_output=True, timeout=30)
     return f"rolled back to {prev.name}"
 
+def reap_strays(known=(), proc="/proc"):
+    """collect finished children this process no longer tracks. After the self-update below (execv) the new code has
+    no Popen object for a check that was still running, so when it ends it stays a zombie (13/12: one for 17 h).
+    Only children already finished (state Z) and not in `known` (pids a live Popen still waits for) are touched."""
+    me, n = os.getpid(), 0
+    try: tasks = os.listdir(f"{proc}/{me}/task")
+    except OSError: return 0
+    kids = set()
+    for t in tasks:
+        try: kids |= {int(x) for x in open(f"{proc}/{me}/task/{t}/children").read().split()}
+        except (OSError, ValueError): pass
+    for pid in kids - {int(k) for k in known if k}:
+        try:
+            if open(f"{proc}/{pid}/stat").read().rsplit(")", 1)[1].split()[0] != "Z": continue
+            if os.waitpid(pid, os.WNOHANG)[0]: n += 1
+        except (OSError, IndexError, ChildProcessError): pass
+    return n
+
 NODE_UPDATE_EVERY_S = 1800
 
 def node_self_update(state={"last": 0}):
