@@ -223,6 +223,8 @@ POST /api/phone/approvals/decide
   allow lets that project's next PC requests start without a tap for 1, 2, 4, then 8 h; a deny or 24 h without an allow
   starts over. `trust` lists the open windows; end one with `POST /api/phone/team`
   `{"project": "general", "text": "untrust @alias"}`.
+- `kind` `pc`: `task` is ready to show: `why: ...` first, then `task: ...` shortened to 300 characters; `why` is `""` and
+  `full_task` has the whole task (let Kleber open it before approving).
 - Show the whole `task` and `why`, one **Approve** and one **Decline** button (confirm Approve with a second tap).
 - An unanswered request expires after 12 h (`[crew] super_request_ttl_min`); a follow-up after 24 h or when its session
   ends. An approved one that no node picks up expires after its session length.

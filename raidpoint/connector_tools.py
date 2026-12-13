@@ -62,7 +62,7 @@ def t_approvals_pending(a):
     supers = [{"id": r["id"], "kind": "pc" if r["kind"] == "pc" else "super",
                "tool": "pc_worker" if r["kind"] == "pc" else "super_session", "who": r["by"], "project": r.get("project", ""),
                "args": {k: r[k] for k in ("target", "task", "why", "minutes", "kind")},
-               "detail": (f"{r['by']} wants a privileged worker on your PC (approving trusts it for {r['trust_hours']} h): {r['task']}" if r["kind"] == "pc" else
+               "detail": (f"{r['by']} wants a privileged worker on your PC (approving trusts it for {r['trust_hours']} h). {crew.pc_card(r['why'], r['task'])}" if r["kind"] == "pc" else
                           f"@{r['target']} ({r['kind']}): {r['task']}"),
                "expires_in": max(0, int(r["ts"] + crew._ttl(waiting[r["id"]]) - now))}
               for r in crew.super_pending() if r["id"] in waiting]

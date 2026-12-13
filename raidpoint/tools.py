@@ -203,6 +203,8 @@ def t_ask_agent(a):
     done, waited = core.wait_settled(p, pid, timeout=timeout)
     vals = [core.secret_get(p, s) or "" for s in core.secret_names(p)]
     ans = core.redact(core.strip_footer(core.new_output(before, core.pane_text(p, pid, 300), int(a.get("lines", 120)))), vals)
+    from . import crew
+    if ans: ans = f"{crew.answer_note('@' + pane['title'].lstrip('@'))}\n{ans}"
     return {"agent": pane["title"], "answered": done, "waited_s": waited, "answer": ans,
             **({} if done else {"note": "still working when the timeout ran out; read_output later"})}
 
@@ -438,7 +440,9 @@ def t_request_super(a):
 
 def t_think(a):
     from . import crew
-    return crew.think(a.get("question", ""), a.get("context", ""))
+    r = crew.think(a.get("question", ""), a.get("context", ""))
+    if r.get("answer"): r["answer"] = f"{crew.answer_note(r['model'])}\n{r['answer']}"    # the /think chat stays unlabelled
+    return r
 
 def t_crew_status(a):
     from . import crew

@@ -6,6 +6,7 @@
   import Avatar from "./Avatar.svelte";
   import { chipOf } from "./supers.js";
   import ConfirmButton from "./ConfirmButton.svelte";
+  import { shortTask } from "./shorttask.js";
 
   const a = $derived(S.activity);
   const sup = $derived(superOf(S.channel));
@@ -121,7 +122,9 @@
         <h3>PC privileges waiting</h3>
         {#each S.privileges as r (r.id)}
           <div class="priv">
-            <p><b>@{r.alias}</b> wants a privileged worker: {r.task}</p>
+            <p><b>@{r.alias}</b> wants a privileged worker.{#if r.why}{" "}Why: {r.why}{/if}</p>
+            <p>Task: {shortTask(r.task)}</p>
+            {#if shortTask(r.task) !== r.task}<details><summary>Full task</summary><p>{r.task}</p></details>{/if}
             <div class="btn-row"><ConfirmButton class="btn small ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>{r.trust_hours ? `Allow (trusts it for ${r.trust_hours} h)` : "Allow"}</ConfirmButton>
               <button class="btn small bad" onclick={() => answerPrivilege(r, false)}>Deny</button></div>
           </div>

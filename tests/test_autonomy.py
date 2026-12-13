@@ -1,6 +1,7 @@
 """Phase 3, autonomy that saves the owner's Claude plan usage (raidpoint/autonomy.py): the check before Luna's heartbeat
 round, finish checks, memory reviews, auto-resume after usage limits and quiet runs. Private tmux + temp data (the same
 setUp as test_crew); every model is a harmless cmd: link."""
+from unittest import mock
 import os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
 import json, os, re, shlex, sys, tempfile, time, unittest
 from datetime import datetime, timedelta
@@ -170,12 +171,43 @@ class Autonomy(unittest.TestCase):
         self.assertEqual(crew.handover_file("demo").read_text(), "Goal: mine\n")            # fresh HANDOVER is left alone
 
     def test_memory_review_never_shrinks_the_handover(self):
-        self.assertTrue(autonomy._keeps_handover("", "Goal: x\nNext: y"))
-        self.assertFalse(autonomy._keeps_handover("", "Goal: x"))                             # no Next: not a handover
-        big = "\n".join(f"- line {i}" for i in range(20)) + "\nNext: ship"
-        self.assertFalse(autonomy._keeps_handover(big, "Goal: one task\nNext: -"))           # the 17-line stub case
-        self.assertTrue(autonomy._keeps_handover(big, big.replace("line 3", "line three")))
-        self.assertIn("{handover}", autonomy.MEMORY_PROMPT)
+        bad = autonomy._handover_problem
+        self.assertEqual(bad("", "Goal: x\nNext: y."), "")
+        self.assertEqual(bad("", "Goal: x."), "no Next")
+        big = "\n".join(f"- line {i}." for i in range(20)) + "\nNext: ship."
+        self.assertEqual(bad(big, "Goal: one task.\nNext: -"), "lost most of the lines")       # the 17-line stub case
+        self.assertEqual(bad(big, big.replace("line 3", "line three")), "")
+        self.assertIn("{handover}", autonomy.MEMORY_PROMPT); self.assertIn("NEVER drop", autonomy.MEMORY_PROMPT)
+
+    def test_a_cut_or_partial_handover_is_refused(self):
+        bad = autonomy._handover_problem
+        old = "<!-- refreshed -->\n# x HANDOVER\nGOAL\nShip.\n## State\nLive.\nOpen: none\nRULES (ours)\n- one.\nNext: -"
+        self.assertEqual(bad(old, old), "")
+        self.assertEqual(bad(old, "  \n<!-- only a comment -->"), "empty")
+        self.assertEqual(bad("", "\n".join(["Next: a."] * 41)), "longer than 40 lines")
+        self.assertIn("characters", bad("", "Next: " + "x" * crew.HANDOVER_MAX + "."))
+        self.assertEqual(bad(old, old + "\n- after a ~10 "), "ends mid-sentence")
+        self.assertEqual(bad(old, old + "\nState:"), "ends mid-sentence")
+        self.assertEqual(bad(old, old.replace("RULES (ours)\n- one.\nNext: -", "Ask next week.")), "lost section next, rules")
+        for end in ("Next: none", "Next: wait (PR #3)", "**Next:** ship it.**"):
+            self.assertEqual(bad("", end), "", end)
+
+    def test_a_refused_handover_keeps_the_old_one_and_is_logged(self):
+        h = self.home()
+        key = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(self.dir)); td = h / ".claude" / "projects" / key; td.mkdir(parents=True)
+        tr = td / "s1.jsonl"; tr.write_text(json.dumps({"type": "user", "message": {"content": "fix the totals " * 40}}) + "\n")
+        hf = crew.handover_file("demo"); hf.parent.mkdir(parents=True, exist_ok=True)
+        old = "Goal: invoices.\n" + "".join(f"- fact {i} {'x' * 200}.\n" for i in range(25)) + "Rules: keep.\nNext: ship.\n"
+        hf.write_text(old); os.utime(hf, (1, 1))
+        self.conf["crew"].update(cheap=[echo({"memories": [], "handover": "Goal: invoices.\nNext: after a ~10"})])
+        with mock.patch.object(core, "log_event") as log:
+            self.assertEqual(autonomy.run_memory_review("demo"), "0 memories")
+        self.assertEqual(hf.read_text(), old)
+        self.assertIn("HandoverRefused", [c.args[0]["event"] for c in log.call_args_list])
+        tr.write_text(tr.read_text() * 2)                                                  # a good one, over 4000: kept whole
+        self.conf["crew"].update(cheap=[echo({"memories": [], "handover": old})])
+        self.assertIn("HANDOVER refreshed", autonomy.run_memory_review("demo"))
+        self.assertTrue(hf.read_text().endswith(old))
 
     # ------------------------------------------------------------ 4. auto-resume after usage limits
     def test_parse_reset_times(self):
