@@ -72,7 +72,15 @@ Design agreed with Kleber on 2026-12-08, using patterns from Nous Research's Her
   follow-up of the same asker replaces the waiting one).
 - Kleber taps **Approve** or **Decline** in the web app or the phone launcher ([phone-api.md](phone-api.md)), or tells
   Luna, who answers with `approval_decide`. Nothing to type. A decline wakes the asker.
-- Old requests expire (session length, at most 24 h; a follow-up when its session ends), so an old task never starts late.
+- A request waits 12 h for Kleber's tap (`[crew] super_request_ttl_min = 720`, at most 24 h; a follow-up and the retry
+  of a blocked session wait 24 h, a follow-up only while its session is on). Once approved it has its session length (at
+  most 24 h) to be picked up, so an old task never starts late.
+
+## Scratch cleanup (built)
+
+Once an hour `devraid crew watch` removes `/tmp/claude-<uid>/s/<id>` folders where nothing changed for 24 h and no
+process has anything open (`raidpoint/scratch.py`), logs them (`ScratchClean` event) and warns on #general when `/tmp`
+is over 80% full.
 
 ## Models: the rail of locks (built)
 

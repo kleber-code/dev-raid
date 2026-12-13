@@ -272,6 +272,8 @@ def _check(c, hub, retry):
 
 def _deploy(c, hub, sha, live, argv, subjects):
     name = c["name"]
+    subject = subjects[-1].strip()[:80] if subjects else ""
+    _once(c, hub, f"{sha}:start", f"{_title(c)} deploying {sha[:12]}" + (f" ({subject})" if subject else ""))
     update(name, running=sha)
     try: code, out = _run(argv, timeout=int(c["timeout"]))
     except OSError as e: code, out = 127, str(e)

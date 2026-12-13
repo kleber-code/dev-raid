@@ -25,6 +25,12 @@ class Notify(unittest.TestCase):
         self.assertEqual(evs[0]["link"], "https://raid.satela.com.br")
         self.assertEqual(evs[0]["body"], "It matches Luna.")
 
+    def test_a_deploy_start_is_not_a_deployed_event(self):
+        for who, text in (("luna-deploy", "Luna deploying abcdef012345 (Fix a failed send)"),
+                          ("root-deploy", "Satela deploying abcdef012345")):
+            self.assertIsNone(notify.from_report("_general", text, who))
+        self.assertEqual(notify.t_notify_events({})["events"], [])
+
     def test_since_and_ack(self):
         for i in range(3): notify.emit("approval", "urgent", "p", f"t{i}")
         r = notify.t_notify_events({"since_id": 1})

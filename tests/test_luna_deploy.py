@@ -1,6 +1,6 @@
 """Luna auto-deploy: docker, git, gh and http are all fake. Nothing real is built, started or stopped."""
 import os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
-import copy, io, json, subprocess, sys, tarfile, tempfile, unittest
+import copy, io, json, os, subprocess, sys, tarfile, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -20,6 +20,9 @@ CONTAINER = {
     "NetworkSettings": {"Networks": {"bridge": {}}}, "State": {"Running": True}}
 
 
+REAL_RUN = ld._run
+
+
 class Fake:
     """docker + git + gh in memory; every command is recorded"""
     def __init__(self):
@@ -32,6 +35,7 @@ class Fake:
     def run(self, argv, timeout=120, **kw):
         if argv[0].endswith("runuser"):                     # git and gh run as the hub's user, docker never
             self.as_user.add(argv[4]); argv = argv[4:]
+        if argv[0] == "sh": return REAL_RUN(argv, timeout=timeout, **kw)      # saving the logs: a temp folder
         self.calls.append(argv); out = ""; rc = 0
         if argv[0] == "git":
             if "rev-parse" in argv: out = self.head
@@ -60,6 +64,8 @@ class Fake:
                 self.envs = kw["env"]; new = copy.deepcopy(CONTAINER)
                 new["Config"]["Image"] = next(x for x in argv if x.startswith("suna-hermes:")); self.containers["suna-hermes"] = new
             elif verb == "images": out = "".join(f"{t}\t{d}\n" for t, d in self.images)
+            elif verb == "logs" and "--timestamps" in argv:
+                out = "2026-05-01T00:00:00Z key s3cret token sk-abcdefghijklmnopqrstuv " + self.image()
             elif verb == "logs":
                 if self.bad_new and self.image() != f"suna-hermes:{OLD[:12]}": out = "Traceback (most recent call last)"
         return subprocess.CompletedProcess(argv, rc, out, "boom" if rc else "")
@@ -129,7 +135,29 @@ class LunaDeploy(unittest.TestCase):
         self.assertEqual(list(self.fake.containers), ["suna-hermes"])
         self.assertEqual(ld.state()["live"], NEW); self.assertEqual(ld.state()["previous"], OLD[:12])
         self.assertEqual(self.fake.as_user, {"git", "gh"})
-        self.assertEqual(self.sent, [f"Luna updated to {NEW[:7]} (Fix the thing (#51))."])
+        self.assertEqual(self.sent, [f"Luna deploying {NEW[:12]} (Fix the thing (#51))",
+                                     f"Luna updated to {NEW[:7]} (Fix the thing (#51))."])
+
+    def logs(self): return sorted((self.tmp / "crew/suna-v2/container-logs").glob("*.log"))
+
+    def test_logs_saved_masked_before_the_swap(self):
+        folder = self.tmp / "crew/suna-v2/container-logs"; folder.mkdir(parents=True)
+        for i in range(12): (folder / f"old{i:02}.log").write_text("x"); os.utime(folder / f"old{i:02}.log", (i, i))
+        self.check()
+        new = [f for f in self.logs() if f.name.startswith(f"suna-hermes-{OLD[:12]}-")]
+        self.assertEqual(len(new), 1); self.assertEqual(new[0].stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("s3cret", new[0].read_text()); self.assertNotIn("sk-abc", new[0].read_text())
+        self.assertEqual(len(self.logs()), 10); self.assertFalse((folder / "old02.log").exists())
+        calls = [c[1] for c in self.fake.calls if c[0] == "docker"]
+        self.assertLess(calls.index("logs"), calls.index("stop"))
+
+    def test_logs_of_the_failed_version_are_kept_too(self):
+        self.fake.bad_new = True; self.check()
+        self.assertEqual({f.name.split("-")[2] for f in self.logs()}, {OLD[:12], NEW[:12]})
+
+    def test_logs_that_cannot_be_saved_never_block(self):
+        (self.tmp / "crew").write_text("in the way")
+        self.assertEqual(self.check(), f"deployed {NEW[:7]}")
 
     def test_tests_run_without_production_data(self):
         self.check()
@@ -139,7 +167,7 @@ class LunaDeploy(unittest.TestCase):
     def test_pytest_failure_stops_before_swap(self):
         self.fake.fail = "tests"
         self.assertIn("failed at tests", self.check()); self.untouched()
-        self.assertIn("failed at tests; Luna stays on", self.sent[0])
+        self.assertIn("failed at tests; Luna stays on", self.sent[-1])
         n = len(self.fake.calls)
         self.assertIn("failed before", self.check()); self.assertNotIn("build", [c[1] for c in self.fake.calls[n:]])
         self.fake.fail = ""
@@ -153,7 +181,7 @@ class LunaDeploy(unittest.TestCase):
         self.assertEqual(list(self.fake.containers), ["suna-hermes"])
         self.assertIn(["docker", "update", "--restart", "unless-stopped", "suna-hermes"], self.fake.calls)
         self.assertEqual(ld.state()["failed"], NEW); self.assertNotIn("swapping", ld.state())
-        self.assertIn("went back to", self.sent[0])
+        self.assertIn("went back to", self.sent[-1])
 
     def test_run_command_fails_rolls_back(self):
         real = self.fake.run
