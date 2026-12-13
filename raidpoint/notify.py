@@ -196,6 +196,7 @@ def from_report(project, text, frm=""):
     lines = (text or "").strip().splitlines()
     m = _HEAD.match(lines[0]) if lines else None
     if not m and frm in AUTO_DEPLOYERS and lines:
+        if re.match(r"\S+ deploying [0-9a-f]{12}\b", lines[0]): return None     # a start: nothing is deployed yet
         failed = bool(re.search(r"\b(fail|failed|rolled back|went back|stopped)\b", text, re.I))
         links = _URL.findall(text)
         return emit("incident" if failed else "deployed", "urgent" if failed else "normal", project, lines[0],

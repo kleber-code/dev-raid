@@ -108,7 +108,8 @@ class RootDeploy(unittest.TestCase):
     def test_happy_path(self):
         self.assertEqual(self.check(), "deployed bbbbbbb")
         self.assertEqual(self.fake.deploys(), [["/usr/local/sbin/satela-deploy", "publicar", "--ref", NEW]])
-        self.assertEqual(self.sent, [{"projeto": "satela", "text": "Satela updated to bbbbbbb: four; three; two",
+        self.assertEqual(self.sent, [{"projeto": "satela", "text": f"Satela deploying {NEW[:12]} (four)", "wake": False},
+                                     {"projeto": "satela", "text": "Satela updated to bbbbbbb: four; three; two",
                                       "wake": True}])
         st = rd.state("satela"); self.assertEqual(st["live"], NEW); self.assertNotIn("running", st)
         n = len(self.fake.calls)
@@ -118,8 +119,8 @@ class RootDeploy(unittest.TestCase):
         self.fake.code = 1
         self.fake.output = "!! FALHOU: build — voltando para aaaaaaa\nvoltou: aaaaaaa respondendo de novo"
         self.assertIn("failed", self.check())
-        self.assertIn("Satela update to bbbbbbb failed:", self.texts()[0])
-        self.assertIn("the script went back to the old version", self.texts()[0])
+        self.assertIn("Satela update to bbbbbbb failed:", self.texts()[-1])
+        self.assertIn("the script went back to the old version", self.texts()[-1])
         self.assertIn("failed before", self.check()); self.assertEqual(len(self.fake.deploys()), 1)
         self.fake.code = 0
         self.assertIn("deployed", self.check(retry=True))
@@ -133,7 +134,8 @@ class RootDeploy(unittest.TestCase):
     def test_busy_script_is_tried_again(self):
         self.fake.code, self.fake.output = 1, "ERRO: já há um deploy em andamento"
         self.check(); self.check()
-        self.assertEqual(len(self.fake.deploys()), 2); self.assertEqual(self.sent, [])
+        self.assertEqual(len(self.fake.deploys()), 2)
+        self.assertEqual(self.texts(), [f"Satela deploying {NEW[:12]} (four)"])                  # said once
 
     def test_live_not_behind_the_branch_waits(self):
         self.fake.status = "diverged"
@@ -154,8 +156,8 @@ class RootDeploy(unittest.TestCase):
 
     def test_unsent_message_stays_in_the_outbox(self):
         with mock.patch.object(crew, "hub_rpc", side_effect=RuntimeError("down")): self.check()
-        self.assertEqual(len(rd.state("satela")["outbox"]), 1)
-        self.check(); self.assertEqual(len(self.sent), 1); self.assertEqual(rd.state("satela")["outbox"], [])
+        self.assertEqual(len(rd.state("satela")["outbox"]), 2)                        # the start and the result
+        self.check(); self.assertEqual(len(self.sent), 2); self.assertEqual(rd.state("satela")["outbox"], [])
 
     def test_enable_and_disable_edit_only_that_line(self):
         (self.tmp / "config.toml").write_text('[node]\ntargets = ["root"]\n')

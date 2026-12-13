@@ -1,3 +1,13 @@
+# Ops gaps (task 16e1a2)
+
+- Start message: Luna and root (Satela) deploys post `<App> deploying <sha12> (<subject>)`; notify.py makes no event of it.
+- Container logs: written as the clone's owner (`run_as` / hub user) in that user's home, so the agents can read them
+  and root never writes into a user's folder. Name carries the sha whose logs they are (old one; new one on rollback).
+- Super TTL: follow-ups and retries of a blocked session keep 24 h (12 h would have shortened them).
+- Scratch cleanup: runs from the `crew watch` loop, not inside `crew.patrol` (that one is gated by autonomy and quiet
+  hours). Besides cwd/fd it also skips folders whose files are a running program or mapped (exe, maps).
+- Not tried for real: the Luna deploy with real docker, and the cleanup on the live /tmp.
+
 # Approving PC work (task df0be9)
 
 - Plain `allow|approve|ok|deny|untrust @x` (a whole line, from Kleber, any channel) answers what waits; it never starts a

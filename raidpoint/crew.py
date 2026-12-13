@@ -1439,6 +1439,7 @@ PRIV = CREWDIR / "privileges.json"
 PRIV_STATES = ("pending", "allowed", "denied", "running", "done", "sent", "replaced", "expired", "blocked")
 SUPER_KINDS = ("super", "followup")      # a super session, and a new task for a running one: both wait for Kleber
 PENDING_MAX_S = 24 * 3600                # no request waits longer: an old task must never start later
+SUPER_TTL_MIN = 720                      # [crew] super_request_ttl_min: how long @root/@home waits for Kleber's tap
 RUN_GRACE_S = 600                        # a "running" session this long past its time limit is gone (its node died)
 
 def is_human():
@@ -1476,9 +1477,13 @@ def privileges(status=None):
     return [i for i in items if not status or (i.get("status") == status and not _stale(i, items, now))]
 
 def _ttl(r):
-    """how long a super request may wait (for his answer, then for its node). A follow-up, and the retry of a blocked
-    session (he has to log in first), may wait for his answer the full day"""
-    if r["status"] == "pending" and (r.get("retry") or r.get("kind") == "followup"): return PENDING_MAX_S
+    """how long a super request may wait: for his answer [crew] super_request_ttl_min (12 h); once approved, for its node
+    the session length. A follow-up, and the retry of a blocked session (he has to log in first), wait the full day"""
+    if r["status"] == "pending":
+        if r.get("retry") or r.get("kind") == "followup": return PENDING_MAX_S
+        try: m = int(cfg().get("super_request_ttl_min") or SUPER_TTL_MIN)
+        except (TypeError, ValueError): m = SUPER_TTL_MIN
+        return min(max(m, 5) * 60, PENDING_MAX_S)
     return min(int(r.get("minutes") or 0) * 60 or PENDING_MAX_S, PENDING_MAX_S)
 
 def _live(r, now):

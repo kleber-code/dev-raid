@@ -3,11 +3,11 @@ docker build -> tests in the new image -> swap the container (same settings, rea
 back to the old container by itself if it is not healthy. OFF by default: [luna_deploy] enabled = false.
 
 Only touches the container and image named in the config (suna-hermes); never the old backend."""
-import fcntl, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, urllib.request
+import fcntl, json, os, pwd, re, shutil, subprocess, sys, tarfile, tempfile, time, urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import core, crew
+from . import core, crew, phone_status
 
 DEFAULTS = {"enabled": False, "repo": "", "branch": "main", "check_every": 300, "keep_images": 3,
             "allow_no_checks": True,            # a repo WITHOUT CI may deploy: the full test suite runs in the new image first
@@ -19,6 +19,7 @@ DEFAULTS = {"enabled": False, "repo": "", "branch": "main", "check_every": 300, 
             "test_cmd": "pip install --user -q pytest pytest-asyncio && python -m pytest -q -p no:cacheprovider"}
 HEALTH_TRIES, HEALTH_WAIT_S = 30, 2
 HEAVY_LOCK = "/tmp/devraid-heavy.lock"      # same file as `devraid heavy`
+LOG_LINES, LOG_KEEP = 20000, 10             # container logs saved before a swap
 
 
 @contextmanager
@@ -246,6 +247,42 @@ def prune(c, keep_tags):
     return gone
 
 
+# ---------------------------------------------------------------- logs of the container that is about to be replaced
+_SAVE_SH = ('umask 077; mkdir -p "$1" && cat > "$1/$2" && cd "$1" && ls -1t -- *.log | tail -n +' + str(LOG_KEEP + 1) +
+            ' | while IFS= read -r f; do rm -f -- "$f"; done')
+
+def _secrets_of(info):
+    """the values to hide from the logs: every setting with a secret-like name, and any other long one"""
+    out = []
+    for e in (info.get("Config") or {}).get("Env") or []:
+        k, _, v = e.partition("=")
+        if len(v) >= (4 if re.search(r"KEY|TOKEN|SECRET|PASS|PWD|DSN|URL|AUTH|CRED", k, re.I) else 16):
+            out += [v, *(l for l in v.splitlines() if len(l) >= 8)]
+    return out
+
+def _log_dir(c, hub):
+    """in the home of the user who owns the clone (the project's agents read it there), else in this node's own data"""
+    user = c["run_as"] or (hub.split(":", 1)[1] if hub.startswith("local:") else "")
+    try: data = Path(pwd.getpwnam(user).pw_dir) / ".raid_point" / "data" if user else None
+    except KeyError: data = None
+    return (data or core.DATA) / "crew" / "suna-v2" / "container-logs", data is not None
+
+def save_logs(c, hub, sha):
+    """masked, mode 600, the newest LOG_KEEP kept. Never blocks the deploy."""
+    try:
+        name = c["container"]; info = _inspect(name)
+        if not info: return
+        r = _run(["docker", "logs", "--timestamps", "--tail", str(LOG_LINES), name], timeout=60, stderr=subprocess.STDOUT)
+        if r.returncode != 0: raise StepError("logs", r.stdout)
+        text = phone_status.TOKEN_RE.sub("«secret»", core.redact(r.stdout or "", _secrets_of(info)))
+        folder, as_user = _log_dir(c, hub)
+        argv = ["sh", "-c", _SAVE_SH, "sh", str(folder), f"{name}-{(sha or 'unknown')[:12]}-{time.strftime('%Y%m%d-%H%M%S')}.log"]
+        # written as that user: root never writes into a folder someone else controls
+        _ok("logs", _as_user(c, hub, argv) if as_user else argv, input=text, timeout=30)
+    except Exception as e:
+        core.log_event({"event": "LunaDeployError", "error": f"container logs not saved: {type(e).__name__}"})
+
+
 # ---------------------------------------------------------------- messages
 def post(hub, text):
     """to the project's channel and to Kleber, on the HUB (the root node has its own, unread, channel files).
@@ -285,6 +322,10 @@ def _titles(c, hub, old, new):
     except StepError: return ""
     t = [l[:80] for l in out.splitlines() if l.strip()]
     return " (" + "; ".join(t[:3]) + (" …" if len(t) > 3 else "") + ")" if old and t else ""
+
+def _subject(c, hub, sha):
+    try: return _git(c, hub, "log", "-1", "--format=%s", sha).strip()[:80]
+    except StepError: return ""
 
 def _build_and_test(c, hub, sha, tag):
     with tempfile.TemporaryDirectory(prefix="luna-deploy-") as tmp:
@@ -361,12 +402,15 @@ def _check(c, hub, retry):
     swapping = False
     try:
         run_spec(info, _inspect(old_image, "image"))                       # unsupported settings: stop before the build
+        subject = _subject(c, hub, sha)
+        post(hub, f"Luna deploying {sha[:12]}" + (f" ({subject})" if subject else ""))
         with _heavy_lock(): _build_and_test(c, hub, sha, tag)      # one heavy job at a time on the machine (see devraid heavy)
         info = _inspect(c["container"])                                   # read the settings now, right before the swap
         if not info: raise StepError("settings", "the container is gone")
         spec = run_spec(info, _inspect(info["Config"]["Image"], "image"))
         # a leftover copy must be gone before the swap starts: restore() trusts whatever has that name
         if _inspect(_prev(c)): _ok("swap", ["docker", "rm", "-f", _prev(c)])
+        save_logs(c, hub, live)
         st = state(); st["swapping"] = {"sha": sha, "tag": tag, "old": live or old_image, "restart": restart}; save(st)
         swapping = True
         swap(c, tag, spec, restart)
@@ -377,6 +421,7 @@ def _check(c, hub, retry):
         head = f"Luna update to {_short(sha)} failed at {e.step}"
         if not swapping:
             post(hub, f"{head}; Luna stays on {_short(live)}."); return f"failed at {e.step}: {e.detail}"
+        if _inspect(_prev(c)): save_logs(c, hub, sha)               # the failed version's own logs, before it is removed
         try: ok, why = restore(c, restart)
         except StepError as r: ok, why = False, r.detail
         if ok:

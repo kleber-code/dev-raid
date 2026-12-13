@@ -22,6 +22,10 @@ Off again: `devraid luna-deploy disable`. After a failed deploy it waits for a n
 `devraid luna-deploy now --retry`.
 
 ## How it behaves
+- It says `Luna deploying <sha12> (<subject>)` when it starts (Satela's auto-deploy does the same). No phone event.
+- Before the swap the old container's logs (last 20000 lines, secrets masked, mode 600) go to
+  `~/.raid_point/data/crew/suna-v2/container-logs/<name>-<sha12>-<time>.log` in the home of the clone's owner; the newest
+  10 are kept. After a failed swap the new version's logs are saved too. A failure to save never stops the deploy.
 - `now` also works while auto-deploy is off (it is a manual order), with all the checks.
 - The old container is renamed `suna-hermes-previous` (restart off) during the swap and removed only when the new one is
   healthy. Rollback = start that same container again. A swap cut in half is repaired at the next check.

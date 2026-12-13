@@ -107,13 +107,20 @@ class Requests(Base):
 
 
 class Expiry(Base):
-    def test_an_unanswered_request_expires_after_its_session_length(self):
+    def test_an_unanswered_request_waits_12_hours_and_still_needs_the_tap(self):
         rid = self.ask("old", minutes=30)["request"]
-        self.age(rid, ts=time.time() - 31 * 60)
+        self.age(rid, ts=time.time() - 12 * 3600 + 60)
+        self.assertEqual([p["id"] for p in crew.super_pending()], [rid]); self.assertEqual(self.item(rid)["status"], "pending")
+        self.age(rid, ts=time.time() - 12 * 3600 - 60)
         self.assertEqual(crew.super_pending(), []); self.assertEqual(crew.privileges("pending"), [])
         with self.assertRaises(ValueError): crew.decide_super(rid, True)
         self.assertEqual(self.item(rid)["status"], "expired")
         self.assertIn("EXPIRED", self.woken[-1][1])
+
+    def test_the_wait_is_configurable(self):
+        rid = self.ask("old")["request"]; self.age(rid, ts=time.time() - 31 * 60)
+        with mock.patch.object(crew, "cfg", lambda: {"super_request_ttl_min": 30}):
+            self.assertEqual(crew.super_pending(), [])
 
     def test_an_approval_no_node_picked_up_never_starts_later(self):
         rid = self.ask("old")["request"]; crew.decide_super(rid, True)

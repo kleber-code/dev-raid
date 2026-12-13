@@ -501,6 +501,10 @@ def cmd_crew(a):
                 from raidpoint import notify
                 for line in notify.tick(): print(time.strftime("%H:%M:%S"), "notify:", line, flush=True)
             except Exception as e: print(time.strftime("%H:%M:%S"), "notify:", e, flush=True)
+            try:                                                  # hourly: old Claude scratch folders in /tmp (RAM)
+                from raidpoint import scratch
+                for line in scratch.tick(): print(time.strftime("%H:%M:%S"), "scratch:", line, flush=True)
+            except Exception as e: print(time.strftime("%H:%M:%S"), "scratch:", e, flush=True)
             try:
                 for line in crew.process_reviews(): print(time.strftime("%H:%M:%S"), "review:", line, flush=True)
             except Exception as e: print(time.strftime("%H:%M:%S"), "review:", e, flush=True)

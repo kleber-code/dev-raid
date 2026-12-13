@@ -224,7 +224,8 @@ POST /api/phone/approvals/decide
   starts over. `trust` lists the open windows; end one with `POST /api/phone/team`
   `{"project": "general", "text": "untrust @alias"}`.
 - Show the whole `task` and `why`, one **Approve** and one **Decline** button (confirm Approve with a second tap).
-- A request expires after its session length (at most 24 h); a follow-up also expires when its session ends.
+- An unanswered request expires after 12 h (`[crew] super_request_ttl_min`); a follow-up after 24 h or when its session
+  ends. An approved one that no node picks up expires after its session length.
 - The decision is written on the `#root`/`#home` channel with the device: `approved by Kleber (phone: Pixel 9 #3)`.
 - New requests also arrive as an urgent `approval` event (title `[@root] <first line of the task>`).
 - **Trust ladder is OFF** until Kleber turns it on (`[crew] trust_ladder = true`): then `trust_hours` is `0`, the

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Ops:** the Luna and Satela auto-deploys say when they start; Luna's keeps the old container's logs; an @root/@home
+  request waits 12 h for approval; `devraid crew watch` removes Claude scratch folders in `/tmp` idle for 24 h and warns
+  when `/tmp` is over 80% full. Update the server.
 - **Security:** the hub drops silent connections and refuses a bad request length. Update the server.
 - **Uploads up to 500 MB:** files are written to disk as they arrive (web and phone; base64 in JSON stays at 25 MB), the
   server keeps 5 GB of disk free, agents attach up to 500 MB, video and audio play in the chat and `/api/file` answers
