@@ -548,6 +548,8 @@ class TermStream:
 
 
 # ---------------------------------------------------------------- HTTP
+IDLE_S = 60                                            # a connection silent this long is dropped (slow or gone clients)
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
 PHONE_KINDS = ("secret", "connector")                  # agents' requests Kleber's own paired phone may answer
 
 def phone_requests():
@@ -574,6 +576,7 @@ PHONE_POST += ("/api/phone/inbox/force",)
 class Handler(BaseHTTPRequestHandler):
     server_version = "devraid-web"
     cfg = None; no_auth = False
+    timeout = IDLE_S                              # without it anyone could hold threads open by sending nothing
 
     def log_message(self, fmt, *a):
         if os.environ.get("DEVRAID_WEB_LOG"): sys.stderr.write("web: " + (fmt % a) + "\n")
@@ -581,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body=b"", ctype="application/json", extra=None, csp=None):
         if getattr(self, "_gone", False): return                 # the client already hung up: nothing to answer
         try: self._send_raw(code, body, ctype, extra, csp)
-        except (BrokenPipeError, ConnectionResetError):          # phone/browser gave up waiting (e.g. a slow crew.chat): not an error
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):   # phone/browser gave up waiting (e.g. a slow crew.chat): not an error
             self._gone = True; self.close_connection = True
 
     def _send_raw(self, code, body, ctype, extra, csp):
@@ -609,7 +612,9 @@ class Handler(BaseHTTPRequestHandler):
         return self._host() == self.cfg["app_host"]
 
     def _auth(self, api, cached=True):
-        if self.no_auth: return True
+        if self.no_auth:
+            if self._host() in LOCAL_HOSTS: return True          # a web page whose name resolves here (DNS rebinding) is not
+            self._send(403, {"error": "without login only 127.0.0.1 or localhost"}); return False
         if self._on_app_host():                                   # raid.satela.com.br: its own signed session
             if _verify(_cookie(self.headers.get("Cookie", ""), SESSION_COOKIE), "sess"): return True
             start = f"https://{self.cfg['app_host']}/auth/start"
@@ -636,9 +641,10 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def _client_address(self):
-        """who is asking, for the rate limit: behind Caddy (loopback) the first X-Forwarded-For hop"""
+        """who is asking, for the rate limit: behind Caddy (loopback) the last X-Forwarded-For hop, the one Caddy wrote
+        (the earlier ones are whatever the client sent)"""
         ip = self.client_address[0]
-        if ip == "127.0.0.1": ip = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or ip
+        if ip == "127.0.0.1": ip = ",".join(self.headers.get_all("X-Forwarded-For") or []).split(",")[-1].strip() or ip
         return ip
 
     def _upload_body(self, q):
@@ -699,7 +705,7 @@ class Handler(BaseHTTPRequestHandler):
                     chunk = fh.read(min(left, 1 << 16))
                     if not chunk: break
                     self.wfile.write(chunk); left -= len(chunk)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
                 self._gone = True; self.close_connection = True
 
     def _phone_get(self, path, q):
@@ -917,6 +923,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(101); self.send_header("Upgrade", "websocket"); self.send_header("Connection", "Upgrade")
             self.send_header("Sec-WebSocket-Accept", ws_accept(key)); self.end_headers(); self.wfile.flush()
             self.close_connection = True
+            self.connection.settimeout(None)                          # a quiet terminal stays open (the page pings)
             send({"t": "hello", "w": w, "h": h})
             threading.Thread(target=reader, daemon=True).start()
             pump = threading.Thread(target=pumper, daemon=True); pump.start()

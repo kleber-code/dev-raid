@@ -309,6 +309,32 @@ class Web(unittest.TestCase):
             elif op == 8: break
         return out, msgs, frames
 
+    def test_without_login_only_local_names_are_answered(self):
+        import http.client
+        from raidpoint import web
+        srv = web.make_server(0, no_auth=True)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        for host, want in (("127.0.0.1", 200), ("localhost", 200), ("evil.example", 403)):    # DNS rebinding
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+            c.request("GET", "/api/state", headers={"Host": f"{host}:{srv.server_port}"})
+            self.assertEqual(c.getresponse().status, want, host); c.close()
+
+    def test_a_silent_connection_is_dropped_but_a_quiet_terminal_stays(self):
+        self.assertEqual(self.srv.RequestHandlerClass.timeout, 60)
+        self.srv.RequestHandlerClass.timeout = 1
+        s = socket.create_connection(("127.0.0.1", self.srv.server_port), timeout=10); self.addCleanup(s.close)
+        s.sendall(b"POST /api/phone/pair/claim HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                  b"Content-Length: 100\r\n\r\n{")                             # no login, and the rest never comes
+        while s.recv(4096): pass                                                       # answered and closed, not held
+        pid = self.shell_pane()
+        status, s, f, _ = self.ws(f"/api/term?project=alpha&pane={urllib.parse.quote(pid)}")
+        self.assertEqual(status, "101")
+        time.sleep(2.5)                                                                # nothing sent for longer than that
+        self.ws_send(s, {"t": "ping"})
+        _, msgs, _ = self.read_until(f, lambda o, m: {"t": "pong"} in m)
+        self.assertIn({"t": "pong"}, msgs)
+
     def test_terminal_streams_bytes_and_types_into_the_pty(self):
         pid = self.shell_pane(); time.sleep(0.3)
         size = lambda: core.run_tmux("alpha", "display-message", "-p", "-t", pid, "#{window_width}x#{window_height}").stdout.strip()

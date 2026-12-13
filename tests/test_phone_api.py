@@ -38,7 +38,7 @@ class PhoneApi(unittest.TestCase):
         return self.req(path, body, h)
 
     def claim(self, code, ip="10.0.0.1", device="Pixel 9"):
-        return self.req("/api/phone/pair/claim", {"code": code, "device": device}, {"X-Forwarded-For": ip + ", 9.9.9.9"})
+        return self.req("/api/phone/pair/claim", {"code": code, "device": device}, {"X-Forwarded-For": "9.9.9.9, " + ip})
 
     def paired(self):
         code, r = self.claim(phone.create_code("Launcher")["code"])
