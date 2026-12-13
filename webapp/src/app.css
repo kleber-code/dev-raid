@@ -4,7 +4,7 @@
 
 * { box-sizing: border-box; }
 html { font-size: 100%; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; height: 100%; touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { background: var(--color-bg); color: var(--color-text); font: var(--font-weight-regular) var(--font-size-md)/var(--font-line-body) var(--font-sans);
   -webkit-font-smoothing: antialiased; overflow: hidden; }
 button, input, textarea { font: inherit; color: inherit; }
