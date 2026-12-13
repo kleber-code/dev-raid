@@ -2,6 +2,7 @@
   // A banner while something waits for you: tasks for @root/@home (/api/approvals/decide), agents' approval requests
   // (/api/approve) and leaders asking for a privileged worker on your PC (/allow @alias or /deny @alias).
   import { S, approve, decideSuper, answerPrivilege } from "./store.svelte.js";
+  import { shortTask } from "./shorttask.js";
   import Icon from "./Icon.svelte";
   import ConfirmButton from "./ConfirmButton.svelte";
 
@@ -48,7 +49,8 @@
           <div class="ap-item">
             <div class="ap-body">
               <div class="ap-what"><b>@{r.alias}</b> asks for a privileged worker on your PC</div>
-              <pre class="ap-detail">{r.task}{#if r.why}{"\n"}why: {r.why}{/if}{#if r.folder}{"\n"}folder: {r.folder}{/if}</pre>
+              <pre class="ap-detail">{#if r.why}why: {r.why}{"\n"}{/if}task: {shortTask(r.task)}{#if r.folder}{"\n"}folder: {r.folder}{/if}</pre>
+              {#if shortTask(r.task) !== r.task}<details><summary>Full task</summary><pre class="ap-detail">{r.task}</pre></details>{/if}
             </div>
             <div class="ap-btns">
               <button class="btn bad" onclick={() => answerPrivilege(r, false)}>Deny</button>
