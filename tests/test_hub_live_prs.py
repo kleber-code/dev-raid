@@ -1,5 +1,5 @@
 """live_events masks secrets; prs maps gh output (CI state) to a small shape. No network: gh and live are mocked."""
-import json, os, sys, tempfile, unittest
+import socket, threading, json, os, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -40,6 +40,18 @@ class HubLivePrs(unittest.TestCase):
              mock.patch("subprocess.run", return_value=bad):
             with self.assertRaisesRegex(ValueError, "no git remotes"):
                 tools.TOOLS["prs"][2]({"project": "p"})
+
+    def test_silent_or_bad_length_requests_are_dropped(self):
+        old = hub.token; hub.token = lambda: "t"; self.addCleanup(setattr, hub, "token", old)
+        self.assertEqual(hub.Handler.timeout, hub.IDLE_S)                 # other containers reach the bridge
+        srv = hub.make_server("127.0.0.1", 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        for length in ("-1", "abc"):
+            with socket.create_connection(srv.server_address, timeout=5) as s:
+                s.sendall(f"POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer t\r\n"
+                          f"Content-Length: {length}\r\n\r\n".encode())
+                self.assertIn(b" 400 ", s.recv(200))                      # at once, without waiting for more bytes
 
 
 if __name__ == "__main__":

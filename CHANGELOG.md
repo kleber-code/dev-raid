@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Security:** the hub drops silent connections and refuses a bad request length. Update the server.
 - **Uploads up to 500 MB:** files are written to disk as they arrive (web and phone; base64 in JSON stays at 25 MB), the
   server keeps 5 GB of disk free, agents attach up to 500 MB, video and audio play in the chat and `/api/file` answers
   `Range`. Update the server.

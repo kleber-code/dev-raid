@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import core
 
 TOKEN = ("suna-v2", "DEVRAID_HUB_TOKEN")
+IDLE_S = 60
 # what the master can do: see everything, talk to/wake leaders (team_post to '@alias'), the board, think, deploy status
 HUB_TOOLS = {"list_projects", "list_agents", "live_events", "prs", "read_output", "ci_status", "usage", "memory_search", "memory_add",
              "team_post", "team_read", "task_add", "task_list", "task_watch", "crew_status", "crew_overview", "think", "worker_control",
@@ -61,6 +62,7 @@ def handle(body):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "devraid-hub"
+    timeout = IDLE_S                  # other containers reach the bridge: a silent connection must not hold a thread
     def log_message(self, *a): pass
 
     def _send(self, code, obj):
@@ -80,7 +82,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/mcp": return self._send(404, {"error": "not found"})
         if not self._authorized(): return self._send(401, {"error": "unauthorized"})
-        n = min(int(self.headers.get("Content-Length") or 0), 256_000)
+        try: n = int(self.headers.get("Content-Length") or 0)
+        except ValueError: n = -1
+        if n < 0: return self._send(400, {"error": "bad length"})           # read(-1) would take everything sent
+        n = min(n, 256_000)
         res = handle(self.rfile.read(n))
         if res is None: return self._send(202, {})
         self._send(200, res)
