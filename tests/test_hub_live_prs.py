@@ -1,5 +1,5 @@
 """live_events masks secrets; prs maps gh output (CI state) to a small shape. No network: gh and live are mocked."""
-import socket, threading, json, os, sys, tempfile, unittest
+import json, os, socket, sys, tempfile, threading, unittest
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
