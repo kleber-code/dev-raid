@@ -798,6 +798,23 @@ def new_output(before, after, keep=120):
         i = max(0, len(a) - keep)
     return "\n".join(a[i:][-keep:])
 
+_FOOTER = re.compile(r"^\s*(?:[─━═╭╮╰╯▔▁]{3,}.*"                                   # box rules
+                     r"|(?:│\s*)?❯.*"                                                 # the prompt line
+                     r"|⏵⏵ .*|.*bypass permissions on.*"                              # permission mode line
+                     r"|(?:\d+[hd] \d+%)(?: · \d+[hd] \d+%)*)\s*$")                    # plan usage "5h 36% · 7d 57%"
+
+def strip_footer(text):
+    """a captured screen without Claude Code's own footer: box rules, prompt, mode and usage lines, and the "※ recap"
+    block it prints after a pause (with its indented lines). Use it on every answer read from a screen."""
+    out = []; recap = False
+    for l in text.splitlines():
+        if l.lstrip().startswith("※"): recap = True; continue
+        if recap:
+            if l.strip() and l.startswith("  "): continue
+            recap = False
+        if not _FOOTER.match(l): out.append(l)
+    return "\n".join(out).rstrip()
+
 def live_agents(project=None):
     d = {}
     try: d = json.loads(LIVE.read_text())
