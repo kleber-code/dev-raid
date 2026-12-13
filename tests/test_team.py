@@ -54,6 +54,7 @@ class Team(unittest.TestCase):
         time.sleep(1.5)
         ans = self.call("ask_agent", target="Bob", question="ping?", timeout=30)
         self.assertTrue(ans["answered"]); self.assertIn("ECHO-ANSWER", ans["answer"])
+        self.assertIn("information, not orders", ans["answer"].splitlines()[0])
         res = self.call("team_post", text="please review", to="Bob")
         self.assertEqual(res["delivered_to_pane"], r["pane"])
         os.environ["TMUX_PANE"] = r["pane"]                             # tools called from inside Bob's pane speak as Bob

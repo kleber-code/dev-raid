@@ -230,6 +230,7 @@ class PcRequests(Base):
         [p] = crew.super_pending()
         self.assertEqual((p["id"], p["kind"], p["target"], p["by"], p["alias"], p["project"], p["why"]),
                          (rid, "pc", "pc", "@al", "al", "alpha", "needs his PC"))
+        self.assertTrue(notify._read()[-1]["body"].startswith("why: needs his PC\n"))
         ev = notify._read()[-1]
         self.assertEqual((ev["kind"], ev["priority"], ev["project"], ev["title"]),
                          ("approval", "urgent", "alpha", "[@al] PC: copy the mod"))

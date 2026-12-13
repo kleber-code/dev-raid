@@ -388,7 +388,8 @@ def notifications(since=0.0):
                     "ts": r.get("ts", 0), "actions": ["approve", "deny"]})
     for r in crew.privileges("pending"):
         who = r.get("target") or r.get("alias") or r.get("project")
-        out.append({"id": f"priv:{r['id']}", "title": f"@{who} asks for a privileged session", "body": r.get("task", "")[:240],
+        body = r.get("task", "")[:240] if r.get("kind") else crew.pc_card(r.get("why"), r.get("task", ""))
+        out.append({"id": f"priv:{r['id']}", "title": f"@{who} asks for a privileged session", "body": body,
                     "ts": r.get("ts", 0), "actions": ["approve", "deny"]})
     try: notes = json.loads(_notices_file().read_text())
     except Exception: notes = []

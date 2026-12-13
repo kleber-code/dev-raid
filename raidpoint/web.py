@@ -723,7 +723,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/phone/projects": return self._send(200, {"channels": phone.channels()})
             if path == "/api/phone/approvals":
                 from . import crew
-                return self._send(200, {"approvals": crew.super_pending() + phone_requests(), "trust": crew.trusted()})
+                pend = [{**r, "task": crew.pc_card(r["why"], r["task"]), "why": "", "full_task": r["task"]} if r["kind"] == "pc" else r
+                        for r in crew.super_pending()]                 # pc card: why first, task shortened
+                return self._send(200, {"approvals": pend + phone_requests(), "trust": crew.trusted()})
             ch = phone.channel(q.get("project", ""), _proj)
             return self._send(200, {"messages": phone.messages(ch, q.get("since") or 0, q.get("limit") or 100)})
         except ValueError as e: return self._send(400, {"error": str(e)})
