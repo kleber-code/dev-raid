@@ -414,7 +414,7 @@ class Crew(unittest.TestCase):
         rost = crew.roster(); rost["demo"][w["name"]]["since"] = time.time() - 70; crew._save(rost)
         m = next(x for x in crew.members("demo") if x["name"] == w["name"])
         self.assertIn("wrap up", crew._watch_worker("demo", m)); time.sleep(0.5)
-        self.assertIn("RESULT", core.pane_text("demo", w["pane"]))
+        self.assertIn("[from the crew]", core.pane_text("demo", w["pane"]).replace("\n", ""))
         rost = crew.roster(); rost["demo"][w["name"]]["since"] = time.time() - 60 - 700; crew._save(rost)
         self.assertIn("time budget", crew._watch_worker("demo", m))
         self.assertEqual(crew.results("demo")[-1]["exit_reason"], "timeout")
