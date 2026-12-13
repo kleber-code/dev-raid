@@ -27,8 +27,8 @@
               <pre class="ap-detail">{r.task}{#if r.why}{"\n"}why: {r.why}{/if}</pre>
             </div>
             <div class="ap-btns">
-              <ConfirmButton class="btn ok" ask="Tap again to approve" onconfirm={() => decideSuper(r.id, true)}>Approve</ConfirmButton>
               <button class="btn bad" onclick={() => decideSuper(r.id, false)}>Decline</button>
+              <ConfirmButton class="btn ok" ask="Tap again to approve" onconfirm={() => decideSuper(r.id, true)}>Approve</ConfirmButton>
             </div>
           </div>
         {/each}
@@ -39,8 +39,8 @@
               {#if r.detail}<pre class="ap-detail">{typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail, null, 1)}</pre>{/if}
             </div>
             <div class="ap-btns">
-              <ConfirmButton class="btn ok" ask="Tap again to approve" onconfirm={() => approve(r.id, true)}>Approve</ConfirmButton>
               <button class="btn bad" onclick={() => approve(r.id, false)}>Deny</button>
+              <ConfirmButton class="btn ok" ask="Tap again to approve" onconfirm={() => approve(r.id, true)}>Approve</ConfirmButton>
             </div>
           </div>
         {/each}
@@ -51,8 +51,8 @@
               <pre class="ap-detail">{r.task}{#if r.why}{"\n"}why: {r.why}{/if}{#if r.folder}{"\n"}folder: {r.folder}{/if}</pre>
             </div>
             <div class="ap-btns">
-              <ConfirmButton class="btn ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>{r.trust_hours ? `Allow (trusts it for ${r.trust_hours} h)` : "Allow"}</ConfirmButton>
               <button class="btn bad" onclick={() => answerPrivilege(r, false)}>Deny</button>
+              <ConfirmButton class="btn ok" ask="Tap again to allow" onconfirm={() => answerPrivilege(r, true)}>{r.trust_hours ? `Allow (trusts it for ${r.trust_hours} h)` : "Allow"}</ConfirmButton>
             </div>
           </div>
         {/each}

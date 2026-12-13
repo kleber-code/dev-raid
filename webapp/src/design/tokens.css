@@ -16,14 +16,15 @@
  *   --font-label*      monospace UPPERCASE small labels (section and card headers, nav, metadata, tool names).
  *   --font-*           families, sizes, line heights, weights, line length (--font-measure).
  *   --space-*          spacing scale; --space-touch is the smallest touch target.
- *   --radius-*         corners (2-6px).  --shadow-*  only overlays have a shadow.  --motion-*  durations and easings.
+ *   --radius-*         corners (0-2px, bubbles 6px).  --shadow-*  only overlays have a shadow.  --motion-*  durations and easings.
  *   --focus-*          keyboard focus ring.  --z-*  stacking order.
  *
  * How to use: @import "tokens.css"; set data-theme="light" | "dark" on <html> (or nothing: follows the system);
  * load Geist and Geist Mono with your own @font-face; set html { font-size: 100% } so 1rem stays 16px.
  * --color-primary is the orange FILL (near-black text on it). --color-accent is orange as TEXT/focus (darker on light).
  * Muted text is --color-text-muted: do not fade text with opacity or color-mix.
- * The pairs that must pass AA are listed in docs/design/README.md and checked by contrast.test.ts.
+ * The pairs that must pass AA are listed in docs/design/README.md and checked by contrast.test.ts (dev raid: webapp/tests/contrast.test.mjs).
+ * The values are the Android launcher's (luna-launcher res/values[-night]/colors.xml, "classified file" design).
  *
  * Credits: colors adapted from n8n Nod (https://github.com/n8n-io/nod), Copyright 2026 n8n GmbH, Apache License 2.0
  * (http://www.apache.org/licenses/LICENSE-2.0), modified. Geist and Geist Mono: Copyright 2024 The Geist Project Authors
@@ -33,28 +34,38 @@
 :root {
   color-scheme: light;
 
-  --color-bg: #e6e6e1;   /* page tinted: white bubbles and cards must stand out (Kleber 10/12) */
-  --color-surface: #ffffff;
-  --color-surface-2: #ececea;
-  --color-sidebar: #dcdcd7;
-  --color-text: #141414;
-  --color-text-muted: #50504e;
+  --color-bg: #ece7d9;
+  --color-surface: #f8f5ea;
+  --color-surface-2: #e2dccb;
+  --color-sidebar: #ddd7c6;
+  --color-text: #17150f;
+  --color-text-muted: #565244;
   --color-primary: #ff7a1a;
   --color-primary-hover: #ff9442;
   --color-on-primary: #141414;
-  --color-accent: #a34400;
-  --color-accent-soft: #ffead9;
-  --color-bubble: #1c1c1b;
-  --color-on-bubble: #f6f6f4;
-  --color-mark: #ffdcbd;
-  --color-danger: #9a1f18;
+  --color-send: #c9661a;
+  --color-accent: #9c4200;
+  --color-accent-soft: #f6dfc4;
+  --color-bubble: #f8f5ea;
+  --color-bubble-mine: #f3dcc0;
+  --color-mark: #f0d0ad;
+  --color-danger: #9e1b14;
   --color-on-danger: #ffffff;
-  --color-success: #1f5c3f;
-  --color-warning: #a34400;
-  --color-border: #d3d3cf;
-  --color-border-control: #7c7c78;
+  --color-success: #1d5a37;
+  --color-warning: #9c4200;
+  --color-border: #c6c0ac;
+  --color-border-control: #77725f;
   --color-overlay: rgb(0 0 0 / 0.45);
-  --color-qr-bg: #ffffff;   /* QR: sempre escuro no branco, também no tema escuro (a câmera precisa) */
+  --color-grid: rgb(23 21 15 / 0.035);
+  --color-scanline: rgb(23 21 15 / 0.05);
+  --color-frame: #17150f;
+  --color-safe: #1d5a37;
+  --color-safe-bg: #d8e8d6;
+  --color-euclid: #724b00;
+  --color-euclid-bg: #f5e3ae;
+  --color-keter: #9e1b14;
+  --color-keter-bg: #f6d5cf;
+  --color-qr-bg: #ffffff;   /* QR: always dark on white, in the dark theme too (the camera needs it) */
   --color-qr-fg: #000000;
 
   /* um agente, uma cor (nome e balão): quem usa qual slot está em src/lib/agentes.ts */
@@ -110,13 +121,19 @@
   --space-12: 3rem;
   --space-touch: 44px;
 
-  --radius-sm: 0.125rem;
-  --radius-md: 0.1875rem;
-  --radius-lg: 0.25rem;
-  --radius-xl: 0.25rem;
-  --radius-2xl: 0.375rem;
-  --radius-3xl: 0.375rem;
-  --radius-pill: 0.25rem;  /* sem pílulas: ficha de arquivo */
+  --radius-sm: 0;          /* classified file: square corners, hairlines, corner brackets */
+  --radius-md: 1px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-2xl: 2px;
+  --radius-3xl: 2px;
+  --radius-pill: 2px;
+  --radius-bubble: 6px;    /* chat bubbles stay a bit softer */
+
+  --rule: 1px;
+  --bracket: 12px;         /* length of a corner bracket */
+  --bracket-width: 2px;
+  --font-size-meta: 0.75rem;   /* ITEM #, LOG: decoration and file metadata only */
 
   --motion-fast: 120ms;
   --motion-base: 200ms;
@@ -138,27 +155,37 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --color-bg: #0c0c0c;
-  --color-surface: #262625;
-  --color-surface-2: #30302e;
-  --color-sidebar: #141414;
-  --color-text: #f2f2ef;
-  --color-text-muted: #aeaeaa;
+  --color-bg: #0a0a09;
+  --color-surface: #131311;
+  --color-surface-2: #1e1e1b;
+  --color-sidebar: #0f0f0d;
+  --color-text: #ebe6d6;
+  --color-text-muted: #a5a091;
   --color-primary: #ff7a1a;
   --color-primary-hover: #ff9442;
   --color-on-primary: #141414;
+  --color-send: #bd5f17;
   --color-accent: #ff8a33;
-  --color-accent-soft: #38220f;
-  --color-bubble: #e6e6e2;
-  --color-on-bubble: #141414;
+  --color-accent-soft: #2e1d0c;
+  --color-bubble: #131311;
+  --color-bubble-mine: #251a0e;
   --color-mark: #4d2b0e;
-  --color-danger: #ff7b7b;
+  --color-danger: #ff6b61;
   --color-on-danger: #141414;
-  --color-success: #96d6b0;
-  --color-warning: #ff8a33;
-  --color-border: #363634;
-  --color-border-control: #767673;
+  --color-success: #8fd6a5;
+  --color-warning: #ffb648;
+  --color-border: #33322c;
+  --color-border-control: #77736a;
   --color-overlay: rgb(0 0 0 / 0.6);
+  --color-grid: rgb(235 230 214 / 0.028);
+  --color-scanline: rgb(235 230 214 / 0.07);
+  --color-frame: #a5a091;
+  --color-safe: #8fd6a5;
+  --color-safe-bg: #12301f;
+  --color-euclid: #ffc25c;
+  --color-euclid-bg: #38290a;
+  --color-keter: #ff7a70;
+  --color-keter-bg: #3d1512;
 
   --agent-0: #93b4ff; --agent-0-bg: #1c2a4d;
   --agent-1: #ff9d8a; --agent-1-bg: #4a1f19;
@@ -185,27 +212,37 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --color-bg: #0c0c0c;
-    --color-surface: #262625;
-    --color-surface-2: #30302e;
-    --color-sidebar: #141414;
-    --color-text: #f2f2ef;
-    --color-text-muted: #aeaeaa;
+    --color-bg: #0a0a09;
+    --color-surface: #131311;
+    --color-surface-2: #1e1e1b;
+    --color-sidebar: #0f0f0d;
+    --color-text: #ebe6d6;
+    --color-text-muted: #a5a091;
     --color-primary: #ff7a1a;
     --color-primary-hover: #ff9442;
     --color-on-primary: #141414;
+    --color-send: #bd5f17;
     --color-accent: #ff8a33;
-    --color-accent-soft: #38220f;
-    --color-bubble: #e6e6e2;
-    --color-on-bubble: #141414;
+    --color-accent-soft: #2e1d0c;
+    --color-bubble: #131311;
+    --color-bubble-mine: #251a0e;
     --color-mark: #4d2b0e;
-    --color-danger: #ff7b7b;
+    --color-danger: #ff6b61;
     --color-on-danger: #141414;
-    --color-success: #96d6b0;
-    --color-warning: #ff8a33;
-    --color-border: #363634;
-    --color-border-control: #767673;
+    --color-success: #8fd6a5;
+    --color-warning: #ffb648;
+    --color-border: #33322c;
+    --color-border-control: #77736a;
     --color-overlay: rgb(0 0 0 / 0.6);
+    --color-grid: rgb(235 230 214 / 0.028);
+    --color-scanline: rgb(235 230 214 / 0.07);
+    --color-frame: #a5a091;
+    --color-safe: #8fd6a5;
+    --color-safe-bg: #12301f;
+    --color-euclid: #ffc25c;
+    --color-euclid-bg: #38290a;
+    --color-keter: #ff7a70;
+    --color-keter-bg: #3d1512;
 
     --agent-0: #93b4ff; --agent-0-bg: #1c2a4d;
     --agent-1: #ff9d8a; --agent-1-bg: #4a1f19;
