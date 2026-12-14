@@ -753,7 +753,14 @@ ORCHESTRATOR_PROMPT = (
 # ---------------------------------------------------------------- team: agents talking to each other and to the human
 HUMAN = "human"
 LIVE = DATA / "live-agents.json"   # {project: {pane_id: {"name", "role", "by", "ts"}}}: agent panes opened by /dev/raid
-TEAM_MAX = 8000                    # longest message kept on the channel
+TEAM_MAX = 30000                   # longest message kept on the channel (a long one reaches a leader as a file: crew.LONG_MSG)
+
+def clip(text, n=TEAM_MAX):
+    """text cut at n chars, saying so at the end: a silent cut lost the end of a long message (Kleber, 14/12)"""
+    text = (text or "").strip()
+    if len(text) <= n: return text
+    mark = f"\n[... cut: the message had {len(text)} chars, only the first {n} were kept]"
+    return text[:n - len(mark)] + mark
 
 def leave_mode(project, pid):
     """a pane in copy/view mode (scrolled back in the web terminal, or tmux showing config errors) eats typed keys:
@@ -850,7 +857,7 @@ def whoami(project=None):
 
 def team_post(project, frm, to, text, kind="msg"):
     """append a message to the project's team channel. to: 'human', 'all' or an agent name. Returns the message."""
-    text = (text or "").strip()[:TEAM_MAX]
+    text = clip(text)
     if not text: raise ValueError("empty message")
     m = {"id": uuid.uuid4().hex[:8], "ts": time.time(), "from": frm or HUMAN, "to": to or "all", "text": text, "kind": kind}
     with open(TEAMDIR / f"{safe_name(project)}.jsonl", "a") as f:
@@ -939,7 +946,7 @@ def task_add(project, title, by=HUMAN, detail="", agent="", on_done=None):
     title = title[:300]
     if not title: raise ValueError("empty task")
     now = time.time()
-    t = {"id": uuid.uuid4().hex[:6], "title": title, "detail": (detail or "").strip()[:TEAM_MAX], "status": "todo",
+    t = {"id": uuid.uuid4().hex[:6], "title": title, "detail": clip(detail), "status": "todo",
          "by": by, "agent": agent, "owner": "", "tries": 0, "created": now, "updated": now, "result": ""}
     if on_done:
         from . import notify

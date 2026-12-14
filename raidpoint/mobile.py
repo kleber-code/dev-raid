@@ -180,7 +180,7 @@ def handle(raid, req):
             if proj not in raid.core.load_projects():
                 raise RaidError("projeto desconhecido")
             if b.get("text"):
-                raid.core.team_post(proj, raid.core.HUMAN, str(b.get("para") or "all"), str(b["text"])[:MAX_SEND])
+                raid.core.team_post(proj, raid.core.HUMAN, str(b.get("para") or "all"), str(b["text"]))
             return 200, {"ok": True, "mensagens": raid.core.team_read(proj, float(q.get("desde") or 0), 50)}
         if url.path == "/raid/inbox":                    # o que precisa de você desde `desde` (notificações do celular)
             desde = float(q.get("desde") or b.get("desde") or 0)

@@ -24,7 +24,8 @@ WORKER = "worker"
 AI_CLIS = {"claude", "codex", "opencode", "agy", "gemini", "aider", "cursor-agent", "raidpoint", "devraid", "ollama"}
 KEYS = {"enter": "Enter", "esc": "Escape", "up": "Up", "down": "Down", "left": "Left", "right": "Right", "tab": "Tab",
         "ctrl-c": "C-c", "backspace": "BSpace", "y": "y", "n": "n", **{str(i): str(i) for i in range(10)}}
-MAX_TEXT = 4000
+MAX_TEXT = 4000                 # text typed straight into a pane
+MAX_MSG = core.TEAM_MAX         # a message to the channel, a chat or a task (a long one reaches a leader as a file)
 MAX_BODY = 64_000
 MAX_UPLOAD = files.MAX_UPLOAD                    # bytes of one file sent raw (base64 inside JSON: files.MAX_JSON_UPLOAD)
 FILE_CSP = "default-src 'none'; sandbox"         # an uploaded file opened by itself can run nothing
@@ -262,7 +263,7 @@ def act(path, b):
     if path == "/api/close":
         pn = _pane(p, str(b.get("pane", "")), agent_only=False); core.run_tmux(p, "kill-pane", "-t", pn["id"]); return {"ok": True}
     if path == "/api/task":
-        t = core.task_add(p, str(b.get("title", "")), core.HUMAN, str(b.get("detail", ""))[:MAX_TEXT]); return {"ok": True, "task": t}
+        t = core.task_add(p, str(b.get("title", "")), core.HUMAN, str(b.get("detail", ""))); return {"ok": True, "task": t}
     if path == "/api/task/delete":
         return {"ok": core.task_rm(p, str(b.get("id", "")))}
     if path == "/api/night":
@@ -277,7 +278,7 @@ def act(path, b):
         elif pn: core.run_tmux(p, "kill-pane", "-t", pn["id"])
         return {"ok": True}
     if path == "/api/team":
-        to = str(b.get("to") or "all").strip() or "all"; text = str(b.get("text", "")).strip()[:MAX_TEXT]
+        to = str(b.get("to") or "all").strip() or "all"; text = core.clip(str(b.get("text", "")), MAX_MSG)
         core.team_post(p, core.HUMAN, to, text)
         if to != "all":
             pn = next((x for x in _panes(p) if x["title"] == to and x["agent"]), None)
@@ -297,7 +298,7 @@ def act(path, b):
         from . import crew
         ch = str(b.get("channel", ""))
         if ch not in (crew.GENERAL, crew.DEPLOY, crew.TASKS) and ch not in {crew.super_channel(t) for t in crew.SUPER}: ch = _proj(ch)
-        return {"ok": True, "result": crew.chat(ch, str(b.get("text", ""))[:MAX_TEXT], core.HUMAN, force=b.get("force") is True)}
+        return {"ok": True, "result": crew.chat(ch, core.clip(str(b.get("text", "")), MAX_MSG), core.HUMAN, force=b.get("force") is True)}
     if path == "/api/upload":
         ch = files.scope_of(str(b.get("project") or b.get("channel") or ""))
         if not ch.startswith("_"): _proj(ch)
@@ -768,7 +769,7 @@ class Handler(BaseHTTPRequestHandler):
                 from . import phone_status
                 return self._send(200, {"ok": True, **phone_status.force(_proj(phone_status.project_id(str(b.get("project", "")))), str(b.get("id") or ""))})
             ch = phone.channel(str(b.get("project", "")), _proj)
-            text = str(b.get("text") or "").strip()[:MAX_TEXT]
+            text = core.clip(str(b.get("text") or ""), MAX_MSG)
             if not text: raise ValueError("empty message")
             if not phone.plain_message(text): raise PermissionError("from the phone only /help, /night, /wake, /sleep and /task; other commands and @root/@home only from the web app")
             return self._send(200, {"ok": True, "result": crew.chat(ch, text, core.HUMAN, force=b.get("force") is True)})   # like /api/chat

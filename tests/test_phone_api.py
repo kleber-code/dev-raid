@@ -164,7 +164,10 @@ class PhoneApi(unittest.TestCase):
             self.assertEqual(self.req("/api/phone/team", {"project": "alpha", "text": " hi " + "x" * 5000}, auth),
                              (200, {"ok": True, "result": "to @al: queued"}))
             channel, text, who = chat.call_args[0]
-            self.assertEqual((channel, who, len(text), text[:3]), ("alpha", core.HUMAN, web.MAX_TEXT, "hi "))
+            self.assertEqual((channel, who, len(text), text[:3]), ("alpha", core.HUMAN, 5003, "hi "))   # long text arrives whole
+            self.req("/api/phone/team", {"project": "alpha", "text": "y" * (web.MAX_MSG + 10)}, auth)
+            text = chat.call_args[0][1]
+            self.assertEqual(len(text), web.MAX_MSG); self.assertIn("cut: the message had", text)       # too long: cut, and it says so
             self.req("/api/phone/team", {"project": "general", "text": "yo"}, auth)
             self.assertEqual(chat.call_args[0][0], crew.GENERAL)
             chat.reset_mock()
