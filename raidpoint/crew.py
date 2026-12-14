@@ -554,8 +554,15 @@ def inbox(project, status=None):
     except Exception: return []
     return [i for i in items if not status or i.get("status") == status]
 
+def _clip(text, n=None):
+    """core.clip, or a plain cut in a process that loaded core before core.clip existed: long-lived MCP servers import
+    crew lazily, so after a deploy they get the new crew with the old core (team_post broke for them, 14/12)"""
+    n = n or core.TEAM_MAX
+    f = getattr(core, "clip", None)
+    return f(text, n) if f else (text or "").strip()[:n]
+
 def inbox_add(project, frm, text):
-    item = {"id": core.uuid.uuid4().hex[:8], "ts": time.time(), "from": frm, "text": core.clip(text), "status": "queued"}
+    item = {"id": core.uuid.uuid4().hex[:8], "ts": time.time(), "from": frm, "text": _clip(text), "status": "queued"}
     with _Inbox(project) as items: items.append(item)
     return item
 
@@ -1815,7 +1822,7 @@ def super_say(target, who, text):
     with _Priv() as items:
         r = _session(items, target)
         if not r: raise ValueError(f"no @{target} session is running (send request_super: Kleber approves it)")
-        r.setdefault("messages", []).append({"from": who, "text": core.clip(text, 4000), "ts": time.time(), "sent": False})
+        r.setdefault("messages", []).append({"from": who, "text": _clip(text, 4000), "ts": time.time(), "sent": False})
     core.team_post(super_channel(target), who, f"@{target}", text, kind="msg")
     return f"to @{target}"
 
