@@ -45,6 +45,12 @@ def _proj(a):
         raise ValueError("project not found; pass 'project' (see list_projects)")
     return p
 
+def _home_project():
+    """the caller's own project (its working folder), whatever project= a tool call names"""
+    d = DEFAULT_PROJECT.get()
+    p = d if d is not None else core.project_for_cwd(os.getcwd())
+    return p if p and p in core.load_projects() else None
+
 def t_list_projects(a):
     return {n: {"dir": p.get("dir"), "host": p.get("host")} for n, p in core.load_projects().items()}
 
@@ -213,6 +219,9 @@ def t_team_post(a):
     to = (a.get("to") or core.HUMAN).strip()
     from . import crew
     me = core.whoami(p); text = a.get("text", "")
+    home = _home_project()
+    if home and home != p and me.startswith("agent ") and core.whoami(home) == crew.LEADER:
+        me = f"@{crew.alias_of(home)}"                    # a leader posting in another channel: it is @alias, not "agent %N"
     if a.get("files"):                                        # copied into the uploads; the chat shows them
         from . import files
         lines = files.attach(p, a["files"])
@@ -225,7 +234,7 @@ def t_team_post(a):
         targets += [x for x in crew.mentions(to) if x not in targets]
     if to.lower() == crew.LEADER.lower(): targets.append(p)
     targets += [x for x in crew.mentions(text) if x not in targets]
-    targets = [x for x in targets if not (x == p and me == crew.LEADER)]        # a leader never wakes itself
+    targets = [x for x in targets if not ((x == p and me == crew.LEADER) or (home and x == home and me == f"@{crew.alias_of(home)}"))]   # a leader never wakes itself
     if text.strip().startswith("/avatar ") and me in (crew.LEADER, crew.MASTER):   # an agent typing /avatar X: do it
         from . import profiles
         nick = crew.MASTER if me == crew.MASTER else f"@{crew.alias_of(p)}"
