@@ -215,9 +215,15 @@ def t_ask_agent(a):
             **({} if done else {"note": "still working when the timeout ran out; read_output later"})}
 
 def t_team_post(a):
+    from . import crew
+    sup = crew.super_session()           # @root/@home: its own machine has no projects, the hub posts for it
+    if sup:
+        rid, hub = sup
+        if not hub: raise ValueError("this session does not know the hub: put it in your final report")
+        if a.get("files"): raise ValueError("files cannot be attached from a super session: put the text in the message")
+        return crew.hub_rpc(hub, "/raid/crew/post", {"id": rid, "text": a.get("text", ""), "project": a.get("project") or ""})
     p = _proj(a)
     to = (a.get("to") or core.HUMAN).strip()
-    from . import crew
     me = core.whoami(p); text = a.get("text", "")
     home = _home_project()
     if home and home != p and me.startswith("agent ") and core.whoami(home) == crew.LEADER:
@@ -442,9 +448,12 @@ def t_request_privilege(a):
 
 def t_request_super(a):
     from . import crew
-    p = a.get("project") or DEFAULT_PROJECT.get() or core.project_for_cwd(os.getcwd()) or None
-    me = core.whoami(p)
+    home = _home_project()                       # who asks: the pane belongs to the caller's project, not to project=
+    p = a.get("project") or home
+    p = (crew.project_of(p) or p) if p else None
+    me = core.whoami(home or p)
     if me.startswith(crew.WORKER_PREFIX): raise ValueError("only a leader (or Luna) can ask for a super agent")
+    if home and p != home and me == crew.LEADER: me = f"@{crew.alias_of(home)}"
     return crew.request_super(a.get("target", ""), a.get("task", ""), a.get("why", ""), a.get("minutes", 60), me, p)
 
 def t_think(a):
