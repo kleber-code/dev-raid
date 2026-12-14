@@ -463,6 +463,19 @@ class Crew(unittest.TestCase):
         self.assertIn("rolled back to", crew.self_rollback(restart=False))
         self.assertEqual((lib / "COMMIT").read_text().strip(), "aaaaaaa")
 
+    def test_leader_posting_in_another_channel_is_its_alias_and_never_wakes_itself(self):
+        from raidpoint import tools
+        crew.set_alias("raid", "demo")
+        core.update_projects(lambda db: db.__setitem__("other", {"dir": self.dir})); crew.set_alias("oth", "other")
+        old_who = core.whoami; core.whoami = lambda p=None: crew.LEADER if p == "demo" else "agent %39"
+        self.addCleanup(setattr, core, "whoami", old_who)
+        tok = tools.DEFAULT_PROJECT.set("demo"); self.addCleanup(tools.DEFAULT_PROJECT.reset, tok)
+        woken = []
+        with mock.patch.object(crew, "wake", lambda x, frm, text, **k: woken.append((x, frm)) or {}):
+            r = tools.t_team_post({"project": "other", "to": "@oth", "text": "STATUS idle\nDID: told by @raid"})
+        self.assertEqual(woken, [("other", "@raid")])                 # sender is @raid, and @raid in the text wakes no one
+        self.assertEqual(list(r["woke"]), ["oth"])
+
     def test_reports_that_ask_nothing_do_not_call_luna(self):
         n = crew.needs_master
         self.assertFalse(n("ACK")); self.assertFalse(n("WILCO store audit"))
