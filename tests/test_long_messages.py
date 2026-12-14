@@ -40,6 +40,11 @@ class LongMessages(unittest.TestCase):
         out = crew._messages([i], "demo")
         self.assertIn("«", out); self.assertIn("LONG MESSAGE", out)
 
+    def test_old_core_in_memory_still_works(self):
+        from unittest import mock
+        with mock.patch.object(core, "clip", None):                   # a process that loaded core before clip existed
+            self.assertEqual(crew._clip(" ab "), "ab"); self.assertEqual(len(crew._clip("z" * 9, 5)), 5)
+
 
 if __name__ == "__main__":
     unittest.main()
