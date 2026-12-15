@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **No AI credits:** every agent is told never to credit an AI or a tool. `devraid credits install` enforces it on a machine:
+  git hooks clean commit messages and refuse credit lines in code, a `gh` wrapper cleans pull request texts, and Claude
+  Code's own attribution is switched off. Update the server and run it once.
 - **Ops:** the Luna and Satela auto-deploys say when they start; Luna's keeps the old container's logs; an @root/@home
   request waits 12 h for approval; `devraid crew watch` removes Claude scratch folders in `/tmp` idle for 24 h and warns
   when `/tmp` is over 80% full. Update the server.

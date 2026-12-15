@@ -1,6 +1,7 @@
 """Shared core of /dev/raid: projects, events, memory, secrets, tmux (local/remote)."""
 import fcntl, json, os, re, shlex, shutil, sqlite3, subprocess, time, uuid
 from pathlib import Path
+from . import credits
 
 # systemd services start with a bare PATH: the agent CLIs live in the user's own bin folders (claude, agy, opencode),
 # and without them the crew silently falls down the model chain to the last link
@@ -1188,13 +1189,13 @@ CLI_FALLBACK = ("If the `raidpoint` MCP tools are not available in your harness,
 
 GIT_PROTOCOL = {
     "commit": ("Git protocol: commit your work as you go, in small logical commits with a clear message, and never end a task "
-               "with uncommitted changes. Only commit what you changed (leave files someone else was editing alone). Do not push."),
+               "with uncommitted changes. Only commit what you changed (leave files someone else was editing alone). Do not push. " + credits.RULE),
     "push": ("Git protocol: commit your work as you go, in small logical commits with a clear message, and never end a task with "
              "uncommitted or unpushed work. Only commit what you changed (leave files someone else was editing alone). After "
              "committing, `git push` the branch you are on (`git push -u origin <branch>` the first time); in an agent/* worktree "
              "push that branch and leave the merge to the human or the orchestrator. Never force-push or rewrite pushed history: "
              "if the push is rejected, `git pull --rebase` and push again, and if it still fails say so clearly instead of "
-             "leaving the work only on this machine."),
+             "leaving the work only on this machine. " + credits.RULE),
 }
 
 def working_rules(git=True, cfg=None):
