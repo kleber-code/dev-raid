@@ -56,6 +56,8 @@ CONFIG_DEFAULT = {
     "terminal": {"font": "Noto Sans Mono 11", "zoom_step": 0.1, "theme": "Catppuccin Mocha",
                  "accent": "Theme default", "cursor": "Block", "cursor_blink": False},
     "window": {"sidebar_width": 190},
+    # timezone: an IANA name ("America/Fortaleza") for every time dev raid shows and for its agents; empty = the machine's
+    "general": {"timezone": ""},
     "tools": {"editor": "nvim", "file_manager": "ranger"},
     "updates": {"auto": True},
     # what every agent is told about git: "push" (commit and push), "commit" (commit only) or "off"; `rules` is your own
@@ -197,6 +199,29 @@ def load_config():
     for k, legacy in _LEGACY_TERMINAL.items():            # migrate old Portuguese values (in memory)
         if term.get(k) in legacy: term[k] = legacy[term[k]]
     return base
+
+def use_timezone(name=None):
+    """every clock of this process and of the agents it opens: [general] timezone (an IANA name), or the machine's own.
+    The machine stays as it is: other people's cron jobs and databases may count on its UTC. Returns the zone in use."""
+    if name is None: name = (load_config().get("general") or {}).get("timezone")
+    name = str(name or "").strip()
+    if not name: return ""
+    from zoneinfo import ZoneInfo
+    try: ZoneInfo(name)
+    except Exception:
+        print(f"warning: unknown timezone {name!r} in config.toml", file=__import__("sys").stderr); return ""
+    os.environ["TZ"] = name; time.tzset(); _TZ["name"] = name
+    return name
+
+_TZ = {"name": ""}
+use_timezone()
+
+def clock_rule():
+    """what an agent is told about its clock ('' when the machine's own is used)"""
+    if not _TZ["name"]: return ""
+    off = time.strftime("%z")
+    return (f"CLOCK: use {_TZ['name']} time (UTC{off[:3]}:{off[3:]}) whenever you say or read a time with Kleber or the team; your `date` "
+            "already shows it. Docker, databases, GitHub and the server's own logs and cron are in UTC: convert before you write.")
 
 AGENT_EXTRA = ("prompt", "role", "by")      # optional preset fields kept on save (prompt: arg|keys, role: standing instructions)
 
@@ -537,6 +562,7 @@ def agent_shell_cmd(cmd, cwd=None):
     is loaded even when the tmux server was started from a desktop launcher with a minimal PATH.
     When the agent exits (or isn't installed), the pane drops into a shell instead of vanishing."""
     sh = '"${SHELL:-/bin/sh}"'
+    if _TZ["name"]: cmd = f"export TZ={shlex.quote(_TZ['name'])}; {cmd}"     # the tmux server may be older than the setting
     if cwd: cmd = f"cd {shlex.quote(str(cwd))} && {cmd}"      # a .bashrc that cd's elsewhere must not move the agent
     return f"{sh} -lic {shlex.quote(cmd)}; exec {sh} -l"
 
@@ -1220,6 +1246,7 @@ def working_rules(git=True, cfg=None):
     if g and git: out.append(g)
     extra = str(a.get("rules") or "").strip()
     if extra: out.append(extra)
+    if clock_rule(): out.append(clock_rule())
     return out
 
 def _git_out(d, *a):

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Timezone:** `[general] timezone = "America/Fortaleza"` in config.toml sets the clock of dev raid, its agents and the
+  root sessions; the machine itself stays as it is. `[crew] quiet` hours follow it. Update the server and the nodes.
 - **Two heavy jobs at a time:** `devraid heavy` runs two builds or test suites together on a machine with 8 cores or more
   (`[crew] heavy_slots` changes it). The second starts only with 8 GB of memory free and CPU to spare. Update the server.
 - **One agent per screen:** in the web app a click on the leader or a worker opens only that one, at a size that fits the
