@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Two heavy jobs at a time:** `devraid heavy` runs two builds or test suites together on a machine with 8 cores or more
+  (`[crew] heavy_slots` changes it). The second starts only with 8 GB of memory free and CPU to spare. Update the server.
 - **One agent per screen:** in the web app a click on the leader or a worker opens only that one, at a size that fits the
   browser, and what you type goes to it. Tabs switch between the agents of the project. On a server every agent now has
   its own tmux window; before, all shared one 80x24 window. Update the server.
