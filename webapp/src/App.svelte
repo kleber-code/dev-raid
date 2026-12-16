@@ -130,6 +130,7 @@
 {#if S.phone}<PhonePanel />{/if}
 {#if S.envs}<EnvPanel />{/if}
 {#if S.heavyOpen}<HeavyPanel />{/if}
+{#if S.newBuild}<button class="new-build" onclick={() => location.reload()}>New version ready. Tap to update</button>{/if}
 
 {#if S.sheet}
   <div class="overlay" role="presentation" onclick={e => e.target === e.currentTarget && (S.sheet = null)}>

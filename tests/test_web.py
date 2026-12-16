@@ -394,6 +394,11 @@ class Web(unittest.TestCase):
         self.assertEqual(info(a, "#{window_width}x#{window_height} #{window-size}"), "120x36 latest")   # given back
         self.assertEqual({x["title"] for x in core.list_panes("alpha")} & {"A", "B", "C"}, {"A", "B", "C"})
 
+    def test_overview_names_the_app_build(self):
+        b = self.j("/api/overview")[1]["build"]
+        self.assertRegex(b, r"^index-[\w-]{8}\.js$"); self.assertTrue((web.UI / b).exists())
+        with mock.patch.object(web, "UI", self.tmp): self.assertEqual(web.web_build(), "")
+
     def test_terminal_says_gone_when_the_pane_closes(self):
         pid = self.shell_pane(); time.sleep(0.3)
         status, s, f, _ = self.ws(f"/api/term?project=alpha&pane={urllib.parse.quote(pid)}")

@@ -1,6 +1,7 @@
 // The app's state and everything that talks to the server: the project list (/api/overview), the open channel's
 // conversation (/api/feed, fetched incrementally with ?since=), its activity (/api/activity), the leader working live
 // (/api/live, its transcript, fetched incrementally by byte offset), chat, interrupt, approvals, uploads.
+import { buildOf, freshStep } from "./fresh.js";
 import { base, get, post } from "./api.js";
 import { MAX_UPLOAD } from "./files.js";
 import { findCard, keyOf, moveLocal, todayStart } from "./kanban.js";
@@ -28,7 +29,9 @@ export const S = $state({
   theme: load("theme", "dark"),
   seen: load("seen", {}),
   offline: false,
+  newBuild: false,                  // the server has a newer app than this page
   draft: "",
+  attaching: false,                 // files, a send or a dictation under way in the composer: no automatic reload
   pending: [],                      // messages on their way (shown dimmed until the server answers)
   focusComposer: 0,                 // bumped to ask the composer for focus
   tab: load("tab", "live"),         // a project channel: live (the leader working) | channel (the relayed conversation)
@@ -86,10 +89,18 @@ function showResult(text, title) {
 // ---------------------------------------------------------------- loading
 let feedToken = 0;
 
+function checkBuild(server) {
+  const tried = sessionStorage.getItem("raid.build");
+  const busy = !!(S.draft.trim() || S.term || S.envs || S.review || S.attaching);
+  const step = freshStep({ mine: buildOf(import.meta.url), server, hidden: document.visibilityState !== "visible", busy, tried });
+  S.newBuild = !!step;
+  if (step === "reload") { sessionStorage.setItem("raid.build", server); location.reload(); }
+}
+
 export async function refreshOverview() {
   try {
     const o = await get("overview");
-    S.projects = o.projects || []; S.luna = o.luna || null; S.supers = o.supers || []; S.requests = o.requests || []; S.superRequests = o.super_requests || []; S.privileges = o.privileges || []; S.trust = o.trust || []; S.heavy = o.heavy || null;
+    S.projects = o.projects || []; S.luna = o.luna || null; S.supers = o.supers || []; S.requests = o.requests || []; S.superRequests = o.super_requests || []; S.privileges = o.privileges || []; S.trust = o.trust || []; S.heavy = o.heavy || null; checkBuild(o.build);
     S.offline = false;
     if (!S.loaded) {                                  // first load: nothing is "unread" yet, and a gone channel resets
       S.loaded = true;

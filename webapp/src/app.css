@@ -134,6 +134,9 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 var(--space-1); border
 .top h1 { margin: 0; font-size: var(--font-size-xl); font-weight: var(--font-weight-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-full { margin-left: var(--space-2); font-size: var(--font-size-sm); font-weight: var(--font-weight-regular); color: var(--color-text-muted); }
 .top-sub { margin: 0; font-size: var(--font-size-sm); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.new-build { position: fixed; top: max(var(--space-2), env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: var(--z-toast);
+  min-height: var(--space-touch); padding: var(--space-2) var(--space-5); border: 0; border-radius: var(--radius-lg); background: var(--color-primary);
+  color: var(--color-on-primary); font-weight: var(--font-weight-bold); box-shadow: var(--shadow-lg); white-space: nowrap; }
 .offline { padding: 2px var(--space-2); border-radius: var(--radius-pill); background: var(--color-danger); color: var(--color-on-danger);
   font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); }
 .dot-badge { position: absolute; top: var(--space-2); right: var(--space-2); width: 10px; height: 10px; border-radius: 50%;

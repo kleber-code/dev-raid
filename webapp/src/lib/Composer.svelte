@@ -46,6 +46,7 @@
     ta.style.height = Math.min(ta.scrollHeight, 220) + "px";
   }
   $effect(() => { S.draft; queueMicrotask(grow); });
+  $effect(() => { S.attaching = atts.length > 0 || sending || listening; });
   $effect(() => {
     if (!S.focusComposer || !ta) return;
     untrack(() => { ta.focus(); ta.setSelectionRange(S.draft.length, S.draft.length); });
