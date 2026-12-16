@@ -30,15 +30,20 @@ class Eta(unittest.TestCase):
         self.assertIn("half finish within 6 min, 8 of 10 within 9 min", crew.leader_prompt("p"))
         self.res = {}; eta._CACHE.clear(); self.assertIn("ETA:", eta.rule("p")); self.assertNotIn("Real times", eta.rule("p"))
 
-    def relay(self, text):
-        posts = [{"from": crew.LEADER, "kind": "msg", "text": text}]
-        with mock.patch.object(core, "team_read", lambda p, **k: posts if p == "p" else []), mock.patch.object(core, "team_post") as post, \
-             mock.patch.object(crew, "_state", return_value={"turn": {"since": time.time() - 60, "askers": []}}), mock.patch.object(crew, "_save_state"):
+    def relay(self, text, to="human", askers=(), frm=crew.LEADER, where="p"):
+        posts = [{"from": frm, "kind": "msg", "text": text, "to": to}]
+        with mock.patch.object(core, "team_read", lambda p, **k: posts if p == where else []), mock.patch.object(core, "team_post") as post, \
+             mock.patch.object(crew, "_state", return_value={"turn": {"since": time.time() - 60, "askers": list(askers)}}), mock.patch.object(crew, "_save_state"):
             crew.relay_reply("p", "The work is done."); return post.called
 
     def test_an_eta_is_not_the_answer(self):
         self.assertTrue(self.relay("[p] ETA: around 03:10, the new menu"))
         self.assertFalse(self.relay("[p] DONE: the new menu is live"))
+
+    def test_a_note_to_luna_is_not_klebers_answer(self):
+        self.assertTrue(self.relay("RESULT done", "luna", ["human"], "@p", crew.GENERAL))
+        self.assertFalse(self.relay("RESULT done", "luna", ["luna"], "@p", crew.GENERAL))
+        self.assertFalse(self.relay("[p] DONE: it is live", "human", ["human"]))
 
 
 if __name__ == "__main__": unittest.main()

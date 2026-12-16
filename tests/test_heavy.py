@@ -38,13 +38,19 @@ class Heavy(unittest.TestCase):
         a.close()
         with mock.patch.object(heavy, "has_room", lambda: (False, "x")): self.assertTrue(self.take())     # the first always may
 
+    def test_a_third_only_with_extra_room(self):
+        self.conf["crew"]["heavy_slots"] = 4; self.take(); self.take()
+        with mock.patch.object(heavy, "has_extra", lambda js: (False, "70% of the CPU is in use")), self.assertRaises(Waited): self.take()
+        self.assertIn("70%", self.said[0])
+        with mock.patch.object(heavy, "has_extra", lambda js: (True, "")): self.assertIn("h.3.lock", self.take().name)
+
     def test_one_slot(self):
         self.conf["crew"]["heavy_slots"] = 1; self.take()
         with self.assertRaises(Waited): self.take()
 
     def test_slots_default(self):
         self.conf = {}
-        for cores, n in ((4, 1), (8, 2), (None, 1)):
+        for cores, n in ((4, 1), (8, 4), (None, 1)):
             with mock.patch.object(heavy.os, "cpu_count", return_value=cores): self.assertEqual(heavy.slots(), n)
 
 
@@ -68,6 +74,20 @@ class Queue(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             lock = str(Path(t) / "h.lock"); f = heavy._try(lock); self.addCleanup(f.close)
             self.assertEqual([j["pid"] for j in heavy.jobs(lock=lock) if j["running"]], [_os.getpid()])
+
+
+class Use(unittest.TestCase):
+    def test_cpu_use_counts_stolen_time_and_needs_five_seconds(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(heavy, "_CPU", []):
+            def at(now, *v): (Path(t) / "stat").write_text("cpu " + " ".join(map(str, v)) + " 0 0\n"); return heavy.cpu_use(t, now)
+            self.assertIsNone(at(100, 0, 0, 0, 0, 0, 0, 0, 0)); self.assertIsNone(at(102, 10, 0, 0, 10, 0, 0, 0, 0))
+            self.assertEqual(at(106, 30, 0, 10, 50, 0, 0, 0, 10), 50)
+
+    def test_extra(self):
+        old, new = [{"running": True, "since": 0}], [{"running": True, "since": heavy.time.time()}]
+        for cpu, mem, js, want in ((40, 30, old, True), (60, 30, old, False), (40, 75, old, False), (None, 30, old, False), (40, 30, new, False)):
+            with mock.patch.object(heavy, "cpu_use", lambda: cpu), mock.patch.object(heavy, "mem_use", lambda: mem), \
+                 mock.patch.object(heavy, "has_room", lambda: (True, "")): self.assertEqual(heavy.has_extra(js)[0], want, (cpu, mem))
 
 
 class Room(unittest.TestCase):

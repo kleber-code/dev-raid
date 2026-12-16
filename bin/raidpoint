@@ -13,7 +13,7 @@
   devraid mem add|search|recent|reindex|backfill ...
   devraid web [--port N] [--no-auth] | service install   the web panel / PWA for the phone (Satela Google login; see raidpoint/web.py)
   devraid phone pair [--name X] | list | revoke <id>   the Android launcher's access (docs/phone-api.md)
-  devraid heavy -- <cmd>        run a heavy build/test (gradle, next build, docker build, full suites) in the machine's queue (2 at a time with 8+ cores), nice, memory-capped
+  devraid heavy -- <cmd>        run a heavy build/test (gradle, next build, docker build, full suites) in the machine's queue (up to 4 at a time with 8+ cores and room), nice, memory-capped
   devraid credits install|uninstall|status   keep AI credits out of commits, PRs and code on this machine
  devraid nvim                  the Neovim client: channels on the left, chat, Space opens a project straight into its agent
  devraid view overview|feed|say|live|kanban   JSON for front-ends

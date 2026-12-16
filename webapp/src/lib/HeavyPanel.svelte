@@ -26,9 +26,10 @@
       <button class="icon-btn" aria-label="Close" onclick={close}><Icon name="x" /></button></header>
     <div class="phone-body">
       {#if h}
-        <p class="phone-help">Builds and full tests. At most {h.slots} at the same time, to protect the sites.</p>
-        {#if h.note}<p class="phone-note" role="status">Only one now: {h.note}.</p>{/if}
-        <h3 class="phone-title">Running ({h.running.length} of {h.slots})</h3>
+        <p class="phone-help">Builds and full tests. {#if h.slots > 2}Up to {h.slots} together while the server is under {h.max_use}% in use, to protect the sites.{:else}At most {h.slots} together, to protect the sites.{/if}</p>
+        {#if h.cpu != null && h.mem != null}<p class="phone-help">In use now: CPU {h.cpu}%, memory {h.mem}%.</p>{/if}
+        {#if h.note}<p class="phone-note" role="status">No more jobs now: {h.note}.</p>{/if}
+        <h3 class="phone-title">Running ({h.running.length})</h3>
         <ul class="phone-list">{#each h.running as j (j.pid)}{@render row(j, 0)}{:else}<li class="phone-note">Nothing running.</li>{/each}</ul>
         <h3 class="phone-title">Queue ({h.waiting.length})</h3>
         <ul class="phone-list">{#each h.waiting as j, i (j.pid)}{@render row(j, i + 1)}{:else}<li class="phone-note">Nobody is waiting.</li>{/each}</ul>
