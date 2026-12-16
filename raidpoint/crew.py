@@ -19,7 +19,7 @@ Override them in config.toml [crew] (leader / worker / thinker = ["provider:mode
 agents without permission prompts. Locks live in data/locks.json; the roster in data/crew.json. Stdlib only."""
 import contextlib, difflib, json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-from . import core, credits
+from . import core, credits, eta
 
 DEFAULT_CHAINS = {
     "leader": ["claude:opus", "agy:gemini-pro-orchestrator-argon", "agy:gemini-4-hydrogen-high", "opencode:opencode/deepseek-v4.1-flash-free"],
@@ -245,7 +245,7 @@ def leader_prompt(project, handover=""):
             "(refactor, a common pattern for the screens, a better or safer API, tests), add it to the board, do it on a branch "
             "and open a PR. SHIP IT YOURSELF (Kleber's rule, he tests right after a release): when a piece of work is done and its tests pass, merge it and deploy it to production with the project's own deploy rule (tag, release, push); right after the deploy post to Kleber (to='human') a message that starts with `[alias] DEPLOYED:` — what changed in one plain line and the links to test it; follow the deploy until it is live and if it fails, or the smoke test breaks, roll back at once and say so. Keep "
             f"{handover_file(project)} up to date after each finished piece of work (max 40 lines: Goal / State / Open / Next): "
-            "your context is restarted from it every day. " + CHANNEL_STYLE)
+            "your context is restarted from it every day. " + CHANNEL_STYLE + " " + eta.rule(project))
     return base + (f"\n\nHANDOVER: {handover}" if handover else "\n\nStart by reading the task board and the channel, then wait for instructions or continue the open work.")
 
 def _worker_budget(): return int(cfg().get("worker_max_min") or 45)
@@ -312,7 +312,7 @@ def ensure_leader(project, handover="", messages=None):
     prompt = leader_prompt(project, handover) if not resume else (
         f"(You are the leader of '{project}', woken up again. Keep {handover_file(project)} current. SHIP IT rule: when work "
         f"is done and tests pass, merge and deploy it yourself, then post '[alias] DEPLOYED: <what changed> + links to test' "
-        f"to Kleber; roll back if it breaks; if your project cannot deploy itself (needs root), ask @raid. {credits.RULE} {UNTRUSTED_RULE} {HEAVY_RULE} {CHANNEL_STYLE} {core.clock_rule()})" + (f" HANDOVER: {handover}" if handover else ""))
+        f"to Kleber; roll back if it breaks; if your project cannot deploy itself (needs root), ask @raid. {credits.RULE} {UNTRUSTED_RULE} {HEAVY_RULE} {CHANNEL_STYLE} {eta.rule(project)} {core.clock_rule()})" + (f" HANDOVER: {handover}" if handover else ""))
     if messages: prompt += "\n\n" + _messages(messages, project)
     pid, _ = _spawn(project, LEADER, link, prompt, worktree=False, resume=resume)
     if blank and blank != pid: core.run_tmux(project, "kill-pane", "-t", blank)    # only the leader stays
@@ -369,7 +369,8 @@ def spawn_worker(project, task, name="", by="human", kind="work", review_of="", 
                        **({"group": group, "variant": variant} if group else {}),
                        **({"notify_to": notify_to} if notify_to else {})})
     core.team_post(project, "crew", "all", f"{by} started worker {nm} on {link}: {task[:120]}", kind="crew")
-    return {"name": nm, "pane": pid, "dir": d, "model": link}
+    u = eta.usual(project)
+    return {"name": nm, "pane": pid, "dir": d, "model": link, **({"usual_time": eta.words(u)} if u else {})}
 
 # ---------------------------------------------------------------- worker results (Hermes child_run result shape)
 def results(project):
@@ -673,7 +674,7 @@ def relay_reply(project, text, source=""):
     _auto("on_leader_turn", project, text, turn)                    # memory review every N turns, finish check on DONE
     quiet = bool(_auto("is_no_update", text))                       # HEARTBEAT_OK / ACK: logged here, not on #main
     since = turn.get("since", 0)
-    spoke = any(m["from"] == LEADER and m.get("kind") != "reply" for m in core.team_read(project, since=since, limit=50))
+    spoke = any(m["from"] == LEADER and m.get("kind") != "reply" and not eta.NOTE.match(m.get("text") or "") for m in core.team_read(project, since=since, limit=50))
     spoke = spoke or any(m["from"] == f"@{alias_of(project)}" and m.get("kind") != "reply"      # it already wrote to Luna
                          for m in core.team_read(GENERAL, since=since, limit=50))
     if spoke:
@@ -1301,7 +1302,7 @@ def activity(project):
         m = members.get(x["title"]); busy = "working" if x["idle_s"] < 4 else "idle"
         if m and m.get("role") == "worker":
             out["workers"].append({"name": x["title"], "state": busy, "model": m.get("link", ""), "task": m.get("task", ""),
-                                   "pane": x["id"], "since": m.get("since")})
+                                   "pane": x["id"], "since": m.get("since"), "usual": eta.usual(project)})
         else:
             out["terminals"].append({"name": x["title"], "state": busy, "cmd": x["cmd"], "pane": x["id"]})
     return out

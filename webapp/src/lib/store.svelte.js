@@ -17,6 +17,8 @@ export const S = $state({
   activity: null,
   term: null,                       // {project, pane, name} of the open live terminal
   palette: false,
+  heavy: null,                      // {slots, running, waiting, note}: the machine's heavy jobs
+  heavyOpen: false,
   envs: null,                       // project of the open "Secrets and envs" panel
   phone: false,                     // the "Connect a phone" panel
   view: "chat",                     // phone drill-down: list | chat | activity
@@ -87,7 +89,7 @@ let feedToken = 0;
 export async function refreshOverview() {
   try {
     const o = await get("overview");
-    S.projects = o.projects || []; S.luna = o.luna || null; S.supers = o.supers || []; S.requests = o.requests || []; S.superRequests = o.super_requests || []; S.privileges = o.privileges || []; S.trust = o.trust || [];
+    S.projects = o.projects || []; S.luna = o.luna || null; S.supers = o.supers || []; S.requests = o.requests || []; S.superRequests = o.super_requests || []; S.privileges = o.privileges || []; S.trust = o.trust || []; S.heavy = o.heavy || null;
     S.offline = false;
     if (!S.loaded) {                                  // first load: nothing is "unread" yet, and a gone channel resets
       S.loaded = true;
@@ -350,6 +352,7 @@ export function upload(file, channel, onProgress = () => {}) {
   return { done, abort: () => x.abort() };
 }
 
+export function openHeavy() { S.heavyOpen = true; S.palette = false; S.drawer = false; }
 export function openEnvs(project) { S.envs = project; S.palette = false; }
 export function openPhone() { S.phone = true; S.palette = false; }
 

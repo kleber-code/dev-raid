@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Heavy jobs in the sidebar:** what runs and who waits, in order. The queue is fair now: projects take turns, and inside
+  a project the oldest goes first (before, any waiting job could win). Update the server and the nodes.
+- **ETA:** each worker shows its time and what finished workers of the project really took, and "late" after that. Leaders
+  say first when something will be ready. Update the server.
 - **Timezone:** `[general] timezone = "America/Fortaleza"` in config.toml sets the clock of dev raid, its agents and the
   root sessions; the machine itself stays as it is. `[crew] quiet` hours follow it. Update the server and the nodes.
 - **Two heavy jobs at a time:** `devraid heavy` runs two builds or test suites together on a machine with 8 cores or more

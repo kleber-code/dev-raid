@@ -1,6 +1,7 @@
 <script>
   // The left list: #main (Luna), every project's channel (leader state, workers, open tasks, unread), #deploy.
-  import { S, GENERAL, DEPLOY, select, unread, setTheme, statusOf, STATUS_TEXT, openPrs, openKanban, openPhone } from "./store.svelte.js";
+  import { S, GENERAL, DEPLOY, select, unread, setTheme, statusOf, STATUS_TEXT, openPrs, openKanban, openPhone, openHeavy } from "./store.svelte.js";
+  import { heavyLine } from "./eta.js";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
 
@@ -58,6 +59,11 @@
   <button class="chan" class:sel={S.page === "chat" && S.channel === DEPLOY} onclick={() => select(DEPLOY)}>
     <span class="chan-ico"><span class="dot deploy"></span></span>
     <span class="chan-main"><span class="chan-name">#deploy</span><span class="chan-sub">every deploy of every app</span></span>
+  </button>
+  <button class="chan" aria-haspopup="dialog" onclick={openHeavy}>
+    <span class="chan-ico"><Icon name="bolt" size={18} /></span>
+    <span class="chan-main"><span class="chan-name">Heavy jobs</span><span class="chan-sub">{heavyLine(S.heavy)}</span></span>
+    {#if S.heavy?.waiting.length}<span class="pill" title="waiting in the queue">{S.heavy.waiting.length}</span>{/if}
   </button>
   <button class="chan" aria-haspopup="dialog" onclick={openPhone}>
     <span class="chan-ico"><Icon name="phone" size={18} /></span>
