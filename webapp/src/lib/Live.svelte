@@ -5,6 +5,7 @@
   import { tick } from "svelte";
   import { S, label, projectOf, statusOf, interrupt } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
+  import Rich from "./Rich.svelte";
   import { slot } from "./palette.js";
   import ConfirmButton from "./ConfirmButton.svelte";
 
@@ -33,20 +34,6 @@
   const st = $derived(statusOf(p));
   const working = $derived(S.live.state === "working" || st === "working");
 
-  // markdown-ish: ``` fences -> code blocks; `code` and **bold** inline; the rest as text (pre-wrap keeps lists)
-  function blocks(text) {
-    const out = [], parts = String(text).split(/^```[^\n]*\n?/m);
-    parts.forEach((t, i) => {
-      if (i % 2) out.push({ code: t.replace(/\n$/, "") });
-      else if (t.trim()) out.push({ spans: inline(t.replace(/^\n+|\n+$/g, "")) });
-    });
-    return out;
-  }
-  function inline(t) {
-    return t.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).filter(Boolean).map(s =>
-      s.startsWith("`") && s.endsWith("`") && s.length > 2 ? { code: s.slice(1, -1) }
-        : s.startsWith("**") && s.endsWith("**") && s.length > 4 ? { b: s.slice(2, -2) } : { t: s });
-  }
   const diffClass = l => l.startsWith("+++") || l.startsWith("---") ? "dh" : l.startsWith("@@") ? "da" : l.startsWith("+") ? "dp" : l.startsWith("-") ? "dm" : "";
   const isOpen = (id, bad) => open[id] ?? !!bad;            // errors start open
   const toggle = (id, bad) => (open[id] = !isOpen(id, bad));
@@ -86,10 +73,7 @@
         <div class="lv-msg c-{slot(label(S.channel))}" class:head={r.head}>
           {#if r.head}<div class="lv-head"><span class="who">@{label(S.channel)}</span><time>{hm(e.ts)}</time></div>{/if}
           <div class="lv-body">
-            {#each blocks(e.text) as b}
-              {#if b.code !== undefined}<pre class="lv-code">{b.code}</pre>
-              {:else}<p class="lv-p">{#each b.spans as s}{#if s.code !== undefined}<code>{s.code}</code>{:else if s.b}<strong>{s.b}</strong>{:else}{s.t}{/if}{/each}</p>{/if}
-            {/each}
+            <Rich text={e.text} />
           </div>
         </div>
       {:else if e.kind === "question"}

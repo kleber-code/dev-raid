@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Tables in the chat:** tables, titles, bold and code that agents write are drawn as such in the channel and the live view;
+  wide tables scroll sideways on a phone. Update the server.
 - **The page knows when it is old:** after a deploy an open page shows "New version ready. Tap to update", and one in the
   background with nothing typed reloads by itself. Update the server.
 - **Mail search is fast again:** the Google login is kept in memory for 5 minutes (it ran once per mail, ~2 s each), and

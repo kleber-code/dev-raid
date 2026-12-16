@@ -1,10 +1,12 @@
 <script>
   // The conversation as cards: your messages, leader replies, worker results, tasks, deploys, Luna's answers, and the
   // crew's system lines (dimmed). How a message reads (report, worker result, reaction, folded, question) is c.display,
-  // parsed by crew.parse_message. Every text is inserted as text (links are made only from http(s) URLs).
+  // parsed by crew.parse_message. Texts are drawn by Rich.svelte (tables, code, bold, links), always as text.
   import { tick } from "svelte";
   import { S, isProject, label, projectOf, select, openDiff, openCompare } from "./store.svelte.js";
-  import { parts, recipients } from "./mentions.js";
+  import { recipients } from "./mentions.js";
+  import { clipText } from "./markup.js";
+  import Rich from "./Rich.svelte";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
   import { expand, toolIcon } from "./supers.js";
@@ -81,7 +83,7 @@
     : S.channel === "_deploy" ? "Deploys of every app show up here." : `Write to @${label(S.channel)} below: a plain message wakes the leader.`);
 </script>
 
-{#snippet linked(text)}{#each parts(text) as p}{#if p.url}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.t}</a>{:else if p.all}<mark class="at-all">{p.t}</mark>{:else if p.mention}<mark class="mention">{p.t}</mark>{:else}{p.t}{/if}{/each}{/snippet}
+{#snippet linked(text)}<Rich {text} />{/snippet}
 
 <!-- a line mirrored to #main: the project it was said in; a click opens that channel -->
 {#snippet via(c)}
@@ -95,7 +97,7 @@
   <button class="link-btn" aria-expanded={open} onclick={() => (expanded[c.id] = !open)}>{open ? "show less" : "show more"}</button>
 {/snippet}
 
-{#snippet clip(text, open)}{@render linked(open || text.length <= CLAMP ? text : text.slice(0, CLAMP) + "…")}{/snippet}
+{#snippet clip(text, open)}{@render linked(open ? text : clipText(text, CLAMP))}{/snippet}
 
 {#snippet ask(text)}<div class="ask"><span class="ask-label">Question for you</span><span>{@render linked(text)}</span></div>{/snippet}
 
