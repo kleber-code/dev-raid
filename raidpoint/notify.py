@@ -304,7 +304,7 @@ def check_load(now=None):
     if _tick["hot"] >= 2 and now - st.get("last_incident", 0) > INCIDENT_COOLDOWN:
         st["last_incident"] = now; _save(st)
         return emit("incident", "urgent", "", "The server is overloaded",
-                    f"{why}. Heavy jobs should wait (devraid heavy runs one at a time).")
+                    f"{why}. Heavy jobs should wait (devraid heavy queues them).")
     return None
 
 

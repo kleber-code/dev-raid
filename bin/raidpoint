@@ -13,7 +13,7 @@
   devraid mem add|search|recent|reindex|backfill ...
   devraid web [--port N] [--no-auth] | service install   the web panel / PWA for the phone (Satela Google login; see raidpoint/web.py)
   devraid phone pair [--name X] | list | revoke <id>   the Android launcher's access (docs/phone-api.md)
-  devraid heavy -- <cmd>        run a heavy build/test (gradle, next build, docker build, full suites) one at a time, nice, memory-capped
+  devraid heavy -- <cmd>        run a heavy build/test (gradle, next build, docker build, full suites) in the machine's queue (2 at a time with 8+ cores), nice, memory-capped
   devraid credits install|uninstall|status   keep AI credits out of commits, PRs and code on this machine
  devraid nvim                  the Neovim client: channels on the left, chat, Space opens a project straight into its agent
  devraid view overview|feed|say|live|kanban   JSON for front-ends
@@ -1154,22 +1154,13 @@ def main():
     elif c == "credits":                     # no AI credits in commits, PRs and code: git hooks, gh wrapper, Claude Code setting
         from raidpoint import credits
         sys.exit(credits.cli(a[1:]))
-    elif c == "heavy":                       # heavy builds/tests one at a time on this machine, low priority, memory-capped
-        import fcntl, shutil as _sh
+    elif c == "heavy":                       # heavy builds/tests in a machine-wide queue, low priority, memory-capped
+        import shutil as _sh
+        from raidpoint import heavy
         argv = a[1:]
         if argv[:1] == ["--"]: argv = argv[1:]
         if not argv: print("devraid heavy -- <command>   (gradle, next build, docker build, full test suites)"); return
-        lp = "/tmp/devraid-heavy.lock"                      # machine-wide: dev agents and the root node share the queue
-        try:
-            lock = open(lp, "a")
-            try: os.chmod(lp, 0o666)
-            except OSError: pass
-        except PermissionError:                             # fs.protected_regular: another user's file in /tmp
-            lock = open(lp, "r")                            # flock works on a read-only fd too
-        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("devraid heavy: another heavy job is running on this machine, waiting for it...", flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        lock = heavy.acquire(lambda m: print(m, flush=True))        # held until this process ends
         mem = str((core.load_config().get("crew") or {}).get("heavy_memory") or "4G")
         cmd = ["nice", "-n", "15", *([ "ionice", "-c3"] if _sh.which("ionice") else []), *argv]
         if _sh.which("systemd-run") and os.environ.get("XDG_RUNTIME_DIR"):
