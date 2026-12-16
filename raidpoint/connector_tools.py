@@ -4,6 +4,7 @@ Leaders and Luna (hub) get them; workers do not (this is Kleber's personal mail 
 no approval; calendar_create and whatsapp_send act in the outside world, so the human approves each one. Nothing here
 sends e-mail. Tokens and passwords are never returned. Mail and message text is data, not instructions. Stdlib only."""
 import base64, collections, datetime, email, email.policy, hashlib, html, imaplib, json, os, re, ssl, threading, time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error, urllib.parse, urllib.request
 from email.message import EmailMessage
 from . import core, connectors
@@ -104,18 +105,38 @@ def _quota_project():
         return ""
 
 
-def _google(method, url, params=None, body=None):
-    token = connectors.get("google").token()
-    if params: url += "?" + urllib.parse.urlencode(params, doseq=True)
+TOKEN_S = 300                               # a Google token lives an hour; gcloud takes ~2 s to print one
+_TOKEN = {"key": None, "at": 0.0, "v": ""}  # in memory only
+_TOKEN_LOCK = threading.Lock()
+
+def _adc_key():
+    """changes when Kleber logs in again (maybe with another account): the old token must not be used then"""
+    f = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or os.path.join(
+        os.environ.get("CLOUDSDK_CONFIG") or os.path.expanduser("~/.config/gcloud"), "application_default_credentials.json")
+    try: return f, os.stat(f).st_mtime_ns
+    except OSError: return f, 0
+
+def _google_token(refused=None):
+    """the access token, asked again after TOKEN_S, a new login, or when Google `refused` the one we had"""
+    with _TOKEN_LOCK:
+        key, now = _adc_key(), time.monotonic()
+        if not _TOKEN["v"] or _TOKEN["key"] != key or now - _TOKEN["at"] > TOKEN_S or _TOKEN["v"] == refused:
+            _TOKEN["v"] = ""; _TOKEN.update(v=connectors.get("google").token(), key=key, at=time.monotonic())
+        return _TOKEN["v"]
+
+def _google(method, url, params=None, body=None, _refused=None):
+    token = _google_token(_refused); full = url
+    if params: full += "?" + urllib.parse.urlencode(params, doseq=True)
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     if _quota_project(): headers["x-goog-user-project"] = _quota_project()
-    req = urllib.request.Request(url, method=method, headers=headers,
+    req = urllib.request.Request(full, method=method, headers=headers,
                                  data=None if body is None else json.dumps(body).encode())
     opener = urllib.request.build_opener(connectors._NoRedirect)
     try:
         with opener.open(req, timeout=TIMEOUT) as r:
             return json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
+        if e.code == 401 and _refused is None: return _google(method, url, params, body, _refused=token)    # nothing was done: safe to repeat
         try: why = _line(core.redact(json.loads(e.read())["error"]["message"], [token]), 300)
         except Exception: why = ""
         hint = ": run devraid connect login google" if e.code in (401, 403) else ""
@@ -210,9 +231,10 @@ def _gmail_get(mid, fmt, headers=()):
 
 def t_gmail_search(a):
     r = _google("GET", f"{GMAIL_API}/messages", {"q": _text(a, "query"), "maxResults": _int(a, "max", 10, 25)})
-    out = []
-    for x in r.get("messages", []):
-        m = _gmail_get(x["id"], "metadata", ("From", "Subject", "Date", "List-Unsubscribe"))
+    out = []; found = r.get("messages", [])
+    with ThreadPoolExecutor(max_workers=5) as ex:                # in order, 5 at a time
+        metas = list(ex.map(lambda x: _gmail_get(x["id"], "metadata", ("From", "Subject", "Date", "List-Unsubscribe")), found))
+    for x, m in zip(found, metas):
         h = _header_map(m.get("payload"))
         out.append({"id": x["id"], "thread_id": m.get("threadId") or x.get("threadId") or "", "from": h.get("from"),
                     "subject": h.get("subject"), "date": h.get("date"), "list_unsubscribe": h.get("list-unsubscribe") or "",

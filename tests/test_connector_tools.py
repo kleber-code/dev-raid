@@ -38,7 +38,11 @@ class Google(Base):
     def setUp(self):
         super().setUp()
         self.requests, self.answers = [], []
-        patch(self, connectors.Google, "token", lambda s: TOKEN)
+        self.logins = []
+        patch(self, connectors.Google, "token", lambda s: self.logins.append(1) or TOKEN)
+        patch(self, ct, "_TOKEN", {"key": None, "at": 0.0, "v": ""})
+        pool = ct.ThreadPoolExecutor
+        patch(self, ct, "ThreadPoolExecutor", lambda max_workers: pool(max_workers=1))      # the answers come in order
         case = self
 
         class Opener:
@@ -113,9 +117,18 @@ class Google(Base):
         self.assertEqual(self.requests, [])
 
     def test_errors_say_how_to_log_in_and_hide_the_token(self):
-        self.answers = [401]
-        e = call("calendar_list")["error"]
+        self.answers = [401, 401]                                    # refused, a new token, refused again: only then an error
+        e = call("calendar_list")["error"]; self.assertEqual((len(self.requests), len(self.logins)), (2, 2))
         self.assertIn("devraid connect login google", e); self.assertNotIn(TOKEN, e)
+
+    def test_one_login_serves_many_requests(self):
+        self.answers = [{"messages": [{"id": "1"}, {"id": "2"}]}, {"snippet": "a"}, {"snippet": "b"}, 401, {"items": []}]
+        self.assertEqual([m["snippet"] for m in call("gmail_search", {"query": "x"})["messages"]], ["a", "b"])
+        self.assertEqual(len(self.logins), 1)
+        self.assertEqual(call("calendar_list")["events"], []); self.assertEqual(len(self.logins), 2)       # refused: asked again
+        with mock.patch.object(ct, "_adc_key", lambda: "another login"): ct._google_token()
+        self.assertEqual(len(self.logins), 3)
+        ct._TOKEN["at"] -= ct.TOKEN_S + 1; ct._TOKEN["key"] = ct._adc_key(); ct._google_token(); self.assertEqual(len(self.logins), 4)
 
 
 class FakeImap:
