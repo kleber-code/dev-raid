@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Mail search is fast again:** the Google login is kept in memory for 5 minutes (it ran once per mail, ~2 s each), and
+  the mails of a search are read 5 at a time. Luna's refresh timed out every 30 minutes because of it. Update the server.
+- **More heavy jobs when the server is free:** a third and a fourth job start, one by one, while less than 60% of the CPU
+  and of the memory is in use. The panel shows the use and why the next one waits. Update the server and the nodes.
+- **Lost answers:** when Kleber asked and the leader also wrote to Luna or another leader, its answer to him was not
+  posted. Only what he was told counts now. Update the server.
 - **Heavy jobs in the sidebar:** what runs and who waits, in order. The queue is fair now: projects take turns, and inside
   a project the oldest goes first (before, any waiting job could win). Update the server and the nodes.
 - **ETA:** each worker shows its time and what finished workers of the project really took, and "late" after that. Leaders
