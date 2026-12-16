@@ -540,13 +540,26 @@ def agent_shell_cmd(cmd, cwd=None):
     if cwd: cmd = f"cd {shlex.quote(str(cwd))} && {cmd}"      # a .bashrc that cd's elsewhere must not move the agent
     return f"{sh} -lic {shlex.quote(cmd)}; exec {sh} -l"
 
+AGENT_COLS, AGENT_ROWS = 120, 36           # an agent's own window when nobody looks at it (tmux's 80x24 is too small)
+
+def own_windows(project):
+    """does every agent of this project get its own tmux window? On a server nobody sees the tiles: sharing one 80x24
+    window left each agent a few lines, and the web showed all of them at once. On a PC the app tiles the panes."""
+    return headless() and not load_projects().get(project, {}).get("host")
+
+def size_window(project, target, cols=AGENT_COLS, rows=AGENT_ROWS, pin=False):
+    """resize a window; pin=False gives the size back to tmux (a PC that attaches later gets its own size)"""
+    run_tmux(project, "resize-window", "-t", target, "-x", str(cols), "-y", str(rows))
+    if not pin: run_tmux(project, "set-option", "-w", "-u", "-t", target, "window-size")
+
 def spawn_pane(project, title, cmd="", worktree=False, layout="tiled", cwd=None, env=None):
     """open a pane; returns (pane_id, folder, error). If a worktree was requested and it fails, it does NOT open (never run without isolation)"""
     d = cwd or pdir(project)
     if worktree and not cwd:
         d, err = make_worktree(project, title)
         if err: return None, None, f"worktree: {err}"
-    a = ["split-window", "-t", tgt(project), "-P", "-F", "#{pane_id}"] + (["-c", d] if d else [])
+    own = own_windows(project)
+    a = (["new-window", "-d", "-n", title] if own else ["split-window"]) + ["-t", tgt(project), "-P", "-F", "#{pane_id}"] + (["-c", d] if d else [])
     for k, v in (env or {}).items(): a += ["-e", f"{k}={v}"]           # per-pane environment (tmux >= 3.0)
     if cmd:
         if not load_projects().get(project, {}).get("host"): pretrust(d, cmd)
@@ -555,7 +568,8 @@ def spawn_pane(project, title, cmd="", worktree=False, layout="tiled", cwd=None,
     pid = r.stdout.strip()
     if not pid: return None, d, (r.stderr or "tmux did not create the pane").strip()[-200:]
     run_tmux(project, "select-pane", "-t", pid, "-T", title)
-    run_tmux(project, "select-layout", "-t", tgt(project), layout)
+    if own: size_window(project, pid)
+    else: run_tmux(project, "select-layout", "-t", tgt(project), layout)
     return pid, d, None
 
 # ---------------------------------------------------------------- running without the app (servers)

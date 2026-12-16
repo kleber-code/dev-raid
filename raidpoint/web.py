@@ -448,13 +448,16 @@ class Redactor:
 
 class TermStream:
     """one browser tab's live view of a pane: a private tmux session grouped with the project's (so the tab picks its
-    own window without moving the PC's view), attached with ignore-size from a pty whose size follows the window (the
-    agent is never resized by the browser). Bytes out, bytes in, no process per key."""
+    own window without moving the PC's view), attached with ignore-size from a pty whose size follows the window.
+    On a server the pane is alone in its window (moved out of a shared one if needed) and the window takes the size the
+    browser asks for; on a PC the agent is never resized. Bytes out, bytes in, no process per key."""
+    _viewers = {}; _vlock = threading.Lock()                             # (project, window) -> open browser tabs
     def __init__(self, project, pid):
         self.p, self.pid = project, pid
         self.conf = core.load_projects().get(project, {})
         self.view = f"{core.WEB_VIEW_PREFIX}{os.getpid()}-{threading.get_ident()}-{int(time.time() * 1000) % 10**8}"
-        self.master = None; self.proc = None; self.size = (0, 0); self.armed = False
+        self.master = None; self.proc = None; self.size = (0, 0); self.armed = False; self.wid = None
+        self.own = core.own_windows(project)
         self.redact = Redactor([core.secret_get(project, s) or "" for s in core.secret_names(project)])
 
     def window(self):
@@ -463,6 +466,22 @@ class TermStream:
         f = r.stdout.split()
         if r.returncode != 0 or len(f) < 4 or f[0] != self.pid or not (f[2].isdigit() and f[3].isdigit()): return None
         return f[1], int(f[2]), int(f[3])
+
+    def isolate(self):
+        """only this agent on the screen, and the keys go to it (a shared window shows every pane and types into the
+        active one, whichever was clicked)"""
+        n = core.run_tmux(self.p, "display-message", "-p", "-t", self.pid, "#{window_panes}").stdout.strip()
+        if n in ("", "1"): return
+        if self.own:
+            core.run_tmux(self.p, "break-pane", "-d", "-s", self.pid, "-t", core.tgt(self.p)); core.size_window(self.p, self.pid)
+        else: core.run_tmux(self.p, "select-pane", "-t", self.pid)
+
+    def ask_size(self, cols, rows):
+        """the browser's own size in characters; False when this machine's windows are not the browser's to resize"""
+        if not self.own or not all(isinstance(x, int) and not isinstance(x, bool) for x in (cols, rows)): return False
+        cols, rows = max(40, min(cols, 240)), max(10, min(rows, 100))
+        if (cols, rows) != self.size: core.size_window(self.p, self.pid, cols, rows, pin=True)
+        return True
 
     def _client_argv(self):
         a = ["-u", "attach-session", "-f", "ignore-size", "-t", f"={self.view}"]
@@ -473,6 +492,7 @@ class TermStream:
 
     def open(self):
         import fcntl, termios
+        self.isolate()
         win = self.window()
         if not win: raise ValueError("that agent is not open anymore")
         wid, w, h = win
@@ -480,6 +500,7 @@ class TermStream:
         if r.returncode != 0: raise RuntimeError(r.stderr.strip() or "tmux refused the viewer session")
         for opt in (("status", "off"), ("mouse", "off")): core.run_tmux(self.p, "set-option", "-t", self.view, *opt)
         core.run_tmux(self.p, "select-window", "-t", f"={self.view}:{wid}")
+        with self._vlock: self.wid = wid; self._viewers[self.p, wid] = self._viewers.get((self.p, wid), 0) + 1
         self.master, slave = os.openpty()
         self.size = (w, h); fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, 0, 0))
         env = {**os.environ, "TERM": "xterm-256color"}; env.pop("TMUX", None); env.pop("TMUX_PANE", None)
@@ -545,6 +566,13 @@ class TermStream:
             try: os.close(self.master)
             except OSError: pass
             self.master = None
+        if self.wid:
+            with self._vlock:
+                left = self._viewers.get((self.p, self.wid), 1) - 1
+                if left > 0: self._viewers[self.p, self.wid] = left
+                else: self._viewers.pop((self.p, self.wid), None)
+            if left <= 0 and self.own: core.size_window(self.p, self.wid)   # a phone's narrow size does not stay behind
+            self.wid = None
         core.run_tmux(self.p, "kill-session", "-t", f"={self.view}")
 
 
@@ -873,7 +901,7 @@ class Handler(BaseHTTPRequestHandler):
         """WebSocket: a live tmux client of the pane's window on a pty (TermStream). Server -> browser: binary frames
         of raw terminal bytes (batched, DEC 2026 wrapped) and JSON {t: hello|size|ia|pong|gone|login}. Browser ->
         server: {t:"in", d, seq, cid} typed straight into the pty and ACKed ({t:"ia", seq}; a re-sent seq is never
-        typed twice), {t:"ping"}, {t:"resize"} (re-syncs to the window: the browser never resizes the agent).
+        typed twice), {t:"ping"}, {t:"resize", w, h} (the size that fits the browser, see ask_size).
         The login is checked fresh on connect and again every minute; a page from another site can't open it (Origin
         must be this host)."""
         if not self._auth(True, cached=False): return
@@ -898,7 +926,7 @@ class Handler(BaseHTTPRequestHandler):
         def on_msg(msg):
             t = msg.get("t")
             if t == "ping": send({"t": "pong"}); return
-            if t == "resize": wake.set(); return                              # re-sync to the window at once
+            if t == "resize": ts.ask_size(msg.get("w"), msg.get("h")); wake.set(); return   # then re-sync to the window at once
             if t != "in" or not isinstance(msg.get("d"), str): return
             seq, cid = msg.get("seq"), msg.get("cid")
             tracked = (isinstance(seq, int) and not isinstance(seq, bool) and seq > 0

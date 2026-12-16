@@ -3,12 +3,13 @@
 // per animation frame); every key goes straight to the server's pty with a seq number and stays queued until ACKed,
 // so nothing typed is lost across a reconnect. Typed characters are painted at once by a local-echo overlay
 // (xterm-zerolag-input, MIT, by the Codeman authors) and confirmed when the real echo lands.
-// The agent keeps its own size (the layout on the PC never changes): the font scales so its grid fills the frame.
+// The page asks for the grid that fits it at a readable font. The server gives it when the agent has its own window; on
+// a PC the agent keeps its size and the font scales so its grid fills the frame.
 // Esc goes to the agent; Esc twice quickly closes the panel (tells the app).
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { PredictiveEchoAddon } from "xterm-zerolag-input";
-import { InputQueue, chunks, frameBatcher, heartbeat, isReply, withCtrl, KEYS } from "./lib/termio.js";
+import { InputQueue, chunks, frameBatcher, gridFor, heartbeat, isReply, withCtrl, KEYS } from "./lib/termio.js";
 import "./design/tokens.css";
 import "./design/fonts.css";
 import "./term.css";
@@ -58,10 +59,19 @@ function doFit() {
   const next = Math.max(MIN_FS, Math.min(MAX_FS, Math.floor(availW / (size.w * cellW)), Math.floor(availH / (size.h * cellH))));
   if (next !== fs) { term.options.fontSize = next; echo.refreshFont(); if (++fitPass < 3) fitRaf = requestAnimationFrame(doFit); }
 }
-new ResizeObserver(fit).observe(box);
+const BASE_FS = matchMedia("(pointer: coarse)").matches ? 12 : 14;
+let askTimer = 0;
+function askSize() { clearTimeout(askTimer); askTimer = setTimeout(doAsk, 150); }
+function doAsk() {
+  const scr = box.querySelector(".xterm-screen"), fs = term.options.fontSize;
+  if (!live() || !scr?.offsetWidth || !scr.offsetHeight) return;
+  const g = gridFor(box.clientWidth - 8, box.clientHeight - 8, scr.offsetWidth / term.cols / fs * BASE_FS, scr.offsetHeight / term.rows / fs * BASE_FS);
+  if (g) ws.send(JSON.stringify({ t: "resize", ...g }));
+}
+new ResizeObserver(() => { fit(); askSize(); }).observe(box);
 // xterm measures its cells when the family is set: switch to Geist Mono only once the font is really there.
 document.fonts?.load('14px "Geist Mono"').then(() => {
-  term.options.fontFamily = token("--font-mono"); echo.refreshFont(); fit();
+  term.options.fontFamily = token("--font-mono"); echo.refreshFont(); fit(); askSize();
 }).catch(() => {});
 
 // every key: queued with a seq (kept until the server ACKs it), sent now if the socket is up
@@ -88,7 +98,7 @@ function connect() {
     const m = JSON.parse(ev.data);
     if (m.t === "ia") input.ack(m.seq);
     else if (m.t === "hello") {                                         // a fresh tmux client: it repaints everything
-      out.clear(); echo.clearPredictions(); term.reset(); resize(m.w, m.h);
+      out.clear(); echo.clearPredictions(); term.reset(); resize(m.w, m.h); askSize();
     }
     else if (m.t === "size") resize(m.w, m.h);
     else if (m.t === "gone") { done = true; setStatus("this terminal was closed", "big"); tell({ t: "gone" }); }

@@ -84,3 +84,9 @@ export function withCtrl(d) {
 
 export const KEYS = { esc: "\x1b", tab: "\t", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D", enter: "\r",
   "ctrl-c": "\x03", bs: "\x7f" };
+
+// How many characters fit a box (pixels) with cells of cw x ch pixels; null when the box is hidden or not measured yet.
+export function gridFor(width, height, cw, ch) {
+  if (!(width > 0 && height > 0 && cw > 0 && ch > 0)) return null;
+  return { w: Math.max(40, Math.min(240, Math.floor(width / cw))), h: Math.max(10, Math.min(100, Math.floor(height / ch))) };
+}
