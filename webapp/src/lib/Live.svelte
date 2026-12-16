@@ -6,6 +6,7 @@
   import { S, label, projectOf, statusOf, interrupt } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
   import Rich from "./Rich.svelte";
+  import { base } from "./api.js";
   import { slot } from "./palette.js";
   import ConfirmButton from "./ConfirmButton.svelte";
 
@@ -34,6 +35,11 @@
   const st = $derived(statusOf(p));
   const working = $derived(S.live.state === "working" || st === "working");
 
+  // the pictures of a tool result, read from the transcript by the event's id
+  const pics = ev => Array.from({ length: ev?.images || 0 }, (_, n) =>
+    base + "api/live/image?" + new URLSearchParams({ project: S.channel, transcript: S.live.transcript || "", id: ev.id, n }));
+  let shown = $state("");
+  const onPic = () => { if (atBottom) toBottom(); };
   const diffClass = l => l.startsWith("+++") || l.startsWith("---") ? "dh" : l.startsWith("@@") ? "da" : l.startsWith("+") ? "dp" : l.startsWith("-") ? "dm" : "";
   const isOpen = (id, bad) => open[id] ?? !!bad;            // errors start open
   const toggle = (id, bad) => (open[id] = !isOpen(id, bad));
@@ -54,6 +60,21 @@
     });
   });
 </script>
+
+{#snippet pictures(ev)}
+  {#if ev?.images}<div class="files lv-pics">{#each pics(ev) as src, n (src)}
+    <button type="button" class="thumb" aria-label="Open image {n + 1}" onclick={() => (shown = src)}><img {src} alt="seen by the agent" loading="lazy" onload={onPic} /></button>
+  {/each}</div>{/if}
+{/snippet}
+
+<svelte:window onkeydowncapture={e => { if (shown && e.key === "Escape") { shown = ""; e.preventDefault(); e.stopPropagation(); } }} />
+{#if shown}
+  <div class="lightbox" role="dialog" aria-modal="true" aria-label="image">
+    <button type="button" class="lightbox-back" aria-label="Close" onclick={() => (shown = "")}></button>
+    <img src={shown} alt="seen by the agent" />
+    <div class="lightbox-bar"><button type="button" class="btn small" onclick={() => (shown = "")}>Close</button></div>
+  </div>
+{/if}
 
 <div class="feed live" bind:this={box} onscroll={onScroll} role="log" aria-live="polite">
   {#if S.live.loading}
@@ -104,8 +125,10 @@
             <pre class="lv-diff preview">{#each e.detail.split("\n").slice(2, 10) as l}<span class={diffClass(l)}>{l + "\n"}</span>{/each}</pre>
           {/if}
         </div>
+        {@render pictures(r.res)}
       {:else if r.orphan}
-        <div class="lv-tool" class:bad={!e.ok}><pre class="lv-result" class:bad={!e.ok}>{e.text}</pre></div>
+        {@render pictures(e)}
+        {#if e.text}<div class="lv-tool" class:bad={!e.ok}><pre class="lv-result" class:bad={!e.ok}>{e.text}</pre></div>{/if}
       {/if}
     {/each}
     {#each pending as m (m.id)}

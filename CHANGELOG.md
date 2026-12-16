@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Pictures in the live view:** when an agent opens an image, the live view shows it (tap for full size) instead of the word
+  "[image]". Update the server.
 - **Tables in the chat:** tables, titles, bold and code that agents write are drawn as such in the channel and the live view;
   wide tables scroll sideways on a phone. Update the server.
 - **The page knows when it is old:** after a deploy an open page shows "New version ready. Tap to update", and one in the

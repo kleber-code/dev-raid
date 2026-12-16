@@ -466,6 +466,8 @@ video.player { max-height: 320px; border-radius: var(--radius-lg); background: #
 .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
 .file-size { font-size: var(--font-size-xs); color: var(--color-text-muted); }
 .file-get { display: grid; place-items: center; flex: none; color: var(--color-text-muted); }
+.lv-pics { margin: var(--space-1) var(--space-2) var(--space-3); }
+.lv-pics .thumb img { image-rendering: auto; background: var(--color-surface-2); }
 .lightbox { position: fixed; inset: 0; z-index: var(--z-overlay); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3);
   padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-3) max(var(--space-4), env(safe-area-inset-bottom)); background: rgb(0 0 0 / 88%); }
 .lightbox-back { position: absolute; inset: 0; border: 0; background: none; cursor: zoom-out; }

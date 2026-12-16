@@ -1,7 +1,7 @@
 """The live view of a leader (raidpoint/live.py): its Claude Code transcript -> typed events, read incrementally from a
 byte offset, robust to a partial last line and to huge files. Fixtures in tests/fixtures/live/."""
 import os as _os; _os.environ["RAIDPOINT_TESTING"] = "1"
-import json, os, re, sys, tempfile, time, unittest
+import base64, json, os, re, sys, tempfile, time, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -133,6 +133,19 @@ class Live(unittest.TestCase):
         self.assertTrue(live.tool_event("Weird", {"a": 1})[1].startswith("Weird {"))
         diff, a, r = live.unified("\n".join(map(str, range(2000))), "", "big")
         self.assertLessEqual(diff.count("\n"), live.MAX_DIFF_LINES + 1); self.assertEqual(r, 2000)
+
+    def test_a_picture_the_agent_opened(self):
+        png = b"\x89PNG\r\n\x1a\nabc"; f = self.put("working.jsonl"); pos = f.stat().st_size
+        src = lambda kind: {"type": "image", "source": {"type": "base64", "media_type": kind, "data": base64.b64encode(png).decode()}}
+        with open(f, "a") as h:
+            h.write(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t9",
+                                "content": [src("image/svg+xml"), src("image/png")]}]}}) + "\n")
+        e = next(x for x in live.events("alpha")["events"] if x.get("images"))
+        self.assertEqual((e["id"], e["images"], e["text"]), (f"{pos}:0", 1, ""))
+        self.assertEqual(live.image("alpha", "s1.jsonl", e["id"], "0"), ("image/png", png))
+        for tr, eid, n in (("s1.jsonl", e["id"], 1), ("s1.jsonl", e["id"], -1), ("s1.jsonl", "0:0", 0), ("s1.jsonl", f"{pos + 3}:0", 0),
+                           ("../s1.jsonl", e["id"], 0), ("nope.jsonl", e["id"], 0), ("s1.jsonl", "x", 0), (None, None, "y")):
+            with self.assertRaises(LookupError, msg=(tr, eid, n)): live.image("alpha", tr, eid, n)
 
 
 if __name__ == "__main__":

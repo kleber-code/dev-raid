@@ -893,6 +893,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/live":                                                  # the leader working, live (its transcript)
                 from . import live
                 return self._send(200, live.events(_proj(q.get("project", "")), q.get("offset") or 0, transcript=q.get("transcript") or None))
+            if path == "/api/live/image":                                            # a picture the leader opened
+                from . import live
+                try: ctype, data = live.image(_proj(q.get("project", "")), q.get("transcript"), q.get("id"), q.get("n") or 0)
+                except LookupError: return self._send(404, {"error": "not found"})
+                return self._send(200, data, ctype, {"Cache-Control": "private, max-age=86400"}, FILE_CSP)
             if path == "/api/envs":
                 from . import webenv
                 return self._send(200, webenv.listing(_proj(q.get("project", ""))))
