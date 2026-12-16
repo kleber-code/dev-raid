@@ -1474,7 +1474,7 @@ SECRET_HOWTO = ("You only ever see secret NAMES, never values. To use one, call 
                 "(command, secrets=[NAMES], purpose): Kleber approves it with one tap on his phone or in the web app "
                 "(Approvals; it waits up to 10 min, then the same secrets run without a tap for 1 hour), the value is injected only into that "
                 "command's environment and is masked in its output. Never ask the user to paste a secret into the chat; "
-                "if one is missing, ask them to add it in Project secrets (the lock button in the /dev/raid title bar).")
+                "if one is missing, ask them to add it in Project secrets (web app: the project's Activity, \"Secrets and envs\"; PC app: the lock button).")
 
 def secret_announcement(session_id, project, event):
     """Context text for an AI session about the project's secrets (NAMES only). SessionStart: the full list and how to use
