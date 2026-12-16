@@ -1,7 +1,7 @@
 <script>
   // Ctrl+K: one fuzzy box for channels, agents (open their terminal) and actions.
   import { tick } from "svelte";
-  import { S, GENERAL, DEPLOY, isProject, label, select, openTerm, chat, setTheme, openPrs, openKanban, openPhone, openEnvs } from "./store.svelte.js";
+  import { S, GENERAL, DEPLOY, isProject, label, select, openTerm, chat, setTheme, openPrs, openKanban, openPhone, openEnvs, openHeavy } from "./store.svelte.js";
 
   let q = $state(""), sel = $state(0), input = $state();
 
@@ -31,6 +31,7 @@
         { kind: "action", title: `Deploy log of ${a.app}`, run: () => chat(`/log @${al}`, S.channel, `Deploy log of ${a.app}`) });
     }
     out.push(
+      { kind: "action", title: "Heavy jobs", sub: "what runs and who waits", run: openHeavy },
       { kind: "action", title: "Connect a phone", sub: "pair or revoke the launcher", run: openPhone },
       { kind: "action", title: S.theme === "dark" ? "Light theme" : "Dark theme", run: () => setTheme(S.theme === "dark" ? "light" : "dark") },
       { kind: "action", title: "Help: every command", run: () => chat("/help", S.channel, "Commands") },

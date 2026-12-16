@@ -48,6 +48,28 @@ class Heavy(unittest.TestCase):
             with mock.patch.object(heavy.os, "cpu_count", return_value=cores): self.assertEqual(heavy.slots(), n)
 
 
+class Queue(unittest.TestCase):
+    def job(self, pid, project, running=False): return {"pid": pid, "start": pid, "running": running, "project": project}
+
+    def test_projects_take_turns_and_the_oldest_goes_first(self):
+        js = [self.job(1, "a", True), self.job(2, "a"), self.job(3, "a"), self.job(4, "b"), self.job(5, "a"), self.job(6, "b")]
+        self.assertEqual([j["pid"] for j in heavy.queue(js)], [4, 2, 6, 3, 5])
+        with mock.patch.object(heavy, "slots", return_value=2):
+            self.assertEqual([p for p in range(2, 7) if heavy.my_turn(js, p)], [4])
+            self.assertTrue(heavy.my_turn(js, 99)); self.assertTrue(heavy.my_turn([], 1))
+
+    def test_label_hides_folders_and_passwords(self):
+        p, a, w = heavy._label(["bash", "/tmp/x/test.sh", "/h/workspaces/shop-wt/w-menu-1/app", "API_KEY=abc123", "--password", "hunter2"], "/h")
+        self.assertEqual((p, a), ("shop", "w-menu")); self.assertIn("test.sh app", w)
+        self.assertNotIn("abc123", w); self.assertNotIn("hunter2", w); self.assertNotIn("/", w)
+        self.assertEqual(heavy._label(["make"], "/h/workspaces/dev-raid")[:2], ("dev-raid", ""))
+
+    def test_a_real_job_is_seen(self):
+        with tempfile.TemporaryDirectory() as t:
+            lock = str(Path(t) / "h.lock"); f = heavy._try(lock); self.addCleanup(f.close)
+            self.assertEqual([j["pid"] for j in heavy.jobs(lock=lock) if j["running"]], [_os.getpid()])
+
+
 class Room(unittest.TestCase):
     def test_room(self):
         with tempfile.TemporaryDirectory() as t:

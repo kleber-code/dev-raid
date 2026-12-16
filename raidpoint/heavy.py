@@ -2,7 +2,7 @@
 
 Slot 1 is always open. The others open only while the machine has room (free memory, CPU not under pressure): on 10/12
 parallel builds took the production sites down. Luna's deploy (luna_deploy.py) and older installs use slot 1."""
-import fcntl, os, time
+import fcntl, os, re, time
 from . import core
 
 LOCK = "/tmp/devraid-heavy.lock"            # slot 1; slot n is /tmp/devraid-heavy.<n>.lock
@@ -38,18 +38,89 @@ def _try(path):
     try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); return f
     except BlockingIOError: f.close(); return None
 
+# ---------------------------------------------------------------- who runs, who waits (read from /proc: nothing to clean up)
+_PATH = re.compile(r"/workspaces/([\w.-]+?)(?:-wt/([\w.-]+?))?(?:-\d+)?(?:/|\s|$)")
+_SECRET = re.compile(r"(\w*(?:KEY|TOKEN|SECRET|PASS|PWD)\w*[=:]\s*|--?(?:password|token|key)[= ])\S+", re.I)
+
+def _label(argv, cwd):
+    """(project, agent, short command) of a job; no folders and nothing that looks like a password"""
+    text = " ".join(argv); m = _PATH.search(cwd + " ") or _PATH.search(text + " ")
+    from .phone_status import TOKEN_RE
+    short = " ".join(os.path.basename(x.rstrip("/")) if x.startswith("/") else x for x in argv)
+    short = TOKEN_RE.sub("•••", _SECRET.sub(r"\1•••", short))
+    return (m.group(1), m.group(2) or "", short[:120]) if m else ("", "", short[:120])
+
+def jobs(proc="/proc", lock=None):
+    """every `devraid heavy` of this machine, oldest first: {pid, start, running, since, project, agent, what}"""
+    lock = lock or LOCK; inodes = set(); found, parent, start = {}, {}, {}
+    for n in range(1, 5):
+        try: inodes.add(str(os.stat(lock if n == 1 else lock.removesuffix(".lock") + f".{n}.lock").st_ino))
+        except OSError: pass
+    try:
+        boot = next(int(l.split()[1]) for l in open(f"{proc}/stat") if l.startswith("btime"))
+        locks = [l.split() for l in open(f"{proc}/locks")]
+    except (OSError, StopIteration, ValueError): return []
+    holds = {f[4] for f in locks if len(f) > 5 and f[1] == "FLOCK" and f[5].rsplit(":", 1)[-1] in inodes}     # a waiter's line has "->"
+    tick = os.sysconf("SC_CLK_TCK")
+    for pid in filter(str.isdigit, os.listdir(proc)):
+        try:
+            f = open(f"{proc}/{pid}/stat").read().rsplit(")", 1)[1].split()
+            argv = open(f"{proc}/{pid}/cmdline", errors="replace").read().split("\0")[:-1]
+        except (OSError, IndexError): continue
+        if f[0] in "TtZ": continue                                             # stopped or dead: it must not hold the queue up
+        start[pid] = boot + int(f[19]) / tick; parent.setdefault(f[1], []).append(pid)
+        i = next((i for i, x in enumerate(argv[:4]) if os.path.basename(x) in ("raidpoint", "devraid") and argv[i + 1:i + 2] == ["heavy"]), None)
+        if i is not None and "python" in os.path.basename(argv[0]): found[pid] = argv[i + 2:]
+        elif pid in holds: found[pid] = ["deploy"]                          # Luna's deploy holds slot 1 by itself
+    out = []
+    for pid, argv in found.items():
+        try: cwd = os.readlink(f"{proc}/{pid}/cwd")
+        except OSError: cwd = ""
+        p, agent, what = _label(argv[1:] if argv[:1] == ["--"] else argv, cwd)
+        run = pid in holds; kids = [start[k] for k in parent.get(pid, [])]
+        out.append({"pid": int(pid), "start": start[pid], "running": run, "since": min(kids) if run and kids else start[pid],
+                    "project": p, "agent": agent, "what": what})
+    return sorted(out, key=lambda j: (j["start"], j["pid"]))
+
+def queue(js):
+    """the waiting jobs in their order: the projects take turns, and inside a project the oldest goes first"""
+    seen = {}
+    for j in js:
+        if j["running"]: seen[j["project"]] = seen.get(j["project"], 0) + 1
+    order = []
+    for j in js:
+        if j["running"]: continue
+        order.append((seen.get(j["project"], 0), j["start"], j["pid"], j)); seen[j["project"]] = seen.get(j["project"], 0) + 1
+    return [o[3] for o in sorted(order, key=lambda o: o[:3])]
+
+def my_turn(js, pid):
+    """is `pid` among the first waiting jobs, one per free slot? Not listed (no /proc): yes, the locks still decide"""
+    q = [j["pid"] for j in queue(js)]
+    return pid not in q or q.index(pid) < max(1, slots() - sum(j["running"] for j in js))
+
+_STATUS = {"at": 0.0, "v": None}
+
+def status():
+    """for the web app: what runs, what waits and why; read at most every 2 s"""
+    now = time.time()
+    if not _STATUS["v"] or not 0 <= now - _STATUS["at"] < 2:
+        js = jobs(); wait = queue(js); ok, why = has_room() if wait and slots() > 1 else (True, "")
+        _STATUS.update(at=now, v={"slots": slots(), "running": [j for j in js if j["running"]], "waiting": wait, "note": "" if ok else why})
+    return _STATUS["v"]
+
 def acquire(say=print, lock=None):
     """wait for a slot; returns the open lock file (the slot is free again when it closes or the process ends)"""
     lock = lock or LOCK; told = ""
     while True:
-        f = _try(lock)
-        if f: return f
-        why = "every heavy slot of this machine is busy"
-        if slots() > 1:
-            ok, no = has_room()
-            for n in range(2, slots() + 1) if ok else ():
-                f = _try(lock.removesuffix(".lock") + f".{n}.lock")
-                if f: return f
-            if not ok: why = f"a heavy job is running and {no}"
+        why = "every heavy slot of this machine is busy, or others are first"
+        if my_turn(jobs(lock=lock), os.getpid()):
+            f = _try(lock)
+            if f: return f
+            if slots() > 1:
+                ok, no = has_room()
+                for n in range(2, slots() + 1) if ok else ():
+                    f = _try(lock.removesuffix(".lock") + f".{n}.lock")
+                    if f: return f
+                if not ok: why = f"a heavy job is running and {no}"
         if not told: told = why; say(f"devraid heavy: {why}, waiting...")
         time.sleep(POLL_S)

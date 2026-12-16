@@ -873,8 +873,8 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/overview", "/api/feed", "/api/activity"):              # the crew view model (same as the TUI)
                 from . import crew
                 if path == "/api/overview":
-                    from . import profiles
-                    return self._send(200, {"projects": _with_faces(_with_live(crew.overview())), "luna": profiles.get(crew.MASTER), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
+                    from . import heavy, profiles
+                    return self._send(200, {"heavy": heavy.status(), "projects": _with_faces(_with_live(crew.overview())), "luna": profiles.get(crew.MASTER), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
                                                                     "requests": core.pending_requests(), "super_requests": [r for r in crew.super_pending() if r["kind"] != "pc"],   # pc: "privileges"
                                                                     "privileges": [{**r, "trust_hours": crew.trust_next(r["project"])}
                                                                                    for r in crew.privileges("pending") if r.get("kind") not in crew.SUPER_KINDS],

@@ -7,6 +7,7 @@
   import { chipOf } from "./supers.js";
   import ConfirmButton from "./ConfirmButton.svelte";
   import { shortTask } from "./shorttask.js";
+  import { etaOf } from "./eta.js";
 
   const a = $derived(S.activity);
   const sup = $derived(superOf(S.channel));
@@ -67,10 +68,12 @@
       <section class="act-sec">
         <h3>Workers <span class="count">{a.workers.length}</span></h3>
         {#each a.workers as w (w.pane)}
+          {@const eta = etaOf(w.since, w.usual)}
           <button class="agent" onclick={() => openTerm(a.project, w.pane, w.name)}>
             <span class="dot {w.state}"></span>
             <span class="agent-main">
-              <span class="agent-name">{w.name} <span class="agent-meta">{w.model}{#if w.since}{" · "}{ago(w.since)}{/if}</span></span>
+              <span class="agent-name">{w.name} <span class="agent-meta">{w.model}</span>{#if eta.late}{" "}<span class="badge warn">late</span>{/if}</span>
+              {#if eta.text}<span class="agent-sub">{eta.text}</span>{/if}
               {#if w.task}<span class="agent-task">{w.task}</span>{/if}
             </span>
             <Icon name="term" size={18} />
