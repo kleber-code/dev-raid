@@ -2,7 +2,7 @@
 // batching, the ping/dead-socket watchdog, terminal replies, one-shot Ctrl.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { InputQueue, chunks, frameBatcher, heartbeat, isReply, withCtrl } from "../src/lib/termio.js";
+import { InputQueue, chunks, frameBatcher, gridFor, heartbeat, isReply, withCtrl } from "../src/lib/termio.js";
 
 test("input stays queued until ACKed, in order, and survives a reconnect", () => {
   const q = new InputQueue("tab-1");
@@ -80,4 +80,10 @@ test("one-shot Ctrl", () => {
   assert.equal(withCtrl("c"), "\x03"); assert.equal(withCtrl("C"), "\x03"); assert.equal(withCtrl("["), "\x1b");
   assert.equal(withCtrl(" "), "\x00"); assert.equal(withCtrl("1"), "1");
   assert.equal(withCtrl("\x1b[D"), "\x1b[1;5D"); assert.equal(withCtrl("\t"), "\t");
+});
+
+test("gridFor: the characters that fit the box, inside sane limits", () => {
+  assert.deepEqual(gridFor(1000, 600, 8.4, 17), { w: 119, h: 35 });
+  assert.deepEqual(gridFor(200, 50, 8, 17), { w: 40, h: 10 });
+  assert.equal(gridFor(0, 600, 8, 17), null);
 });

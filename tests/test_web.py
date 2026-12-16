@@ -369,6 +369,31 @@ class Web(unittest.TestCase):
         self.assertFalse([x for x in core.alive() if x.startswith(core.WEB_VIEW_PREFIX)])
         self.assertEqual(core.tmux_local("list-clients").stdout.strip(), "")
 
+    def test_on_a_server_a_click_opens_only_that_agent(self):
+        with mock.patch.dict(os.environ, {"RAIDPOINT_HEADLESS": "0"}):                  # two agents in one shared window
+            self.assertFalse(core.own_windows("alpha"))
+            a = core.spawn_pane("alpha", "A", "cat", cwd=self.dir)[0]; b = core.spawn_pane("alpha", "B", "cat", cwd=self.dir)[0]
+        info = lambda pid, what: core.run_tmux("alpha", "display-message", "-p", "-t", pid, what).stdout.strip()
+        self.assertEqual(info(a, "#{window_id}"), info(b, "#{window_id}"))
+        p = mock.patch.dict(os.environ, {"RAIDPOINT_HEADLESS": "1"}); p.start(); self.addCleanup(p.stop)
+        c = core.spawn_pane("alpha", "C", "cat", cwd=self.dir)[0]                         # a new agent: its own window, big enough
+        self.assertEqual(info(c, "#{window_panes} #{window_width}x#{window_height}"), "1 120x36")
+        core.run_tmux("alpha", "select-pane", "-t", b)
+        status, s, f, _ = self.ws(f"/api/term?project=alpha&pane={urllib.parse.quote(a)}"); self.assertEqual(status, "101")
+        hello = json.loads(self.ws_read(f)[1]); self.assertEqual((hello["w"], hello["h"]), (120, 36))
+        self.assertEqual(info(a, "#{window_panes}"), "1"); self.assertNotEqual(info(a, "#{window_id}"), info(b, "#{window_id}"))
+        self.ws_send(s, {"t": "resize", "w": 90, "h": 30})
+        _, msgs, _ = self.read_until(f, lambda o, m: {"t": "size", "w": 90, "h": 30} in m)
+        self.assertIn({"t": "size", "w": 90, "h": 30}, msgs)
+        self.ws_send(s, {"t": "resize", "w": "x"}); self.ws_send(s, {"t": "in", "d": "only-for-a\r", "seq": 1, "cid": "tab-test-9"})
+        self.read_until(f, lambda o, m: {"t": "ia", "seq": 1} in m); time.sleep(0.4)
+        text = lambda pid: core.run_tmux("alpha", "capture-pane", "-p", "-t", pid).stdout
+        self.assertIn("only-for-a", text(a)); self.assertNotIn("only-for-a", text(b))
+        f.close(); s.close(); end = time.time() + 5
+        while time.time() < end and info(a, "#{window_width}") != "120": time.sleep(0.1)
+        self.assertEqual(info(a, "#{window_width}x#{window_height} #{window-size}"), "120x36 latest")   # given back
+        self.assertEqual({x["title"] for x in core.list_panes("alpha")} & {"A", "B", "C"}, {"A", "B", "C"})
+
     def test_terminal_says_gone_when_the_pane_closes(self):
         pid = self.shell_pane(); time.sleep(0.3)
         status, s, f, _ = self.ws(f"/api/term?project=alpha&pane={urllib.parse.quote(pid)}")
@@ -409,6 +434,7 @@ class Web(unittest.TestCase):
         self.assertEqual(web.ws_accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")   # RFC 6455 example
 
 import base64, socket, urllib.parse  # noqa: E402
+from unittest import mock  # noqa: E402
 
 if __name__ == "__main__":
     unittest.main()

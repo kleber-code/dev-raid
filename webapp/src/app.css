@@ -499,6 +499,9 @@ video.player { max-height: 320px; border-radius: var(--radius-lg); background: #
 .term-title { font-weight: var(--font-weight-bold); }
 .term-sub { color: var(--color-text-muted); font-size: var(--font-size-sm); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term-hint { color: var(--color-text-muted); font-size: var(--font-size-sm); }
+.term-tabs { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid var(--color-border); }
+.term-tabs .tab { display: flex; align-items: center; gap: var(--space-2); flex: none; white-space: nowrap; }
+@media (max-width: 759px) { .term-hint { display: none; } }
 .term-panel iframe { flex: 1; width: 100%; min-height: 0; border: 0; color-scheme: dark; }
 
 /* ---------------------------------------------------------------- overlays: palette, sheet, toasts */
