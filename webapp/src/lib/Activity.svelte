@@ -1,7 +1,7 @@
 <script>
   // The right side: what is happening in the open channel's project now (leader, workers and their task, other
   // terminals, open tasks, the app); in #main the whole crew, in #deploy the apps. Click an agent to open its terminal.
-  import { S, GENERAL, DEPLOY, isProject, superOf, select, openTerm, chat, answerPrivilege } from "./store.svelte.js";
+  import { S, GENERAL, DEPLOY, isProject, superOf, select, openTerm, openEnvs, chat, answerPrivilege } from "./store.svelte.js";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
   import { chipOf } from "./supers.js";
@@ -60,6 +60,7 @@
           {/if}
           <button class="btn small" onclick={() => { S.draft = "/worker "; S.focusComposer++; S.view = "chat"; }}>New worker</button>
           <button class="btn small" onclick={() => { S.draft = "/task "; S.focusComposer++; S.view = "chat"; }}>New task</button>
+          <button class="btn small" aria-haspopup="dialog" onclick={() => openEnvs(a.project)}>Secrets and envs</button>
         </div>
       </section>
 

@@ -193,7 +193,7 @@ def t_env(a, p):
         r = {**r, "valores": {k: safe_env_value(k, v) for k, v in vals.items()}}
     return r
 
-def t_env_set(a, p):
+def t_env_set(a, p, by="an agent"):
     """overwrite/remove env vars of the app (write-only): values come from the agent (set=) or straight from a Project
     secret (from_secret=, the agent never sees it). The PaaS builds a new version with them; names are announced."""
     slug = _slug(a, p)
@@ -213,7 +213,7 @@ def t_env_set(a, p):
     if any("\n" in v or "\r" in v for v in body.values()): raise SatelaError("a value cannot have line breaks")
     r = call("POST", f"/apps/{_q(slug)}/env", {**({"set": body} if body else {}), **({"unset": [str(x) for x in uns]} if uns else {})},
              project=p)[1]
-    msg = (f"env of {slug} changed by an agent: " + (f"set {', '.join(body)}" if body else "")
+    msg = (f"env of {slug} changed by {by}: " + (f"set {', '.join(body)}" if body else "")
            + ("; " if body and uns else "") + (f"removed {', '.join(map(str, uns))}" if uns else "") + " — a new version is building")
     try:
         core.team_post(DEPLOY_CHANNEL, slug, "all", msg, kind="deploy")

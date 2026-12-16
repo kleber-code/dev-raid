@@ -17,6 +17,7 @@ export const S = $state({
   activity: null,
   term: null,                       // {project, pane, name} of the open live terminal
   palette: false,
+  envs: null,                       // project of the open "Secrets and envs" panel
   phone: false,                     // the "Connect a phone" panel
   view: "chat",                     // phone drill-down: list | chat | activity
   drawer: false,                    // medium screens: the activity drawer
@@ -349,6 +350,7 @@ export function upload(file, channel, onProgress = () => {}) {
   return { done, abort: () => x.abort() };
 }
 
+export function openEnvs(project) { S.envs = project; S.palette = false; }
 export function openPhone() { S.phone = true; S.palette = false; }
 
 export function setTheme(t) {

@@ -654,8 +654,11 @@ def _turn_start(project, pn_id, items, keep=False):
 
 def clean_screen(text):
     """an agent's terminal output -> just what it said (core.strip_footer, then no boxes, spinners or tool-call lines)"""
-    out = []
+    out = []; under = False
     for l in core.strip_footer(text).splitlines():
+        if l.lstrip().startswith("⎿"): under = True; continue     # a tool result or a tip, and the lines it wraps into
+        if under and l.startswith("     "): continue              # ("...without / interrupting Claude" went out as an answer)
+        under = False
         if TUI_NOISE.match(l): continue
         l = l.rstrip()
         out.append(l[2:] if l.startswith(("● ", "⏺ ")) else l)
@@ -716,13 +719,21 @@ def last_assistant_text(transcript):
             if t: texts.append(t)
     return "\n\n".join(reversed(texts)).strip()
 
+_BUSY = re.compile(r"esc to interrupt|^\s*[✻✽✶✳✢·*]\s+\S+…(\s*\(|\s*$)", re.M)
+
+def still_working(screen):
+    """does the agent's own screen say the turn is running? A long think moves nothing for many seconds"""
+    return bool(_BUSY.search("\n".join([l for l in screen.splitlines() if l.strip()][-14:])))
+
 def relay_from_screen(project):
     """fallback for agents without a transcript hook: the leader went quiet after a message -> its new screen text"""
     st = _state(project); turn = st.get("turn") or {}
     if not turn or turn.get("relayed") or time.time() - turn.get("since", 0) < 15: return ""
     pn = _leader_pane(project)
     if pn is None or _idle_for(project, pn["id"]) < 8: return ""
-    said = clean_screen(core.new_output(turn.get("before", ""), core.pane_text(project, pn["id"], 200), keep=80))
+    screen = core.pane_text(project, pn["id"], 200)
+    if still_working(screen): return ""                             # half an answer would also block the real one
+    said = clean_screen(core.new_output(turn.get("before", ""), screen, keep=80))
     if not said:
         turn["relayed"] = True; st["turn"] = turn; _save_state(project, st); return ""
     return relay_reply(project, said, "screen")

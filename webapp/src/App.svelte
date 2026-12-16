@@ -15,6 +15,7 @@
   import Diff from "./lib/Diff.svelte";
   import Palette from "./lib/Palette.svelte";
   import PhonePanel from "./lib/PhonePanel.svelte";
+  import EnvPanel from "./lib/EnvPanel.svelte";
   import Icon from "./lib/Icon.svelte";
   import PrInbox from "./lib/PrInbox.svelte";
   import Kanban from "./lib/Kanban.svelte";
@@ -51,6 +52,7 @@
       if (S.palette) S.palette = false;
       else if (S.sheet) S.sheet = null;
       else if (S.phone) S.phone = false;
+      else if (S.envs) S.envs = null;
       else if (S.task) closeTask();
       else if (S.review) closeReview();
       else if (S.term) closeTerm();
@@ -124,6 +126,7 @@
 
 <Palette />
 {#if S.phone}<PhonePanel />{/if}
+{#if S.envs}<EnvPanel />{/if}
 
 {#if S.sheet}
   <div class="overlay" role="presentation" onclick={e => e.target === e.currentTarget && (S.sheet = null)}>

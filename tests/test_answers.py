@@ -66,5 +66,24 @@ class Askers(unittest.TestCase):
         self.assertEqual(self._answer(("human", "status"), ("@scm", "is the plugin ready?")), [])
 
 
+class ScreenReplies(unittest.TestCase):
+    TIP = ("● Reading the plan.\n✻ Scampering… (7m 44s · ↓ 7.8k tokens · thinking)\n  ⎿  Tip: Use /btw to ask a side question without\n"
+           "     interrupting Claude\n" + "─" * 40 + "\n❯ \n" + "─" * 40 + "\n  ⏵⏵ bypass permissions on (shift+tab to cycle)")
+
+    def test_a_wrapped_tip_is_not_an_answer(self):
+        from raidpoint import crew
+        self.assertEqual(crew.clean_screen(self.TIP), "Reading the plan.")
+        self.assertEqual(crew.clean_screen("● Done:\n\n      code line\n  text"), "Done:\n\n      code line\n  text")
+
+    def test_a_running_turn_is_not_relayed(self):
+        from raidpoint import crew
+        self.assertTrue(crew.still_working(self.TIP)); self.assertTrue(crew.still_working("x\n  5h 1% · esc to interrupt"))
+        self.assertFalse(crew.still_working("● All good… (see above)\n✻ Cooked for 2m 10s\n❯ "))
+        with mock.patch.object(crew, "_state", return_value={"turn": {"since": 1, "before": ""}}), \
+             mock.patch.object(crew, "_leader_pane", return_value={"id": "%1"}), mock.patch.object(crew, "_idle_for", return_value=60), \
+             mock.patch.object(core, "pane_text", return_value=self.TIP), mock.patch.object(crew, "relay_reply") as r:
+            self.assertEqual(crew.relay_from_screen("p"), ""); r.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

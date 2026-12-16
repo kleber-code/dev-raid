@@ -235,6 +235,10 @@ def act(path, b):
         from . import kanban
         return {"ok": True, "task": kanban.move(str(b.get("project", "")), str(b.get("id", "")), str(b.get("status", "")), core.HUMAN)}
     p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload", "/api/transcribe") else None
+    if path == "/api/envs":                                                     # Kleber adds or removes a secret / app env var
+        from . import crew, webenv
+        if not crew.is_human(): raise PermissionError("only Kleber can change secrets")
+        return webenv.change(p, b)
     if path == "/api/inbox/force":                                              # Send now on a queued message
         from . import crew
         return {"ok": True, **crew.force_send(p, str(b.get("id") or "") or None, stop=b.get("stop") is True)}
@@ -883,6 +887,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/live":                                                  # the leader working, live (its transcript)
                 from . import live
                 return self._send(200, live.events(_proj(q.get("project", "")), q.get("offset") or 0, transcript=q.get("transcript") or None))
+            if path == "/api/envs":
+                from . import webenv
+                return self._send(200, webenv.listing(_proj(q.get("project", ""))))
             if path == "/api/project": return self._send(200, project(_proj(q.get("project", ""))))
             if path == "/api/screen": return self._send(200, screen(_proj(q.get("project", "")), q.get("pane", ""), q.get("lines", 120)))
             if path == "/api/deploy-log":

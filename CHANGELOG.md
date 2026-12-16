@@ -5,6 +5,10 @@
 - **One agent per screen:** in the web app a click on the leader or a worker opens only that one, at a size that fits the
   browser, and what you type goes to it. Tabs switch between the agents of the project. On a server every agent now has
   its own tmux window; before, all shared one 80x24 window. Update the server.
+- **Answers read from a screen:** nothing is posted while the agent is still thinking, and wrapped tool or tip lines are
+  left out ("interrupting Claude" was the end of a tip). Update the server.
+- **Secrets and envs in the web app:** a project's Activity (and Ctrl+K) has a panel to add, replace and remove its secrets
+  and the env vars of its Satela app, one by one or as pasted `.env` lines. Values are never shown again. Update the server.
 - **No AI credits:** every agent is told never to credit an AI or a tool. `devraid credits install` enforces it on a machine:
   git hooks clean commit messages and refuse credit lines in code, a `gh` wrapper cleans pull request texts, and Claude
   Code's own attribution is switched off. Update the server and run it once.
