@@ -368,6 +368,12 @@ class UploadBody:
 
 # ---------------------------------------------------------------- static files (the Vite build in webui/)
 PUBLIC = {"manifest.webmanifest", "icon.svg", "sw.js"}            # the install files; the app itself needs the login
+def web_build():
+    """the script name of the page being served: an open page that runs another one is old and says so"""
+    try: m = re.search(r"index-[\w-]{8}\.js", (UI / "index.html").read_text())
+    except OSError: return ""
+    return m.group(0) if m else ""
+
 HASHED = re.compile(r"-[A-Za-z0-9_-]{8}\.(js|css|woff2)$")             # Vite's content-hashed names: cached for good
 
 def _static_file(path):
@@ -874,7 +880,7 @@ class Handler(BaseHTTPRequestHandler):
                 from . import crew
                 if path == "/api/overview":
                     from . import heavy, profiles
-                    return self._send(200, {"heavy": heavy.status(), "projects": _with_faces(_with_live(crew.overview())), "luna": profiles.get(crew.MASTER), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
+                    return self._send(200, {"build": web_build(), "heavy": heavy.status(), "projects": _with_faces(_with_live(crew.overview())), "luna": profiles.get(crew.MASTER), "channels": [crew.GENERAL, crew.DEPLOY], "supers": crew.supers(),
                                                                     "requests": core.pending_requests(), "super_requests": [r for r in crew.super_pending() if r["kind"] != "pc"],   # pc: "privileges"
                                                                     "privileges": [{**r, "trust_hours": crew.trust_next(r["project"])}
                                                                                    for r in crew.privileges("pending") if r.get("kind") not in crew.SUPER_KINDS],
@@ -887,6 +893,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/live":                                                  # the leader working, live (its transcript)
                 from . import live
                 return self._send(200, live.events(_proj(q.get("project", "")), q.get("offset") or 0, transcript=q.get("transcript") or None))
+            if path == "/api/live/image":                                            # a picture the leader opened
+                from . import live
+                try: ctype, data = live.image(_proj(q.get("project", "")), q.get("transcript"), q.get("id"), q.get("n") or 0)
+                except LookupError: return self._send(404, {"error": "not found"})
+                return self._send(200, data, ctype, {"Cache-Control": "private, max-age=86400"}, FILE_CSP)
             if path == "/api/envs":
                 from . import webenv
                 return self._send(200, webenv.listing(_proj(q.get("project", ""))))

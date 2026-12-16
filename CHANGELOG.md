@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Pictures in the live view:** when an agent opens an image, the live view shows it (tap for full size) instead of the word
+  "[image]". Update the server.
+- **Tables in the chat:** tables, titles, bold and code that agents write are drawn as such in the channel and the live view;
+  wide tables scroll sideways on a phone. Update the server.
+- **The page knows when it is old:** after a deploy an open page shows "New version ready. Tap to update", and one in the
+  background with nothing typed reloads by itself. Update the server.
 - **Mail search is fast again:** the Google login is kept in memory for 5 minutes (it ran once per mail, ~2 s each), and
   the mails of a search are read 5 at a time. Luna's refresh timed out every 30 minutes because of it. Update the server.
 - **More heavy jobs when the server is free:** a third and a fourth job start, one by one, while less than 60% of the CPU

@@ -134,6 +134,9 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 var(--space-1); border
 .top h1 { margin: 0; font-size: var(--font-size-xl); font-weight: var(--font-weight-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-full { margin-left: var(--space-2); font-size: var(--font-size-sm); font-weight: var(--font-weight-regular); color: var(--color-text-muted); }
 .top-sub { margin: 0; font-size: var(--font-size-sm); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.new-build { position: fixed; top: max(var(--space-2), env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: var(--z-toast);
+  min-height: var(--space-touch); padding: var(--space-2) var(--space-5); border: 0; border-radius: var(--radius-lg); background: var(--color-primary);
+  color: var(--color-on-primary); font-weight: var(--font-weight-bold); box-shadow: var(--shadow-lg); white-space: nowrap; }
 .offline { padding: 2px var(--space-2); border-radius: var(--radius-pill); background: var(--color-danger); color: var(--color-on-danger);
   font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); }
 .dot-badge { position: absolute; top: var(--space-2); right: var(--space-2); width: 10px; height: 10px; border-radius: 50%;
@@ -194,6 +197,17 @@ kbd { display: inline-block; min-width: 1.6em; padding: 0 var(--space-1); border
 .tag { color: var(--color-text-muted); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); }
 .card-head time { color: var(--color-text-muted); font-size: var(--font-size-xs); }
 .card-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-text a, .md-table a { word-break: break-all; }
+.md-h { display: block; margin: var(--space-3) 0 var(--space-1); }
+.md-h:first-child { margin-top: 0; }
+.md-table { max-width: 100%; margin: var(--space-2) 0; overflow-x: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); white-space: normal; }
+.md-table table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
+.md-table th, .md-table td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); vertical-align: top; text-align: left; overflow-wrap: normal; }
+.md-table tr:last-child td { border-bottom: 0; }
+.md-table th { background: var(--color-surface-2); font-weight: var(--font-weight-semibold); white-space: nowrap; }
+.md-table .al-right { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-table .al-center { text-align: center; }
 .card-text a { word-break: break-all; }
 /* the team room: where a mirrored line was said, and the mentions that wake everyone */
 .via-tag { flex: none; padding: 0 var(--space-2); border: 1px solid var(--color-border-control); border-radius: var(--radius-sm);
@@ -452,6 +466,8 @@ video.player { max-height: 320px; border-radius: var(--radius-lg); background: #
 .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
 .file-size { font-size: var(--font-size-xs); color: var(--color-text-muted); }
 .file-get { display: grid; place-items: center; flex: none; color: var(--color-text-muted); }
+.lv-pics { margin: var(--space-1) var(--space-2) var(--space-3); }
+.lv-pics .thumb img { image-rendering: auto; background: var(--color-surface-2); }
 .lightbox { position: fixed; inset: 0; z-index: var(--z-overlay); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3);
   padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-3) max(var(--space-4), env(safe-area-inset-bottom)); background: rgb(0 0 0 / 88%); }
 .lightbox-back { position: absolute; inset: 0; border: 0; background: none; cursor: zoom-out; }

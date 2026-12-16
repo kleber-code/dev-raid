@@ -7,7 +7,7 @@ incrementally and turned into typed events for the web app, the TUI and Neovim:
 output and the CLI's bookkeeping entries are skipped. The first call reads only the tail of the file (transcripts grow
 to many MB); later calls pass the returned `offset` and get only what was appended. A partial last line (the CLI is
 still writing it) is left for the next call. Stdlib only."""
-import calendar, difflib, json, os, re, time
+import base64, binascii, calendar, difflib, json, os, re, time
 from pathlib import Path
 
 from . import core
@@ -127,6 +127,29 @@ def _result_text(content):
         elif c.get("type") == "tool_reference": out.append(f"[tool {c.get('tool_name', '')} loaded]")
     return "\n".join(out)
 
+IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")      # never SVG: it can carry scripts
+MAX_IMAGE_LINE = 32 * 1024 * 1024
+_IMAGE_ID = re.compile(r"(\d{1,15}):(\d{1,4})")
+
+def _images(content):
+    """the image sources a tool result carries (an agent that opened a picture), in their order"""
+    return [c["source"] for c in (content if isinstance(content, list) else []) if isinstance(c, dict) and c.get("type") == "image"
+            and isinstance(c.get("source"), dict) and c["source"].get("type") == "base64" and c["source"].get("media_type") in IMAGE_TYPES]
+
+def image(project, transcript, eid, n=0):
+    """(content type, bytes) of the n-th image of a tool_result event (id "<offset>:<item>") in one of the project's own
+    transcripts. The picture comes from the transcript, never from a path: the page cannot ask for other files."""
+    d = transcript_dir(project); m = _IMAGE_ID.fullmatch(str(eid or "")); name = str(transcript or "")
+    if not d or not m or not re.fullmatch(r"[\w-]{1,80}\.jsonl", name): raise LookupError("no such image")
+    try:
+        with open(d / name, "rb") as f:
+            f.seek(int(m.group(1))); e = json.loads(f.readline(MAX_IMAGE_LINE))
+        c = e["message"]["content"][int(m.group(2))]
+        if c.get("type") != "tool_result" or int(n) < 0: raise LookupError("no such image")
+        s = _images(c.get("content"))[int(n)]
+        return s["media_type"], base64.b64decode(s["data"], validate=True)
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, binascii.Error): raise LookupError("no such image")
+
 def _ts(e):
     t = e.get("timestamp")
     if isinstance(t, str):
@@ -157,13 +180,14 @@ def entry_events(e, pos, base=""):
                 if INTERRUPTED.match(t): ev(i, "user", text="[interrupted]", summary="interrupted"); continue
                 ev(i, "user", text=_clip(t, 20_000))
             elif c.get("type") == "tool_result":
-                full = REMINDER.sub("", _result_text(c.get("content"))).strip()
+                full = REMINDER.sub("", _result_text(c.get("content"))).strip(); pics = len(_images(c.get("content")))
+                if pics: full = "\n".join(l for l in full.splitlines() if l != "[image]").strip()      # shown as pictures
                 lines = full.splitlines()
                 short = "\n".join(lines[:RESULT_LINES])[:800]
                 ok = not c.get("is_error")
                 ev(i, "tool_result", ref=c.get("tool_use_id", ""), ok=ok, text=short,
                    summary=(f"{len(lines)} lines" if len(lines) > RESULT_LINES else ""),
-                   detail=_clip(full) if (len(lines) > RESULT_LINES or len(short) < len(full)) else "")
+                   detail=_clip(full) if (len(lines) > RESULT_LINES or len(short) < len(full)) else "", **({"images": pics} if pics else {}))
         return out
     for i, c in enumerate(content if isinstance(content, list) else []):
         if not isinstance(c, dict): continue
