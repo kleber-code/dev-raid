@@ -766,11 +766,12 @@ def _idle_for(project, pid):
         st.update(hash=h, pane=pid, since=now); _save_state(project, st); return 0.0
     return now - st.get("since", now)
 
-def wake(project, frm, text, to=None, force=False):
+def wake(project, frm, text, to=None, force=False, reply_to=None):
     """@leader: queue the message in its durable inbox and deliver it (starting the leader if it sleeps).
-    to: the real recipients shown on the copy (an @all message says "all", not this leader)"""
-    item = inbox_add(project, frm, text)
-    core.team_post(project, frm, to or "@" + alias_of(project), text, kind="mention")
+    to: the real recipients shown on the copy (an @all message says "all", not this leader).
+    reply_to: see reply_context; the leader gets the quote line, the channel shows the plain text with the quote beside it"""
+    item = inbox_add(project, frm, quote_line(reply_to) + text)
+    core.team_post(project, frm, to or "@" + alias_of(project), text, kind="mention", reply_to=reply_to)
     return {"queued": item["id"], "delivery": deliver(project, force=force)}
 
 @contextlib.contextmanager
@@ -963,11 +964,32 @@ def _plain_answer(verb, name):
     return (f"nothing is waiting for your approval from @{name}"
             + "".join(f" (it asked for @{x}: type {'deny' if verb == 'deny' else 'allow'} @{x})" for x in other))
 
-def chat(channel, text, who=core.HUMAN, force=False):
+EXCERPT_CHARS = 300
+
+def reply_context(channel, msg_id):
+    """the message a reply answers -> {id, from, excerpt} (None if the id is unknown). The excerpt is someone else's text:
+    one line, @mentions stripped (quoting never wakes anyone), double quotes softened so it stays inside its quotes."""
+    mid = str(msg_id or "").strip()
+    if not mid: return None
+    m = next((x for x in core.team_read(channel, limit=500) if x.get("id") == mid), None)
+    if not m: return None
+    t = MENTION_RE.sub(lambda g: g.group(1), str(m.get("text") or ""))
+    t = " ".join(t.replace('"', "'").split())
+    if len(t) > EXCERPT_CHARS: t = t[:EXCERPT_CHARS - 1].rstrip() + "…"
+    return {"id": mid, "from": str(m.get("from") or ""), "excerpt": t, "ts": m.get("ts", 0)}
+
+def quote_line(rt):
+    """what the agent reads before the answer, so it knows which message of its own is being answered"""
+    if not rt: return ""
+    hm = time.strftime("%H:%M", time.localtime(rt.get("ts") or 0))
+    return f'(reply to your message of {hm}: "{rt["excerpt"]}")\n'
+
+def chat(channel, text, who=core.HUMAN, force=False, reply_to=None):
     """one line typed in a channel -> what it did (a short text). channel: a project or GENERAL.
-    force: leaders that are busy get it typed in now (deliver)"""
+    force: leaders that are busy get it typed in now (deliver). reply_to: the id of the message this answers"""
     text = (text or "").strip()
     if not text: return ""
+    rt = None if text.startswith("/") else reply_context(channel, reply_to)
     sup_ch = next((t for t in SUPER if channel == super_channel(t)), None)
     proj = None if channel in (GENERAL, DEPLOY, TASKS) or sup_ch else channel
     plain = PLAIN_ANSWER.fullmatch(text)
@@ -995,25 +1017,25 @@ def chat(channel, text, who=core.HUMAN, force=False):
             core.team_post(DEPLOY, who, "all", text, kind="note"); return "noted on #deploy"
         if channel == GENERAL and re.search(r"(?<![\w@])@(all|team|crew)\b", text, re.I):       # everyone, only when asked
             woke = [p for p in core.load_projects() if not p.startswith("_") and enabled(p)]
-            core.team_post(GENERAL, who, "all", text)
-            for t in woke: wake(t, who, text, to="all", force=force)
-            r = ask_master(text, who) if cfg().get("master") else ""
+            core.team_post(GENERAL, who, "all", text, reply_to=rt)
+            for t in woke: wake(t, who, text, to="all", force=force, reply_to=rt)
+            r = ask_master(quote_line(rt) + text, who) if cfg().get("master") else ""
             return "to everyone: " + ", ".join("@" + alias_of(t) for t in woke) + (" and Luna" if r else "")
         targets = mentions(text)
         luna_too = channel == GENERAL and re.search(r"(?<![\w@])@(" + "|".join(MASTERS) + r")\b", text, re.I)
         if targets:
             if channel == GENERAL:                                     # keep it in #main too (it vanished from there)
-                core.team_post(GENERAL, who, " ".join("@" + alias_of(t) for t in targets), text)
-            for t in targets: enable(t); wake(t, who, text, force=force)
+                core.team_post(GENERAL, who, " ".join("@" + alias_of(t) for t in targets), text, reply_to=rt)
+            for t in targets: enable(t); wake(t, who, text, force=force, reply_to=rt)
             done = "woke " + ", ".join("@" + alias_of(t) for t in targets)
             if luna_too and cfg().get("master"):                       # "@shadow ... @luna ...": Luna is asked as well
                 ask_master(text, who); done += " and asked Luna"
             return done
         if proj:
-            enable(proj); r = wake(proj, who, text, force=force)
+            enable(proj); r = wake(proj, who, text, force=force, reply_to=rt)
             return f"to @{alias_of(proj)}: {r['delivery']}"
-        core.team_post(GENERAL, who, MASTER, text)
-        r = ask_master(text, who)
+        core.team_post(GENERAL, who, MASTER, text, reply_to=rt)
+        r = ask_master(quote_line(rt) + text, who)
         return r
     cmd, _, rest = text[1:].partition(" "); cmd = cmd.lower(); rest = rest.strip()
     need = lambda: proj or (_ for _ in ()).throw(ValueError("use this in a project channel"))
@@ -1258,6 +1280,7 @@ def feed(channel, since=0.0, limit=300):
         if kind == "reply" and not clean_screen(text): continue     # screen leftovers (task panel, spinners): nothing said
         src = m.get("via") or channel                              # a line mirrored to #main reads as in its own project
         card = {"id": m.get("id"), "ts": m["ts"], "from": _nick(src, m["from"]), "to": _nick(src, m.get("to", "all")), "text": text}
+        if m.get("reply_to"): card["reply_to"] = {k: m["reply_to"].get(k, "") for k in ("id", "from", "excerpt")}
         if m.get("via"): card.update(via=m["via"], via_alias=alias_of(m["via"]))
         if kind == "crew" or m["from"] == "crew": card["type"] = "system"
         elif kind == "result":

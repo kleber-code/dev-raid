@@ -302,7 +302,7 @@ def act(path, b):
         from . import crew
         ch = str(b.get("channel", ""))
         if ch not in (crew.GENERAL, crew.DEPLOY, crew.TASKS) and ch not in {crew.super_channel(t) for t in crew.SUPER}: ch = _proj(ch)
-        return {"ok": True, "result": crew.chat(ch, core.clip(str(b.get("text", "")), MAX_MSG), core.HUMAN, force=b.get("force") is True)}
+        return {"ok": True, "result": crew.chat(ch, core.clip(str(b.get("text", "")), MAX_MSG), core.HUMAN, force=b.get("force") is True, reply_to=b.get("reply_to"))}
     if path == "/api/upload":
         ch = files.scope_of(str(b.get("project") or b.get("channel") or ""))
         if not ch.startswith("_"): _proj(ch)
@@ -810,7 +810,7 @@ class Handler(BaseHTTPRequestHandler):
             text = core.clip(str(b.get("text") or ""), MAX_MSG)
             if not text: raise ValueError("empty message")
             if not phone.plain_message(text): raise PermissionError("from the phone only /help, /night, /wake, /sleep and /task; other commands and @root/@home only from the web app")
-            return self._send(200, {"ok": True, "result": crew.chat(ch, text, core.HUMAN, force=b.get("force") is True)})   # like /api/chat
+            return self._send(200, {"ok": True, "result": crew.chat(ch, text, core.HUMAN, force=b.get("force") is True, reply_to=b.get("reply_to"))})   # like /api/chat
         except LookupError: return self._send(404, {"error": "not found"})
         except PermissionError as e: return self._send(403, {"error": str(e)})
         except ValueError as e: return self._send(400, {"error": str(e)})

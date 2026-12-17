@@ -222,7 +222,7 @@ def messages(ch, since=0.0, limit=100):
     limit = max(1, min(int(limit), 500))
     return [{"id": c["id"], "ts": c["ts"], "from": c["from"], "to": c["to"], "text": c["text"], "kind": c["type"],
              "avatar": c.get("image_url") or c["initial"], "icon": c["icon"], "featured": c.get("featured", False),
-             "attachments": c["display"].get("attachments", [])}
+             "attachments": c["display"].get("attachments", []), "reply_to": c.get("reply_to")}
             for c in crew.feed(ch, since, limit)]
 
 

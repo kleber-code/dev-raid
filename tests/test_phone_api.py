@@ -133,7 +133,7 @@ class PhoneApi(unittest.TestCase):
         status, r = self.req("/api/phone/team?project=alpha", headers=auth)
         self.assertEqual([x["text"] for x in r["messages"]], ["first\nsecond line", "newer"])
         x = r["messages"][0]
-        self.assertEqual(set(x), {"id", "ts", "from", "to", "text", "kind", "avatar", "icon", "featured", "attachments"})
+        self.assertEqual(set(x), {"id", "ts", "from", "to", "text", "kind", "avatar", "icon", "featured", "attachments", "reply_to"})
         self.assertEqual((x["from"], x["to"], x["kind"]), ("@al", "you", "msg"))
         status, later = self.req(f"/api/phone/team?project=alpha&since={x['ts']!r}", headers=auth)
         self.assertEqual([y["text"] for y in later["messages"]], ["newer"])
@@ -181,6 +181,17 @@ class PhoneApi(unittest.TestCase):
         status, _ = self.req("/api/phone/team", {"project": "deploy", "text": "seen"}, auth)   # the real crew.chat
         self.assertEqual(status, 200)
         self.assertEqual(core.team_read(crew.DEPLOY)[-1]["from"], core.HUMAN)
+
+    def test_team_post_reply_to(self):
+        auth = self.paired()
+        q = core.team_post("alpha", "Lead", "human", "ready @other?")
+        with mock.patch.object(crew, "enable"), mock.patch.object(crew, "deliver", return_value="queued"):
+            self.assertEqual(self.req("/api/phone/team", {"project": "alpha", "text": "yes", "reply_to": q["id"]}, auth)[0], 200)
+            self.assertEqual(self.req("/api/phone/team", {"project": "alpha", "text": "no", "reply_to": "bad"}, auth)[0], 200)
+        _, r = self.req("/api/phone/team?project=alpha", headers=auth)
+        by = {x["text"]: x for x in r["messages"]}
+        self.assertEqual(by["yes"]["reply_to"], {"id": q["id"], "from": "Lead", "excerpt": "ready other?"})
+        self.assertIsNone(by["no"]["reply_to"])
 
     def test_cli(self):
         def run(*argv, human=True):

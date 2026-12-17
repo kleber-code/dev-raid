@@ -69,10 +69,14 @@ GET /api/phone/team?project=<channel id>&since=<ts>&limit=100
 
 200 {"messages": [
   {"id": "1a2b3c4d", "ts": 1796900000.0, "from": "@raid", "to": "you", "text": "plain text", "kind": "msg", "avatar": "R", "icon": "terminal", "featured": false,
-   "attachments": []}
+   "attachments": [],
+   "reply_to": {"id": "9f8e7d6c", "from": "@raid", "excerpt": "PR #52 is green. Ship it?"}}      // null when it answers nothing
 ]}
 400 {"error": "unknown project"}
 ```
+
+`reply_to` (message `id`, its sender, the first 300 characters on one line, @mentions removed) is on a message that was
+sent as a reply: draw it as a small quote above the text; a tap scrolls to the message with that `id`, if you have it.
 
 Oldest first: the newest `limit` messages (default 100, 1..500) with `ts` greater than `since` (default 0). To poll, send
 the last `ts` you have. Kleber is `"you"`. `kind`: `msg`, `reply`, `progress`, `result`, `task`, `deploy`, `system`,
@@ -128,7 +132,7 @@ toml), office (doc(x), xls(x), ppt(x), odt, ods), archives (zip, gz, tar, 7z), a
 
 ```
 POST /api/phone/team
-{"project": "<channel id>", "text": "hello", "force": false}     // text is cut at 4000 characters; force: below
+{"project": "<channel id>", "text": "hello", "force": false, "reply_to": "<message id>"}     // text is cut at 4000 characters; force: below; reply_to is optional
 
 200 {"ok": true, "result": "to @raid: ..."}      // what the crew did with it, a short text to show
 400 {"error": "empty message" | "unknown project" | "unknown command /x (try /help)"}
@@ -136,6 +140,13 @@ POST /api/phone/team
 ```
 
 Same behaviour as typing in the web app: in a project it goes to its leader, in `general` to Luna.
+
+**Reply (like WhatsApp).** Send `reply_to` with the `id` of the message being answered. The agent receives
+`(reply to your message of 08:40: "<excerpt>")` before your text, so it knows what you answer; the message is stored
+with `reply_to` and every client shows the quote. An unknown id is ignored (the message is still sent). Put `@alias ` at
+the start of `text` yourself when the message you answer came from an agent (its `from`, e.g. `@raid`): it is what wakes
+that agent in `general`. Example:
+`{"project": "general", "text": "@raid yes, ship it", "reply_to": "9f8e7d6c"}`
 
 A busy leader normally gets the message later (`result` says `queued`). With `"force": true` it is typed into the
 leader **now**, together with everything already queued. It changes nothing for Luna. A leader that is showing a
