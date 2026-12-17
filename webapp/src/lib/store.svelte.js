@@ -33,6 +33,7 @@ export const S = $state({
   draft: "",
   attaching: false,                 // files, a send or a dictation under way in the composer: no automatic reload
   pending: [],                      // messages on their way (shown dimmed until the server answers)
+  replyTo: null,                    // the message being answered: {id, from, excerpt, color, icon, initial, image_url, featured}
   focusComposer: 0,                 // bumped to ask the composer for focus
   tab: load("tab", "live"),         // a project channel: live (the leader working) | channel (the relayed conversation)
   live: { events: [], offset: 0, transcript: null, state: "none", loading: true },
@@ -178,7 +179,7 @@ export function markSeen(ch) {
 export function select(ch, view = "chat") {
   if (ch !== S.channel) {
     feedToken++;
-    S.channel = ch; S.cards = []; S.feedLoading = true; S.activity = null; S.draft = "";
+    S.channel = ch; S.cards = []; S.feedLoading = true; S.activity = null; S.draft = ""; S.replyTo = null;
     save("channel", ch); resetLive();
     refreshFeed(); refreshActivity(); refreshLive();
   }
@@ -298,9 +299,23 @@ export function startPolling() {
 }
 
 // ---------------------------------------------------------------- actions
-export async function chat(text, channel = S.channel, title = "", force = false) {
+// Reply: quote a card in the composer. An agent's alias (the form that wakes it) goes at the start of the box; your own
+// lines and the crew's system lines get none.
+export const replyHandle = from => (/^@[\w-]+$/.test(from || "") ? from : from === "luna" ? "@luna" : "");
+export function startReply(c) {
+  const mention = replyHandle(c.from);
+  S.replyTo = { id: c.id, from: c.from === "you" ? "You" : c.from, excerpt: replyExcerpt(c), color: c.color || "system", icon: c.icon,
+    initial: c.initial, image_url: c.image_url, featured: c.featured };
+  if (mention && !S.draft.startsWith(mention + " ")) S.draft = mention + " " + S.draft.replace(/^@[\w-]+ /, "");
+  S.focusComposer++;
+}
+export const cancelReply = () => { S.replyTo = null; };
+export const replyExcerpt = c => String(c.display?.title || c.display?.summary || c.display?.body || c.display?.text || c.text || "")
+  .replace(/\s+/g, " ").trim().slice(0, 160);
+
+export async function chat(text, channel = S.channel, title = "", force = false, replyTo = "") {
   try {
-    const r = await post("chat", { channel, text, force });
+    const r = await post("chat", { channel, text, force, ...(replyTo ? { reply_to: replyTo } : {}) });
     showResult(r.result || "sent", title || text.split(" ")[0]);
     setTimeout(refreshFeed, 400); setTimeout(refreshLive, 600); setTimeout(refreshActivity, 1200); setTimeout(refreshOverview, 1500);
     return true;

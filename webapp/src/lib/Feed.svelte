@@ -3,7 +3,7 @@
   // crew's system lines (dimmed). How a message reads (report, worker result, reaction, folded, question) is c.display,
   // parsed by crew.parse_message. Texts are drawn by Rich.svelte (tables, code, bold, links), always as text.
   import { tick } from "svelte";
-  import { S, isProject, label, projectOf, select, openDiff, openCompare } from "./store.svelte.js";
+  import { S, isProject, label, projectOf, select, openDiff, openCompare, startReply } from "./store.svelte.js";
   import { recipients } from "./mentions.js";
   import { clipText } from "./markup.js";
   import Rich from "./Rich.svelte";
@@ -57,6 +57,33 @@
     return out;
   });
 
+  // Reply: the hover button (desktop), a double click, a swipe right or a long press (phone). Only real messages can be answered.
+  const canReply = c => !!c.id && ["msg", "reply", "result", "task", "think", "privilege", "deploy"].includes(c.type) && display(c).kind !== "reaction";
+  let menuFor = $state(null), flashId = $state(null), touch = null, pressTimer = 0;
+  const reply = c => { menuFor = null; startReply(c); };
+  function onDbl(e, c) {
+    if (!canReply(c) || e.target.closest("a, button, summary, input, textarea, img, video, audio")) return;
+    window.getSelection()?.removeAllRanges(); reply(c);
+  }
+  function tStart(e, c) {
+    if (!canReply(c) || e.touches.length !== 1) return;
+    const t = e.touches[0]; touch = { x: t.clientX, y: t.clientY, c, done: false };
+    clearTimeout(pressTimer); pressTimer = setTimeout(() => { if (touch) { touch.done = true; menuFor = c.id; } }, 500);
+  }
+  function tMove(e) {
+    if (!touch) return;
+    const t = e.touches[0], dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) clearTimeout(pressTimer);
+    if (!touch.done && dx > 70 && Math.abs(dy) < 30) { touch.done = true; reply(touch.c); }
+  }
+  function tEnd() { clearTimeout(pressTimer); touch = null; }
+  async function jump(id) {                                   // the quote was tapped: scroll to the original and flash it
+    const el = box?.querySelector(`[data-mid="${CSS.escape(id)}"]`);
+    if (!el) { return; }
+    el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    flashId = id; setTimeout(() => { if (flashId === id) flashId = null; }, 1600);
+  }
+
   const pending = $derived(S.pending.filter(p => p.channel === S.channel && !S.cards.some(c => c.from === "you" && c.text === p.text)));
 
   function onScroll() {
@@ -90,6 +117,14 @@
   {#if c.via}
     {#if projectOf(c.via)}<button type="button" class="via-tag" title={`Open #${c.via_alias}`} onclick={() => select(c.via)}>{c.via_alias}</button>
     {:else}<span class="via-tag">{c.via_alias}</span>{/if}
+  {/if}
+{/snippet}
+
+<!-- the message a card answers: a small bordered block; a tap goes to the original -->
+{#snippet quote(q)}
+  {#if q?.excerpt}
+    <button type="button" class="quote" aria-label="Go to the message you answered: {q.excerpt}" onclick={() => jump(q.id)}>
+      <span class="quote-who">{q.from}</span><span class="quote-text">{q.excerpt}</span></button>
   {/if}
 {/snippet}
 
@@ -211,7 +246,8 @@
         {@const rv = reviewOf(c)}
         {@const mine = c.from === "you"}
         {@const rc = recipients(c.to, mine)}
-        <article class="card c-{c.color || 'system'} t-{c.type} k-{display(c).kind}" class:question={display(c).highlight === "question"} class:mine class:cont={r.cont} title={mine ? hm(c.ts) : undefined}>
+        <article class="card c-{c.color || 'system'} t-{c.type} k-{display(c).kind}" class:question={display(c).highlight === "question"} class:mine class:cont={r.cont} class:flash={flashId === c.id} data-mid={c.id} title={mine ? hm(c.ts) : undefined}
+          ondblclick={e => onDbl(e, c)} ontouchstart={e => tStart(e, c)} ontouchmove={tMove} ontouchend={tEnd} ontouchcancel={tEnd}>
           {#if mine}<span class="sr-only">you, {hm(c.ts)}</span>{/if}
           {#if !r.cont && (!mine || rc.length || c.via || typeLabel[c.type] || statusOf(c))}
             <header class="card-head">
@@ -230,6 +266,7 @@
             <span class="rcpt" aria-label="to {rc.join(', ')}">{#each rc as x}<span class="rcpt-chip">{x}</span>{/each}</span>
           {/if}
           <div class="bubble">
+            {@render quote(c.reply_to)}
             {@render body(c)}
             {#if rv}
               <div class="btn-row">
@@ -238,12 +275,19 @@
               </div>
             {/if}
           </div>
+          {#if canReply(c)}
+            <button type="button" class="reply-btn" aria-label="Reply to this message" title="Reply" onclick={() => reply(c)}><Icon name="reply" size={15} /></button>
+            {#if menuFor === c.id}
+              <div class="reply-menu" role="menu"><button type="button" role="menuitem" onclick={() => reply(c)}><Icon name="reply" size={16} /> Reply</button>
+                <button type="button" role="menuitem" onclick={() => (menuFor = null)}>Cancel</button></div>
+            {/if}
+          {/if}
         </article>
         {#if r.reactions.length}{@render chips(r.reactions, mine)}{/if}
       {/if}
     {/each}
     {#each pending as p (p.id)}
-      <article class="card c-human mine pending"><div class="bubble"><div class="card-text">{@render linked(withNames(p.text))}</div><span class="sending">sending…</span></div></article>
+      <article class="card c-human mine pending"><div class="bubble">{@render quote(p.reply)}<div class="card-text">{@render linked(withNames(p.text))}</div><span class="sending">sending…</span></div></article>
     {/each}
   {/if}
 </div>

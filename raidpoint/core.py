@@ -896,11 +896,12 @@ def whoami(project=None):
             if p["id"] == pid: return p["title"]
     return f"agent {pid}"
 
-def team_post(project, frm, to, text, kind="msg"):
+def team_post(project, frm, to, text, kind="msg", reply_to=None):
     """append a message to the project's team channel. to: 'human', 'all' or an agent name. Returns the message."""
     text = clip(text)
     if not text: raise ValueError("empty message")
     m = {"id": uuid.uuid4().hex[:8], "ts": time.time(), "from": frm or HUMAN, "to": to or "all", "text": text, "kind": kind}
+    if reply_to: m["reply_to"] = reply_to                   # {id, from, excerpt}: the message this one answers
     with open(TEAMDIR / f"{safe_name(project)}.jsonl", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.write(json.dumps(m, ensure_ascii=False) + "\n")

@@ -3,11 +3,12 @@
   // commands and leaders. Files (attach, paste or drop) are uploaded and sent as "[image] <path>" / "[file] <path>"
   // lines, so agents can open them and the chat shows them. The mic dictates live: the text builds in the box while you talk (server transcription).
   import { untrack } from "svelte";
-  import { S, isProject, superOf, label, chat, upload, toast } from "./store.svelte.js";
+  import { S, isProject, superOf, label, chat, upload, toast, cancelReply } from "./store.svelte.js";
   import { segmenter, wavB64 } from "./dictation.js";
   import { post } from "./api.js";
   import { sizeText, withNames } from "./files.js";
   import Icon from "./Icon.svelte";
+  import Avatar from "./Avatar.svelte";
 
   let ta = $state(), fileIn = $state();
   let atts = $state([]);                 // {id, name, size, url (blob preview of an image), line?, busy, pct, abort}
@@ -66,18 +67,19 @@
     const text = [S.draft.trim(), ...lines].filter(Boolean).join("\n");
     if (!text) return;
     // the box clears at once (waking a leader can take seconds); the text comes back if the server refuses it
-    const draft = S.draft, kept = atts, pid = Date.now() + Math.random();
-    sending = true; S.draft = ""; atts = [];
-    S.pending.push({ id: pid, text, channel: S.channel });
-    const ok = await chat(text, S.channel, "", force);
+    const draft = S.draft, kept = atts, pid = Date.now() + Math.random(), quoted = S.replyTo;
+    sending = true; S.draft = ""; atts = []; S.replyTo = null;
+    S.pending.push({ id: pid, text, channel: S.channel, reply: quoted });
+    const ok = await chat(text, S.channel, "", force, quoted?.id || "");
     S.pending = S.pending.filter(x => x.id !== pid);
     sending = false;
     if (ok) kept.forEach(forget);
-    else if (!S.draft && !atts.length) { S.draft = draft; atts = kept; }
+    else if (!S.draft && !atts.length) { S.draft = draft; atts = kept; S.replyTo ??= quoted; }
     ta?.focus();
   }
 
   function onKey(e) {
+    if (e.key === "Escape" && S.replyTo && !suggestions.length) { cancelReply(); e.preventDefault(); return; }
     if (suggestions.length) {
       if (e.key === "ArrowDown") { sel = (sel + 1) % suggestions.length; e.preventDefault(); return; }
       if (e.key === "ArrowUp") { sel = (sel - 1 + suggestions.length) % suggestions.length; e.preventDefault(); return; }
@@ -199,6 +201,13 @@
           <span class="s-text">{s.text}</span><span class="s-desc">{s.desc}</span></button></li>
       {/each}
     </ul>
+  {/if}
+  {#if S.replyTo}
+    <div class="quote-bar c-{S.replyTo.color}">
+      <Avatar name={S.replyTo.from} icon={S.replyTo.icon} initial={S.replyTo.initial} url={S.replyTo.image_url} color={S.replyTo.color} featured={S.replyTo.featured} />
+      <span class="quote-info"><span class="quote-who">Replying to {S.replyTo.from}</span><span class="quote-text">{S.replyTo.excerpt}</span></span>
+      <button type="button" class="icon-btn small" aria-label="Cancel reply" title="Cancel reply (Esc)" onclick={cancelReply}><Icon name="x" size={14} /></button>
+    </div>
   {/if}
   {#if atts.length}
     <div class="atts">

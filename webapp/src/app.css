@@ -766,3 +766,29 @@ video.player { max-height: 320px; border-radius: var(--radius-lg); background: #
 .badge.euclid { background: var(--color-euclid-bg); color: var(--color-euclid); }
 .badge.keter { background: var(--color-keter-bg); color: var(--color-keter); }
 
+
+/* reply to a message: the quote in a card, the quote bar over the composer, the hover button and the long-press menu */
+.card { position: relative; }
+.card.flash .bubble { animation: flash 1.6s ease-out; }
+@keyframes flash { 0%, 60% { background: var(--color-accent-soft); } }
+@media (prefers-reduced-motion: reduce) { .card.flash .bubble { animation: none; outline: 2px solid var(--color-accent); } }
+.quote { display: block; width: 100%; margin: 0 0 var(--space-2); padding: var(--space-1) var(--space-3); text-align: left; cursor: pointer; font: inherit;
+  font-size: var(--font-size-sm); color: var(--color-text); background: var(--color-surface-2); border: 1px solid var(--color-border);
+  border-left: 3px solid var(--who, var(--color-border-control)); border-radius: var(--radius-sm); }
+.quote-who { display: block; font-weight: 600; color: var(--color-text); }
+.quote-text { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.reply-btn { position: absolute; top: 0; right: calc(-1 * var(--space-8)); display: inline-flex; padding: var(--space-1); border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); cursor: pointer; opacity: 0; transition: opacity var(--motion-fast); }
+.card.mine .reply-btn { right: auto; left: calc(-1 * var(--space-8)); }
+.card:hover .reply-btn, .reply-btn:focus-visible { opacity: 1; }
+@media (hover: none) { .reply-btn { display: none; } }
+.reply-menu { position: absolute; z-index: 5; top: 100%; left: 0; display: flex; flex-direction: column; min-width: 140px; padding: var(--space-1);
+  border: 1px solid var(--color-border-control); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
+.card.mine .reply-menu { left: auto; right: 0; }
+.reply-menu button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3); border: 0; background: none; color: var(--color-text);
+  font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-sm); min-height: 44px; }
+.reply-menu button:hover, .reply-menu button:focus-visible { background: var(--color-surface-2); }
+.quote-bar { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border); border-left: 3px solid var(--who, var(--color-border-control)); border-radius: var(--radius-lg); background: var(--color-surface-2); }
+.quote-bar .quote-info { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--font-size-sm); }
+.quote-bar .quote-text { -webkit-line-clamp: 2; line-clamp: 2; }
