@@ -1203,7 +1203,7 @@
   "name": "whatsapp_send"
  },
  {
-  "description": "Events that need Kleber, for his phone (Luna only): deployed, approval, ready_to_test, blocked, decision, incident, task_done, task_blocked, done. since_id= the last id you have. Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked}], last_id}",
+  "description": "Events that need Kleber, for his phone (Luna only): deployed, approval, ready_to_test, blocked, decision, incident, task_done, task_blocked, done. since_id= the last id you have. Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked, digest?}], last_id}. digest: true = for the morning/night summary only, do not push it to Kleber's phone",
   "inputSchema": {
    "properties": {
     "limit": {

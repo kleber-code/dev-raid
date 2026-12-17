@@ -80,13 +80,39 @@ class Sources(unittest.TestCase):
             self.assertEqual(notify.check_prs(), [])
 
 
+class Digest(unittest.TestCase):
+    """Kleber 17/12: done/deployed reports go to Luna's summary, not to his phone; decisions still push"""
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        p = mock.patch.object(notify, "_file", lambda: self.d / "n.jsonl"); p.start(); self.addCleanup(p.stop)
+
+    def test_quiet_kinds_marked(self):
+        with mock.patch.object(core, "load_config", lambda: {}):
+            d = notify.emit("deployed", "normal", "p", "a"); t = notify.emit("task_done", "normal", "p", "b")
+            q = notify.emit("decision", "urgent", "p", "c"); a = notify.emit("approval", "urgent", "p", "d")
+            f = notify.emit("incident", "urgent", "p", "e")
+        self.assertTrue(d["digest"] and t["digest"])
+        for e in (q, a, f): self.assertNotIn("digest", e)
+
+    def test_config_overrides(self):
+        with mock.patch.object(core, "load_config", lambda: {"notify": {"digest_kinds": []}}):
+            self.assertNotIn("digest", notify.emit("deployed", "normal", "p", "a"))
+        with mock.patch.object(core, "load_config", lambda: {"notify": {"digest_kinds": ["decision"]}}):
+            self.assertNotIn("digest", notify.emit("decision", "urgent", "p", "a"))   # urgent never goes quiet
+
+    def test_no_desktop_fallback_for_digest(self):
+        with mock.patch.object(core, "load_config", lambda: {}):
+            notify.emit("done", "normal", "p", "a"); b = notify.emit("blocked", "urgent", "p", "b")
+        self.assertEqual([e["id"] for e in notify.unacked(now=time.time() + 300)], [b["id"]])
+
+
 class Fallback(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
         p = mock.patch.object(notify, "_file", lambda: self.d / "n.jsonl"); p.start(); self.addCleanup(p.stop)
 
     def test_only_old_unacked(self):
-        a = notify.emit("deployed", "normal", "p", "a"); b = notify.emit("approval", "urgent", "p", "b")
+        a = notify.emit("blocked", "normal", "p", "a"); b = notify.emit("approval", "urgent", "p", "b")
         notify.ack(a["id"])
         self.assertEqual(notify.unacked(now=time.time()), [])                       # too new
         self.assertEqual([e["id"] for e in notify.unacked(now=time.time() + 300)], [b["id"]])

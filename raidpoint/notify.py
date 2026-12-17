@@ -17,6 +17,9 @@ KINDS = {"DEPLOYED": ("deployed", "normal"), "DONE": ("done", "normal"), "READY 
 _HEAD = re.compile(r"^\s*\[([^\]]{1,40})\]\s*(DEPLOYED|READY TO TEST|DONE|BLOCKED|NEED-DECISION|FAILED)\b\s*:?\s*(.*)$", re.I)
 _URL = re.compile(r"https?://\S+")
 _HTTPS = re.compile(r"https://[^\s<>()\[\]\"'`]+")
+# Kleber 17/12: too much text. These kinds are for Luna's morning/night summary, not a push to his phone; decisions,
+# approvals, blocked and incidents still reach him at once. [notify] digest_kinds overrides the list ([] = push all).
+DIGEST_KINDS = ("done", "deployed", "ready_to_test", "task_done", "pr")
 MAX_WATCHERS = 5
 WEBHOOK_TIMEOUT, WEBHOOK_RETRIES, WEBHOOK_PAUSE = 5, 2, 0.5
 
@@ -34,6 +37,12 @@ def _read():
     return out
 
 
+def digest_kinds():
+    try: v = (core.load_config().get("notify") or {}).get("digest_kinds")
+    except Exception: v = None
+    return set(DIGEST_KINDS if v is None else [str(x) for x in v])
+
+
 def emit(kind, priority, project, title, body="", link=""):
     """record one event (never raises: a notification must not break the caller)"""
     try:
@@ -48,6 +57,7 @@ def emit(kind, priority, project, title, body="", link=""):
             ev = {"id": last + 1, "ts": time.time(), "priority": "urgent" if priority == "urgent" else "normal",
                   "kind": kind, "project": project or "", "title": str(title)[:140], "body": str(body)[:2800 if kind == "approval" else 600],
                   "link": str(link)[:500], "acked": False}
+            if priority != "urgent" and kind in digest_kinds(): ev["digest"] = True     # summary only, no push
             lines = (lines + [json.dumps(ev, ensure_ascii=False)])[-KEEP:]
             f.seek(0); f.truncate(); f.write("\n".join(lines) + "\n")
         _push(ev)
@@ -219,7 +229,7 @@ def events(since_id=0, limit=100):
 def unacked(min_age=120, max_age=3600, now=None):
     """events Luna did not take within min_age seconds: the desktop fallback shows only these"""
     now = now or time.time()
-    return [e for e in _read() if not e.get("acked") and min_age <= now - e.get("ts", 0) <= max_age]
+    return [e for e in _read() if not e.get("acked") and not e.get("digest") and min_age <= now - e.get("ts", 0) <= max_age]
 
 
 def ack(eid):
@@ -259,7 +269,8 @@ def catalog():
     return {
         "notify_events": ("Events that need Kleber, for his phone (Luna only): deployed, approval, ready_to_test, blocked, "
                           "decision, incident, task_done, task_blocked, done. since_id= the last id you have. "
-                          "Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked}], last_id}",
+                          "Returns {events:[{id, ts, priority: urgent|normal, kind, project, title, body, link, acked, digest?}], last_id}. "
+                          "digest: true = for the morning/night summary only, do not push it to Kleber's phone",
                           _s({"since_id": {"type": "integer"}, "limit": {"type": "integer"}}), t_notify_events),
         "notify_ack": ("Luna has stored/pushed this event (Luna only): the desktop fallback stays quiet for it",
                        _s({"id": {"type": "integer"}}, ["id"]), t_notify_ack),
