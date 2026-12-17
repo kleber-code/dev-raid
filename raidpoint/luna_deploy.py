@@ -12,7 +12,7 @@ from . import core, crew, phone_status
 DEFAULTS = {"enabled": False, "repo": "", "branch": "main", "check_every": 300, "keep_images": 3,
             "allow_no_checks": True,            # a repo WITHOUT CI may deploy: the full test suite runs in the new image first
             "run_as": "",                       # user that owns the clone and the gh login (default: the hub's user)
-            "container": "suna-hermes", "image": "suna-hermes", "project": "dev-raid",
+            "container": "suna-hermes", "image": "suna-hermes", "project": "suna-v2",
             "health_url": "http://127.0.0.1:4820/health",
             # the Dockerfile deletes hermes_core/tests and has no pytest: the tests are mounted and pytest installed
             # in a throwaway container of the new image
