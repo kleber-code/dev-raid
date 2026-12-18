@@ -234,7 +234,7 @@ def act(path, b):
     if path == "/api/kanban/move":                                              # Kleber only (kanban.move refuses agents)
         from . import kanban
         return {"ok": True, "task": kanban.move(str(b.get("project", "")), str(b.get("id", "")), str(b.get("status", "")), core.HUMAN)}
-    p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload", "/api/transcribe") else None
+    p = _proj(str(b.get("project", ""))) if path not in ("/api/approve", "/api/chat", "/api/upload", "/api/transcribe", "/api/polish") else None
     if path == "/api/envs":                                                     # Kleber adds or removes a secret / app env var
         from . import crew, webenv
         if not crew.is_human(): raise PermissionError("only Kleber can change secrets")
@@ -315,15 +315,12 @@ def act(path, b):
         try: base64.b64decode(audio[:64] + "=" * (-len(audio[:64]) % 4), validate=False)
         except Exception: raise ValueError("bad audio")
         wc = core.load_config().get("web") or {}
-        model = wc.get("stt_model") or llm.STT_MODEL
-        fast = wc.get("stt_fast_model") or llm.STT_FAST_MODEL                     # live pieces: speed matters
+        return {"ok": True, "text": llm.transcribe(audio, str(b.get("lang") or "pt-BR"), wc.get("stt_model") or llm.STT_MODEL)}
+    if path == "/api/polish":                                                   # the finished dictation -> one clear message
+        from . import llm
         names = sorted({(v.get("alias") or k) for k, v in core.load_projects().items()
-                        if isinstance(v, dict) and not k.startswith("_")})        # cheap: no tmux calls per piece
-        lang = str(b.get("lang") or "pt-BR")
-        if b.get("fast"):
-            try: return {"ok": True, "text": llm.transcribe(audio, lang, fast, words=names)}
-            except Exception: pass                                                # the fast model failed: the strong one
-        return {"ok": True, "text": llm.transcribe(audio, lang, model, words=names)}
+                        if isinstance(v, dict) and not k.startswith("_")})
+        return {"ok": True, "text": llm.polish(core.clip(str(b.get("text", "")), MAX_MSG), str(b.get("lang") or "pt-BR"), names)}
     if path == "/api/interrupt":                                                # Esc in the leader's pane: it stops and waits
         from . import live
         return live.interrupt(p)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The microphone writes only what you say:** noise no longer turns into words ("Luna", "deploy"), and the finished dictation
+  is cleaned into one clear message (no "um", no repeats). Update the server.
 - **Send waits for the microphone:** Send (or Enter) while you dictate stops the mic, waits for the last words and sends one
   complete message; Esc cancels. Short last words are kept, and changing channel never mixes drafts. Update the server.
 - **Pictures in the live view:** when an agent opens an image, the live view shows it (tap for full size) instead of the word

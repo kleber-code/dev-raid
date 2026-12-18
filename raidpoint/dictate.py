@@ -1,6 +1,6 @@
 """Dictation on this computer for anything, including a TUI over SSH: the audio never leaves the PC as audio, only the
 text does (typed into the focused window, so ssh just carries keystrokes). `devraid dictate` toggles: the first
-call starts recording (PipeWire), the second transcribes (same model and glossary as the web mic) and types the text
+call starts recording (PipeWire), the second transcribes (same model as the web mic) and types the text
 with wtype, or copies it (wl-copy) and says so when wtype is missing. Bind it to a key in the compositor."""
 import base64, os, shutil, signal, subprocess, time
 from pathlib import Path
@@ -21,10 +21,6 @@ def _notify(text, urgent=False):
 def _alive(pid):
     try: os.kill(pid, 0); return True
     except OSError: return False
-
-
-def _words():
-    return sorted({(v.get("alias") or k) for k, v in core.load_projects().items() if isinstance(v, dict) and not k.startswith("_")})
 
 
 def output(text):
@@ -52,7 +48,7 @@ def toggle(lang="pt-BR"):
             _notify("curto demais, nada gravado"); return ""
         _notify("transcrevendo…")
         from . import llm
-        try: text = llm.transcribe(base64.b64encode(wav.read_bytes()).decode(), lang, words=_words()).strip()
+        try: text = llm.transcribe(base64.b64encode(wav.read_bytes()).decode(), lang).strip()
         except Exception as e:
             _notify(f"falhou: {str(e)[:120]} (o áudio ficou em {wav})", urgent=True); return ""
         if not text: _notify("não ouvi nada"); return ""

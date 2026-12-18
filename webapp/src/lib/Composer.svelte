@@ -127,8 +127,9 @@
   // once and its text goes into the message box, in order. A piece that fails is retried; silence is never sent. The
   // whole recording is kept, so a failed piece never costs the message: "retry" transcribes everything again.
   // Send while recording (or while the last words are being written) stops the mic and waits: the message goes out once,
-  // complete. If a piece could not be transcribed it does not go out; the text stays in the box.
+  // complete. At the end the whole text is cleaned once (/api/polish). If a piece could not be transcribed it does not go out; the text stays in the box.
   const SR = !!(navigator.mediaDevices && (window.AudioContext || window.webkitAudioContext));
+  const POLISH_MS = 12000;               // a message never waits longer than this for its clean version
   const TAIL_MS = 300;                   // the mic stays open this long after "stop": people tap on their last word
   let listening = $state(false), busy = $state(false), secs = $state(0), live = $state(""), failedAudio = $state(null);
   let queued = $state(null);             // a message waiting for its last words: {force, channel, lines, reply, left}
@@ -151,9 +152,9 @@
     if (ctx.state === "suspended") ctx.resume();
     base = S.draft; failedAudio = null; queued = null; secs = 0; live = "";
     const speech = lang;
-    const d = dict = dictation(async chunks => (await post("transcribe", { audio: wavB64(chunks), lang: speech, fast: true })).text, {
+    const d = dict = dictation(async chunks => (await post("transcribe", { audio: wavB64(chunks), lang: speech })).text, {
       onText: (heard, waiting) => { if (S.channel === channel) S.draft = joined(heard); live = waiting ? "…" : ""; },
-      onDone: (heard, failed) => finish(d, heard, failed),
+      onDone: (heard, failed) => finish(d, heard, failed, speech),
     });
     const rate = ctx.sampleRate;
     const srcNode = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1);
@@ -177,7 +178,19 @@
     queued = { force, channel: S.channel, lines: atts.filter(a => a.line).map(a => a.line), reply: S.replyTo?.id || "", left: false };
     stopMic();
   }
-  async function finish(d, heard, failed) {
+  // The complete dictation -> one clear message (no "um", no repeats). Never in the way: slow or failed = the raw words.
+  async function clean(heard, speech) {
+    const raw = new Promise(done => setTimeout(() => done(heard), POLISH_MS));
+    return Promise.race([raw, post("polish", { text: heard, lang: speech }).then(r => r.text || heard, () => heard)]);
+  }
+  async function finish(d, heard, failed, speech) {
+    if (heard && !failed) {
+      const shown = S.draft; live = "…";
+      const text = await clean(heard, speech);
+      if (d !== dict) return;                                 // dropped meanwhile (another channel)
+      if (S.draft === shown && shown === joined(heard)) S.draft = joined(text);   // never over something typed since
+      heard = text;
+    }
     const q = queued; queued = null; busy = false; live = "";
     if (failed) {
       if (q?.left) { toast(`the message to ${label(q.channel)} was not sent: a part was not transcribed`, "error"); return; }
@@ -196,7 +209,7 @@
     failedAudio = null;
     if (queued) { queued.left = true; return; }
     if (!(listening || busy)) return;
-    dict?.cancel();
+    dict?.cancel(); dict = null;
     if (listening) closeMic(mic);
     listening = busy = false; live = "";
   }); });
@@ -204,13 +217,13 @@
   onDestroy(() => { if (queued) queued.left = true; else stopMic(); });
   async function retryAll() {                                 // the whole recording again, in one piece
     if (!failedAudio || busy) return;
-    const audio = failedAudio, channel = S.channel; busy = true;
+    const audio = failedAudio, channel = S.channel, speech = lang; busy = true;
     let t = "";
-    try { t = ((await post("transcribe", { audio: wavB64(audio), lang })).text || "").trim(); }
+    try { t = ((await post("transcribe", { audio: wavB64(audio), lang: speech })).text || "").trim(); }
     catch { /* finish() says it */ }
     if (S.channel !== channel && !queued) return;
     if (t) { failedAudio = null; if (S.channel === channel) S.draft = joined(t); }
-    finish({ all: () => audio }, t, !t);
+    finish(dict = { all: () => audio, cancel() {} }, t, !t, speech);
   }
   function toggleLang() { lang = lang === "pt-BR" ? "en-US" : "pt-BR"; localStorage.setItem("devraid.lang", lang); }
 </script>
