@@ -52,6 +52,47 @@ class Crew(unittest.TestCase):
         crew.unlock("cmd"); self.assertEqual(crew.pick("leader"), "cmd:cat")
         self.assertFalse(crew.available("cmd:no-such-cli-xyz")[0])
 
+    def test_agy_is_light_and_a_model_it_dropped_is_skipped(self):
+        self.conf["crew"] = {}
+        for tier in crew.DEFAULT_CHAINS:
+            for l in crew.chain(tier):
+                if l.startswith("agy:"): self.assertRegex(l, r"^agy:gemini-4-hydrogen-(low|medium)$")
+        old = crew.AGY_MODELS; crew.AGY_MODELS = self.tmp / "agy-models.json"; self.addCleanup(setattr, crew, "AGY_MODELS", old)
+        with mock.patch.object(crew.shutil, "which", return_value="/usr/bin/agy"):
+            self.assertTrue(crew.available("agy:gone-model")[0])                     # the list is unknown: try it
+            crew.AGY_MODELS.write_text(json.dumps({"ts": time.time(), "ok": True, "ids": ["gemini-4-hydrogen-low"]}))
+            self.assertTrue(crew.available("agy:gemini-4-hydrogen-low")[0])
+            ok, why = crew.available("agy:gone-model"); self.assertFalse(ok); self.assertIn("no model", why)
+
+    def test_agy_model_list_is_read_once_and_kept_when_agy_fails(self):
+        old = crew.AGY_MODELS; crew.AGY_MODELS = self.tmp / "agy-models.json"; self.addCleanup(setattr, crew, "AGY_MODELS", old)
+        done = lambda rc, out: subprocess.CompletedProcess([], rc, out, "")
+        with mock.patch.dict(os.environ), mock.patch.object(crew.subprocess, "run") as run:
+            os.environ.pop("RAIDPOINT_TESTING", None)
+            run.return_value = done(0, "Fetching available models...\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n")
+            self.assertEqual(crew.agy_models(), {"gemini-4-hydrogen-low"}); crew.agy_models()
+            self.assertEqual(run.call_count, 1)
+            d = json.loads(crew.AGY_MODELS.read_text()); d["ts"] = 0; crew.AGY_MODELS.write_text(json.dumps(d))
+            run.return_value = done(1, "")
+            self.assertEqual(crew.agy_models(), {"gemini-4-hydrogen-low"})
+
+    def test_agy_workers_are_capped(self):
+        self.conf["crew"] = {"worker": ["agy:gemini-4-hydrogen-low"], "max_workers": 10, "max_workers_total": 16, "min_free_mb": 1}
+        crew._save({"demo": {f"w-{i}": {"role": "worker", "link": "agy:gemini-4-hydrogen-low"} for i in range(2)}})
+        busy = [{"name": f"w-{i}", "role": "worker", "link": "agy:gemini-4-hydrogen-low", "state": "working"} for i in range(2)]
+        with mock.patch.object(crew, "members", return_value=busy), mock.patch.object(crew, "available", return_value=(True, "")), \
+                mock.patch.object(crew, "_spawn") as spawn:
+            with self.assertRaisesRegex(RuntimeError, "max_agy_workers"): crew.spawn_worker("demo", "x")
+            spawn.assert_not_called()
+
+    def test_claude_gets_a_small_context_window_and_agy_quota_is_seen(self):
+        with mock.patch.dict(os.environ), mock.patch.object(core, "spawn_pane", return_value=("%1", self.dir, None)) as sp, \
+                mock.patch.object(core, "register_agent"):
+            os.environ.pop("RAIDPOINT_TESTING", None)
+            crew._spawn("demo", crew.LEADER, "claude:opus", "hi", worktree=False)
+        self.assertEqual(sp.call_args.kwargs["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
+        self.assertTrue(crew.SCREEN_LIMIT_RE.search("Individual quota reached. Please upgrade your subscription"))
+
     def test_claude_counts_as_out_at_97_percent(self):
         core.PLAN_FILE.write_text(json.dumps({"ts": time.time(), "five_hour": {"used_percentage": 98, "resets_at": time.time() + 3600}}))
         ok, why = crew._claude_state(); self.assertFalse(ok); self.assertIn("5h", why)
