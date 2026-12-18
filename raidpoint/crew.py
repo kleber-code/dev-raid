@@ -1013,7 +1013,7 @@ CHAT_HELP = """commands:
   /steer w-x <text>  correct a worker                   /stop w-x        stop a worker
   /think <question>  a deeper answer                    /night on|off    the night shift
   /image <description>  generate an image and post it here
-  /models            which model everybody uses · /models sonnet|best|agy-sonnet|agy-haiku|auto changes everybody
+  /models            which model everybody uses · /models best|sonnet|google|glm|deepseek|agy-sonnet|agy-haiku|auto changes everybody
   /models leader haiku · /models @scm leader opus      one role, for everybody or for one project
   /wake @scm  /sleep @scm      /alias <name> <project>
   /avatar <icon|https url>   your icon in every chat (/avatar off)
