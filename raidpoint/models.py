@@ -11,12 +11,16 @@ TIERS = ("leader", "worker", "thinker")
 OPTIONS = {                                       # what the panel offers; agy only in its light versions (its quota is small)
     "claude:opus": "Opus", "claude:sonnet": "Sonnet", "claude:haiku": "Haiku",
     "agy:gemini-4-hydrogen-low": "agy light", "agy:gemini-4-hydrogen-medium": "agy medium",
-    "opencode:opencode/deepseek-v4.1-flash-free": "DeepSeek free", "opencode:opencode/glm-5.3-flash-free": "GLM free",
+    "opencode:opencode/deepseek-v4.1-flash-free": "DeepSeek flash", "opencode:opencode/glm-5.3-flash-free": "GLM flash",
 }
 _AGY = "agy:gemini-4-hydrogen-low"
-MODES = {
-    "best":       ("Best", "Opus leaders, Sonnet workers", ("claude:opus", "claude:sonnet", "claude:opus")),
-    "sonnet":     ("All Sonnet", "everybody on Sonnet", ("claude:sonnet",) * 3),
+_DS, _GLM = "opencode:opencode/deepseek-v4.1-flash-free", "opencode:opencode/glm-5.3-flash-free"
+MODES = {                                         # id: (name, what, (leader, worker, thinker)); the old ids best/sonnet stay
+    "best":       ("Claude", "Opus leaders, Sonnet workers", ("claude:opus", "claude:sonnet", "claude:opus")),
+    "sonnet":     ("Claude lite", "Sonnet for everybody", ("claude:sonnet",) * 3),
+    "google":     ("Google", "Hydrogen for everybody", (_AGY, _AGY, "agy:gemini-4-hydrogen-medium")),
+    "glm":        ("GLM", "GLM flash for everybody", (_GLM,) * 3),
+    "deepseek":   ("DeepSeek", "DeepSeek flash for everybody", (_DS,) * 3),
     "agy-sonnet": ("agy + Sonnet", "agy leaders, Sonnet workers", (_AGY, "claude:sonnet", "claude:sonnet")),
     "agy-haiku":  ("agy + Haiku", "agy leaders, Haiku workers", (_AGY, "claude:haiku", "claude:sonnet")),
 }

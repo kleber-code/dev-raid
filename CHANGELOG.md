@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- **You choose the models:** the new Models panel (or `/models` in a channel) puts everybody on Sonnet, on agy + Sonnet, on
-  agy + Haiku or back on Opus with one tap, or sets one role or one project. New agents start on it at once; a running
+- **You choose the models:** the new Models panel (or `/models` in a channel) puts everybody on Claude, Claude lite, Google, GLM or DeepSeek (or agy leaders with
+  Sonnet or Haiku workers) with one tap, or sets one role or one project. New agents start on it at once; a running
   leader moves when it is idle, and keeps its conversation between Claude models. Update the server.
 - **The microphone writes only what you say:** noise no longer turns into words ("Luna", "deploy"), and the finished dictation
   is cleaned into one clear message (no "um", no repeats). Update the server.
