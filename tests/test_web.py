@@ -131,31 +131,55 @@ class Web(unittest.TestCase):
         from raidpoint import llm
         seen = {}
         old = llm.transcribe; self.addCleanup(setattr, llm, "transcribe", old)
-        llm.transcribe = lambda audio, lang="pt-BR", model=None, words=(): (seen.update(lang=lang, n=len(audio), model=model, words=words), "abre o projeto scm")[1]
+        llm.transcribe = lambda audio, lang="pt-BR", model=None: (seen.update(lang=lang, n=len(audio), model=model), "abre o projeto scm")[1]
         import base64
         code, r = self.j("/api/transcribe", {"audio": base64.b64encode(b"RIFF....WAVEfmt " + b"\0" * 64).decode(), "lang": "pt-BR"})
-        self.assertEqual((code, r["text"]), (200, "abre o projeto scm")); self.assertEqual(seen["lang"], "pt-BR")
+        self.assertEqual((code, r["text"]), (200, "abre o projeto scm")); self.assertEqual((seen["lang"], seen["model"]), ("pt-BR", llm.STT_MODEL))
         self.assertEqual(self.j("/api/transcribe", {"audio": ""})[0], 400)
         self.assertEqual(self.j("/api/transcribe", {"audio": "x"}, raid=False)[0], 403)      # same guards as every write
-        # live pieces use the fast model; if it fails, the strong one answers (the piece is never lost)
-        calls = []
-        def fake(audio, lang="pt-BR", model=None, words=()):
-            calls.append(model)
-            if model == llm.STT_FAST_MODEL: raise RuntimeError("provider down")
-            return "depois faz o deploy"
-        llm.transcribe = fake
-        wav = base64.b64encode(b"RIFF....WAVEfmt " + b"\0" * 64).decode()
-        code, r = self.j("/api/transcribe", {"audio": wav, "lang": "pt-BR", "fast": True})
-        self.assertEqual((code, r["text"]), (200, "depois faz o deploy")); self.assertEqual(calls, [llm.STT_FAST_MODEL, llm.STT_MODEL])
-        llm.transcribe = old
-        class FakeOR:                                                                         # "[silence]" is nothing said
-            def _open(self, *a, **k):
-                import io, json as _j
-                class R(io.BytesIO):
-                    def __enter__(s): return s
-                    def __exit__(s, *x): pass
-                return R(_j.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "[silence]"}}]}).encode())
-        self.assertEqual(llm.transcribe("AAAA", client=FakeOR()), "")
+
+    def test_polish_gets_the_project_names(self):
+        from raidpoint import llm
+        seen = {}
+        old = llm.polish; self.addCleanup(setattr, llm, "polish", old)
+        llm.polish = lambda text, lang="pt-BR", words=(): (seen.update(text=text, lang=lang, words=words), "limpo")[1]
+        code, r = self.j("/api/polish", {"text": "é, o o texto", "lang": "en-US"})
+        self.assertEqual((code, r["text"]), (200, "limpo")); self.assertEqual((seen["text"], seen["lang"]), ("é, o o texto", "en-US"))
+        self.assertTrue(seen["words"])
+        self.assertEqual(self.j("/api/polish", {"text": "x"}, raid=False)[0], 403)
+
+    def test_noise_never_becomes_words(self):
+        from raidpoint import llm
+        import io
+        class FakeOR:
+            def __init__(self, *answers, why="stop"): self.answers, self.why, self.asked = list(answers), why, []
+            def _open(self, method, path, body=None, **k):
+                self.asked.append(body)
+                return io.BytesIO(json.dumps({"choices": [{"finish_reason": self.why, "message": {"content": self.answers.pop(0)}}]}).encode())
+        for nothing in ("[silence]", "NO_SPEECH", "No speech.", "...", ""):
+            self.assertEqual(llm.transcribe("AAAA", client=FakeOR(nothing)), "", nothing)
+        self.assertEqual(llm.transcribe("AAAA", client=FakeOR("Luna", "NO_SPEECH")), "")      # short: a second look decides
+        self.assertEqual(llm.transcribe("AAAA", client=FakeOR("Sim, pode.", "Sim, pode")), "Sim, pode.")
+        long = FakeOR("corrige isso mas não mexe no estoque")
+        self.assertEqual(llm.transcribe("AAAA", client=long), "corrige isso mas não mexe no estoque")
+        self.assertNotIn("Luna", json.dumps(long.asked))                                      # names in the prompt came back as speech
+        with self.assertRaises(llm.LLMError): llm.transcribe("AAAA", client=FakeOR("x", why="content_filter"))
+
+    def test_polish_keeps_the_raw_words_when_in_doubt(self):
+        from raidpoint import llm
+        import io
+        def ask(raw, answer, why="stop"):
+            class FakeOR:
+                def _open(self, *a, **k):
+                    if answer is None: raise llm.LLMError("down")
+                    return io.BytesIO(json.dumps({"choices": [{"finish_reason": why, "message": {"content": answer}}]}).encode())
+            return llm.polish(raw, client=FakeOR())
+        raw = "é, eu queria que, que tu olhasse o o relatório"
+        self.assertEqual(ask(raw, "Eu queria que tu olhasse o relatório."), "Eu queria que tu olhasse o relatório.")
+        self.assertEqual(ask(raw, None), raw)
+        self.assertEqual(ask(raw, "Eu queria que tu", why="length"), raw)
+        self.assertEqual(ask(raw, "Claro! " * 40), raw); self.assertEqual(ask(raw, "Ok"), raw); self.assertEqual(ask(raw, ""), raw)
+        self.assertEqual(ask("sim, pode", "other"), "sim, pode")                              # nothing to clean
 
     def test_writes_need_the_x_raid_header(self):
         code, body = self.j("/api/task", {"project": "alpha", "title": "x"}, raid=False)
