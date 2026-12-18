@@ -47,7 +47,7 @@
           {/each}
         </div>
         {#if agy}<p class="phone-help">agy has a small quota. When it ends, its agents go on with Sonnet.</p>{/if}
-        <p class="phone-help">GLM and DeepSeek run through OpenCode: its key must be set on this server.</p>
+        <p class="phone-help">GLM and DeepSeek run through OpenRouter: its key must be set on this server.</p>
 
         <h3 class="phone-title">By role</h3>
         <ul class="phone-list">

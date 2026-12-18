@@ -60,7 +60,7 @@ class Crew(unittest.TestCase):
         self.assertEqual(models.mode(), "sonnet")
         for t in models.TIERS: self.assertEqual(crew.chain(t, "demo")[0], "claude:sonnet")
         crew.chat(crew.GENERAL, "/models deepseek")
-        for t_ in models.TIERS: self.assertEqual(crew.chain(t_)[:2], ["opencode:opencode/deepseek-v4.1-flash-free", "claude:sonnet"])
+        for t_ in models.TIERS: self.assertEqual(crew.chain(t_)[:2], ["openrouter:deepseek/deepseek-v4.1-flash", "claude:sonnet"])
         crew.chat(crew.GENERAL, "/models google"); self.assertEqual(crew.chain("worker")[0], "agy:gemini-4-hydrogen-low")
         crew.chat(crew.GENERAL, "/models agy-haiku")
         self.assertEqual(crew.chain("leader")[:2], ["agy:gemini-4-hydrogen-low", "claude:sonnet"])      # agy out -> Sonnet, never Opus

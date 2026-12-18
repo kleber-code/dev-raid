@@ -11,10 +11,10 @@ TIERS = ("leader", "worker", "thinker")
 OPTIONS = {                                       # what the panel offers; agy only in its light versions (its quota is small)
     "claude:opus": "Opus", "claude:sonnet": "Sonnet", "claude:haiku": "Haiku",
     "agy:gemini-4-hydrogen-low": "agy light", "agy:gemini-4-hydrogen-medium": "agy medium",
-    "opencode:opencode/deepseek-v4.1-flash-free": "DeepSeek flash", "opencode:opencode/glm-5.3-flash-free": "GLM flash",
+    "openrouter:deepseek/deepseek-v4.1-flash": "DeepSeek flash", "openrouter:z-ai/glm-5.3-flash": "GLM flash",
 }
 _AGY = "agy:gemini-4-hydrogen-low"
-_DS, _GLM = "opencode:opencode/deepseek-v4.1-flash-free", "opencode:opencode/glm-5.3-flash-free"
+_DS, _GLM = "openrouter:deepseek/deepseek-v4.1-flash", "openrouter:z-ai/glm-5.3-flash"
 MODES = {                                         # id: (name, what, (leader, worker, thinker)); the old ids best/sonnet stay
     "best":       ("Claude", "Opus leaders, Sonnet workers", ("claude:opus", "claude:sonnet", "claude:opus")),
     "sonnet":     ("Claude lite", "Sonnet for everybody", ("claude:sonnet",) * 3),
@@ -25,8 +25,8 @@ MODES = {                                         # id: (name, what, (leader, wo
     "agy-haiku":  ("agy + Haiku", "agy leaders, Haiku workers", (_AGY, "claude:haiku", "claude:sonnet")),
 }
 SHORT = {"opus": "claude:opus", "sonnet": "claude:sonnet", "haiku": "claude:haiku", "agy": _AGY, "agy-light": _AGY,
-         "agy-medium": "agy:gemini-4-hydrogen-medium", "deepseek": "opencode:opencode/deepseek-v4.1-flash-free",
-         "glm": "opencode:opencode/glm-5.3-flash-free"}
+         "agy-medium": "agy:gemini-4-hydrogen-medium", "deepseek": "openrouter:deepseek/deepseek-v4.1-flash",
+         "glm": "openrouter:z-ai/glm-5.3-flash"}
 
 
 def _file(): return core.DATA / "models.json"
