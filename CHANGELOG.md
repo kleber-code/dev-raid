@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **You choose the models:** the new Models panel (or `/models` in a channel) puts everybody on Sonnet, on agy + Sonnet, on
+  agy + Haiku or back on Opus with one tap, or sets one role or one project. New agents start on it at once; a running
+  leader moves when it is idle, and keeps its conversation between Claude models. Update the server.
 - **The microphone writes only what you say:** noise no longer turns into words ("Luna", "deploy"), and the finished dictation
   is cleaned into one clear message (no "um", no repeats). Update the server.
 - **Send waits for the microphone:** Send (or Enter) while you dictate stops the mic, waits for the last words and sends one

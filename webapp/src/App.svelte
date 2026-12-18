@@ -17,6 +17,7 @@
   import PhonePanel from "./lib/PhonePanel.svelte";
   import EnvPanel from "./lib/EnvPanel.svelte";
   import HeavyPanel from "./lib/HeavyPanel.svelte";
+  import ModelPanel from "./lib/ModelPanel.svelte";
   import Icon from "./lib/Icon.svelte";
   import PrInbox from "./lib/PrInbox.svelte";
   import Kanban from "./lib/Kanban.svelte";
@@ -55,6 +56,7 @@
       else if (S.phone) S.phone = false;
       else if (S.envs) S.envs = null;
       else if (S.heavyOpen) S.heavyOpen = false;
+      else if (S.modelsOpen) S.modelsOpen = false;
       else if (S.task) closeTask();
       else if (S.review) closeReview();
       else if (S.term) closeTerm();
@@ -130,6 +132,7 @@
 {#if S.phone}<PhonePanel />{/if}
 {#if S.envs}<EnvPanel />{/if}
 {#if S.heavyOpen}<HeavyPanel />{/if}
+{#if S.modelsOpen}<ModelPanel />{/if}
 {#if S.newBuild}<button class="new-build" onclick={() => location.reload()}>New version ready. Tap to update</button>{/if}
 
 {#if S.sheet}

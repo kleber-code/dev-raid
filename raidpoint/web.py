@@ -231,6 +231,12 @@ def act(path, b):
         if not crew.is_human(): raise PermissionError("only Kleber can approve or decline")
         if not isinstance(b.get("approve"), bool): raise ValueError("approve must be true or false")
         return {"ok": True, "status": crew.decide(str(b.get("id", "")), b["approve"])["status"]}
+    if path == "/api/models":                                                   # Kleber: which model everybody uses
+        from . import crew, models
+        if not crew.is_human(): raise PermissionError("only Kleber can change the models")
+        if b.get("mode"): models.set_mode(b["mode"])
+        else: models.set_tier(str(b.get("tier", "")), b.get("link"), str(b.get("project") or "") or None)
+        return {"ok": True, **models.view()}
     if path == "/api/kanban/move":                                              # Kleber only (kanban.move refuses agents)
         from . import kanban
         return {"ok": True, "task": kanban.move(str(b.get("project", "")), str(b.get("id", "")), str(b.get("status", "")), core.HUMAN)}
@@ -870,6 +876,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/prs":
                 from . import prs
                 return self._send(200, prs.fetch())
+            if path == "/api/models":
+                from . import models
+                return self._send(200, models.view())
             if path == "/api/profiles":
                 from . import profiles
                 return self._send(200, {"profiles": profiles.all_profiles()})

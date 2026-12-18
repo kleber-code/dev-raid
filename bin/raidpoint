@@ -28,6 +28,7 @@
   devraid root-deploy status | now <name> | enable <name> | disable <name>      (root node; satela; off by default)
                                  root node only: deploy Luna (suna-v2 main with green checks), roll back if unhealthy
   devraid crew status | say @alias <msg> | alias <alias> <project> | inbox|sleep @alias | on|off|up <project> | watch | lock|unlock <provider>
+               | models [best|sonnet|agy-sonnet|agy-haiku|auto] | models [@alias] leader|worker|thinker <model>   who uses which model
                                  the crew: permanent leaders per project, workers, model chains and the rail of locks
   devraid satela apps | status <app> | link <project> [app] [--key NAME] | watch [--once]   Satela PaaS: apps, linking an app to a
                                  project, and turning failed deploys into tasks (`work` also does it for linked projects)
@@ -546,6 +547,11 @@ def cmd_crew(a):
         print(crew.sleep_if_idle(p, idle_s=0) or "not sleeping (busy, workers running or messages queued)")
     elif sub == "lock" and len(a) >= 2:
         crew.lock(a[1], int(a[2]) * 60 if len(a) > 2 else crew.DEFAULT_LOCK_S, "locked by hand"); print("locked", a[1])
+    elif sub in ("models", "model"):
+        from raidpoint import models
+        if len(a) > 1 and not crew.is_human(): sys.exit("only Kleber can change the models")
+        try: print(models.command(" ".join(a[1:])))
+        except ValueError as e: sys.exit(str(e))
     elif sub == "unlock" and len(a) == 2:
         crew.unlock(a[1]); print("unlocked", a[1])
     else: print(__doc__)

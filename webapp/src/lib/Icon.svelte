@@ -18,6 +18,7 @@
     alert: "M12 3l10 18H2zM12 10v5M12 18v.5",
     down: "M6 9l6 6 6-6",
     moonz: "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z",
+    chip: "M7 7h10v10H7z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4",
     bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
     log: "M6 4h9l3 3v13H6zM9 10h6M9 14h6M9 18h4",
     menu: "M4 7h16M4 12h16M4 17h16",
