@@ -52,6 +52,68 @@ class Crew(unittest.TestCase):
         crew.unlock("cmd"); self.assertEqual(crew.pick("leader"), "cmd:cat")
         self.assertFalse(crew.available("cmd:no-such-cli-xyz")[0])
 
+    def test_kleber_chooses_the_models(self):
+        from raidpoint import models
+        self.conf["crew"] = {}
+        self.assertEqual(models.mode(), ""); self.assertEqual(crew.chain("leader")[0], "claude:opus")
+        crew.chat(crew.GENERAL, "/models sonnet")
+        self.assertEqual(models.mode(), "sonnet")
+        for t in models.TIERS: self.assertEqual(crew.chain(t, "demo")[0], "claude:sonnet")
+        crew.chat(crew.GENERAL, "/models agy-haiku")
+        self.assertEqual(crew.chain("leader")[:2], ["agy:gemini-4-hydrogen-low", "claude:sonnet"])      # agy out -> Sonnet, never Opus
+        self.assertEqual(crew.chain("worker")[0], "claude:haiku")
+        for t in models.TIERS: self.assertNotIn("claude:opus", crew.chain(t))
+        crew.chat(crew.GENERAL, "/models @demo leader opus")                     # one project only
+        self.assertEqual(crew.chain("leader", "demo")[0], "claude:opus"); self.assertEqual(crew.chain("leader")[0], "agy:gemini-4-hydrogen-low")
+        self.assertEqual(models.mode(), "custom")
+        for bad in ("/models turbo", "/models leader gpt", "/models @demo sonnet", "/models @nobody leader opus"):
+            with self.assertRaises(ValueError): crew.chat(crew.GENERAL, bad)
+        with self.assertRaises(ValueError): crew.chat(crew.GENERAL, "/models best", who="@scm")          # an agent may only look
+        self.assertIn("models: custom", crew.chat(crew.GENERAL, "/models", who="@scm"))
+        with mock.patch.object(crew, "is_human", return_value=False), self.assertRaises(ValueError): crew.chat("demo", "/models best")
+        crew.chat("demo", "/models best"); self.assertEqual(models.load()["projects"], {})               # a mode is for everybody
+        crew.chat("demo", "/models auto"); self.assertEqual(models.mode(), "")
+        models._file().write_text('{"all": [1], "projects": {"demo": {"leader": 5}}, "ts": "x"}')        # a broken file = no choice
+        self.assertEqual(crew.chain("leader", "demo"), crew.base_chain("leader"))
+
+    def test_a_running_leader_moves_to_the_chosen_model_when_idle(self):
+        from raidpoint import models
+        self.conf["crew"] = {"leader": ["cmd:cat", "cmd:sleep 300"]}
+        crew.enable("demo"); crew.ensure_leader("demo")
+        pane = crew._leader_pane("demo")["id"]
+        old_pid = core.run_tmux("demo", "display-message", "-p", "-t", pane, "#{pane_pid}").stdout.strip()
+        self.assertFalse(crew.stale_leader("demo"))
+        models.set_tier("leader", "cmd:sleep 300")
+        self.assertTrue(crew.stale_leader("demo")); self.assertEqual(crew.move_if_stale("demo"), "")     # not idle long enough
+        with mock.patch.object(crew, "MOVE_IDLE_S", 0):
+            with mock.patch.object(core, "pane_text", return_value="x\n 2 background tasks"): self.assertEqual(crew.move_if_stale("demo"), "")
+            from raidpoint import live
+            with mock.patch.object(live, "state", return_value="question"): self.assertEqual(crew.move_if_stale("demo"), "")
+        self.assertEqual(crew._leader_pane("demo")["id"], pane)
+        crew.inbox_add("demo", "human", "hello")                                 # a message reaches it on the new model, once
+        self.assertIn("cmd:sleep 300", crew.deliver("demo", settle=0.6))
+        pid = core.run_tmux("demo", "display-message", "-p", "-t", crew._leader_pane("demo")["id"], "#{pane_pid}").stdout.strip()
+        self.assertNotEqual(pid, old_pid); self.assertFalse(crew.stale_leader("demo"))     # (tmux may use the pane id again)
+        self.assertEqual(crew.inbox("demo", "queued"), [])
+        models.set_tier("leader", "cmd:cat")
+        with mock.patch.object(crew, "MOVE_IDLE_S", 0):
+            for _ in range(20):
+                if crew.move_if_stale("demo"): break
+                time.sleep(0.2)
+        self.assertIsNone(crew._leader_pane("demo"))
+
+    def test_changing_between_claude_models_keeps_the_conversation(self):
+        from raidpoint import models
+        self.conf["crew"] = {}
+        crew._set("demo", crew.LEADER, {"role": "leader", "link": "claude:opus", "since": time.time()})
+        models.set_mode("sonnet"); seen = {}
+        def spawn(project, name, link, prompt, worktree, resume=False): seen.update(link=link, resume=resume); return "%9", self.dir
+        with mock.patch.object(crew, "_spawn", spawn), mock.patch.object(crew, "available", return_value=(True, "")), \
+             mock.patch.object(crew, "_has_conversation", return_value=True):
+            crew.ensure_leader("demo"); self.assertEqual(seen, {"link": "claude:sonnet", "resume": True})
+            models.set_mode("agy-sonnet"); crew.ensure_leader("demo")
+            self.assertEqual(seen, {"link": "agy:gemini-4-hydrogen-low", "resume": False})
+
     def test_agy_is_light_and_a_model_it_dropped_is_skipped(self):
         self.conf["crew"] = {}
         for tier in crew.DEFAULT_CHAINS:

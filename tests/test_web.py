@@ -206,6 +206,23 @@ class Web(unittest.TestCase):
         self.assertEqual(self.j("/api/key", {"project": "alpha", "pane": pid, "key": "rm"})[0], 400)
         self.assertEqual(self.j("/api/close", {"project": "alpha", "pane": pid})[0], 200)
 
+    def test_models_panel(self):
+        from unittest import mock
+        from raidpoint import crew, models
+        st, v = self.j("/api/models"); self.assertEqual((st, v["mode"], v["all"]), (200, "", {}))
+        self.assertEqual([m["id"] for m in v["modes"]], list(models.MODES))
+        st, v = self.j("/api/models", {"mode": "sonnet"}); self.assertEqual((st, v["mode"]), (200, "sonnet"))
+        st, v = self.j("/api/models", {"tier": "worker", "link": "claude:haiku"})
+        self.assertEqual((st, v["mode"], v["all"]["worker"]), (200, "custom", "claude:haiku"))
+        st, _ = self.j("/api/models", {"tier": "leader", "link": "claude:opus", "project": "alpha"}); self.assertEqual(st, 200)
+        self.assertEqual(crew.chain("leader", "alpha")[0], "claude:opus")
+        st, _ = self.j("/api/models", {"tier": "leader", "link": "", "project": "alpha"}); self.assertEqual(models.load()["projects"], {})
+        for bad in ({"mode": "turbo"}, {"tier": "leader", "link": "x; rm"}, {"tier": "boss", "link": "opus"}, {"tier": "leader", "link": "opus", "project": "nope"}):
+            self.assertEqual(self.req("/api/models", bad)[0], 400, bad)
+        with mock.patch.object(crew, "is_human", return_value=False): self.assertEqual(self.req("/api/models", {"mode": "best"})[0], 403)
+        self.assertEqual(self.req("/api/models", {"mode": "best"}, raid=False)[0], 403)
+        self.assertEqual(models.load()["all"]["worker"], "claude:haiku")
+
     def test_approvals(self):
         import uuid
         rid = uuid.uuid4().hex[:10]

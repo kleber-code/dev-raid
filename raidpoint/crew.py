@@ -18,6 +18,7 @@ quota in 14 minutes. A model that agy no longer lists is skipped (agy would sile
 Only CLIs on plans (Claude, agy) and OpenCode's free models: Kleber's rule is that no crew agent spends a paid API key
 (the Gemini key is Luna's alone). openrouter: links still work if a config asks for them.
 
+Kleber picks another model for everybody or for one project in the web panel "Models" (raidpoint/models.py).
 Override them in config.toml [crew] (leader / worker / thinker = ["provider:model", ...]); [crew] yolo = true starts the
 agents without permission prompts. Locks live in data/locks.json; the roster in data/crew.json. Stdlib only."""
 import contextlib, difflib, json, os, re, shlex, shutil, subprocess, sys, time, uuid
@@ -51,9 +52,14 @@ LIMIT_RE = re.compile(r"(usage limit|rate[- ]limit(ed)?|quota (exceeded|exhauste
 def cfg():
     return core.load_config().get("crew") or {}
 
-def chain(tier):
+def base_chain(tier):
+    """the chain of config.toml (or the default), without Kleber's choice on top"""
     c = cfg().get(tier)
     return [str(x) for x in c] if isinstance(c, list) and c else list(DEFAULT_CHAINS.get(tier, []))
+
+def chain(tier, project=None):
+    from . import models
+    return models.apply(tier, base_chain(tier), project)
 
 def yolo():
     return bool(cfg().get("yolo", False))
@@ -136,9 +142,9 @@ def available(link):
         return (True, "") if ok else (False, "no OpenRouter key (devraid openrouter key)")
     return False, f"unknown provider {prov!r}"
 
-def pick(tier):
+def pick(tier, project=None):
     """the first available link of the tier's chain, or None"""
-    for link in chain(tier):
+    for link in chain(tier, project):
         if available(link)[0]: return link
     return None
 
@@ -327,13 +333,15 @@ def ensure_leader(project, handover="", messages=None):
             and not str(li.get("link", "")).startswith("cmd:")):        # a cmd: leader may itself be a shell script   # the agent exited and left a bare shell: it is dead
         core.run_tmux(project, "kill-pane", "-t", lp["id"]); panes.pop(LEADER)
     if LEADER in panes and not handover: return ""
-    link = pick("leader")
+    link = pick("leader", project)
     if not link: return "no model available for the leader (every link is locked)"   # the old one stays (auto-resume)
     if LEADER in panes:                                                 # handover: close the old one first
         core.run_tmux(project, "kill-pane", "-t", panes[LEADER]["id"])
     info = roster().get(project, {}).get(LEADER, {})
     fresh_h = float(cfg().get("leader_fresh_hours") or 24)
-    resume = (bool(info) and info.get("link") == link and not handover        # same model: resume its conversation...
+    old = str(info.get("link") or "")
+    same = old == link or (old.startswith("claude:") and link.startswith("claude:"))     # Claude resumes on another Claude model
+    resume = (bool(info) and same and not handover                            # same CLI: resume its conversation...
               and time.time() - info.get("context_since", info.get("since", 0)) < fresh_h * 3600   # ...unless it is old
               and _has_conversation(project, link))                            # ...and only if there is one IN its folder
     if not resume and not handover and handover_file(project).exists():
@@ -378,7 +386,7 @@ def spawn_worker(project, task, name="", by="human", kind="work", review_of="", 
     free = _free_mb()
     if free is not None and free < min_mb:
         raise RuntimeError(f"UNABLE: only {free} MB of free RAM (min_free_mb {min_mb}). Try again later.")
-    link = pick("worker")
+    link = pick("worker", project)
     if not link: raise RuntimeError("no model available for workers (every link is locked)")
     if provider(link) == "agy":
         cap = int(c.get("max_agy_workers") or 2)
@@ -842,6 +850,9 @@ def _deliver(project, settle, force, stop, only):
     else:
         done, _ = core.wait_settled(project, pn["id"], quiet=settle, timeout=settle + 1, min_wait=0.5)
         if not done: return "leader busy: queued"
+        if only is None and stale_leader(project) and _can_move(project, pn):     # it starts again on the chosen model
+            core.run_tmux(project, "kill-pane", "-t", pn["id"])
+            return ensure_leader(project, messages=q) or "leader could not start"
     _turn_start(project, pn["id"], q, keep=busy and not stop)
     core.type_into(project, pn["id"], " ".join(_messages(q, project).split()))
     _mark(project, {i["id"] for i in q}, "delivered")
@@ -854,6 +865,30 @@ def force_send(project, item_id=None, stop=False):
         raise ValueError("that message is not queued any more" if item_id else "nothing queued")
     r = deliver(project, force=True, stop=stop, only=item_id or None)
     return {"sent": r.startswith(("delivered", "leader on")), "result": r}
+
+BACKGROUND_RE = re.compile(r"\b[1-9]\d* (background tasks?|shells?|local agents?|monitors?)\b|esc to (stop|interrupt)", re.I)
+MOVE_IDLE_S = 120                                 # a leader on the old model sleeps after this, and wakes on the new one
+
+def stale_leader(project):
+    """does the running leader use another model than the one Kleber chose after it started? (a choice only: a leader on a
+    fallback link stays there when the lock ends, as always)"""
+    from . import models
+    if not models.choice("leader", project): return False
+    li = roster().get(project, {}).get(LEADER) or {}
+    link = pick("leader", project)
+    return bool(link and li.get("link") and li["link"] != link and li.get("since", 0) < models.load()["ts"])
+
+def _can_move(project, pn):
+    """nothing would be lost by closing this leader now: no question open, no background job of its own"""
+    from . import live
+    if live.state(project) in ("working", "question"): return False
+    return not BACKGROUND_RE.search("\n".join(core.pane_text(project, pn["id"], 40).splitlines()[-12:]))
+
+def move_if_stale(project):
+    """an idle leader on the old model goes to sleep early; the next message wakes it on the chosen one"""
+    pn = _leader_pane(project)
+    if pn is None or not stale_leader(project) or not _can_move(project, pn): return ""
+    return sleep_if_idle(project, idle_s=MOVE_IDLE_S)
 
 def sleep_if_idle(project, idle_s=None):
     """close a leader that has nothing to do (its session stays; the next @ resumes it)"""
@@ -936,14 +971,15 @@ def supervise(project):
     except Exception as e:
         did.append(f"relay: {e}")
     try:
-        r = sleep_if_idle(project)
+        r = move_if_stale(project) or sleep_if_idle(project)
         if r: did.append(r)
     except Exception as e:
         did.append(f"sleep: {e}")
     return did
 
 def status():
-    out = {"yolo": yolo(), "locks": locks(), "tiers": {}}
+    from . import models
+    out = {"yolo": yolo(), "mode": models.mode() or "auto", "locks": locks(), "tiers": {}}
     for tier in DEFAULT_CHAINS:
         out["tiers"][tier] = [{"link": l, "ok": available(l)[0], "why": available(l)[1]} for l in chain(tier)]
         out["tiers"][tier + "_now"] = pick(tier)
@@ -975,8 +1011,10 @@ CHAT_HELP = """commands:
   /done <id>         close a task                       /worker <text>   start a worker now
   /redeploy @x  /log @x  /rollback @x <release>         deploys (posted on #deploy)
   /steer w-x <text>  correct a worker                   /stop w-x        stop a worker
-  /think <question>  a deeper answer (Opus first)       /night on|off    the night shift
+  /think <question>  a deeper answer                    /night on|off    the night shift
   /image <description>  generate an image and post it here
+  /models            which model everybody uses · /models sonnet|best|agy-sonnet|agy-haiku|auto changes everybody
+  /models leader haiku · /models @scm leader opus      one role, for everybody or for one project
   /wake @scm  /sleep @scm      /alias <name> <project>
   /avatar <icon|https url>   your icon in every chat (/avatar off)
   /allow @scm  /deny @scm      answer a leader's request for a privileged worker on your PC (also without the /:
@@ -1081,6 +1119,10 @@ def chat(channel, text, who=core.HUMAN, force=False, reply_to=None):
         made = files.generate(channel, rest)
         core.team_post(channel, who, "all", f"/image {rest}\n{made['line']}")
         return "image posted"
+    if cmd in ("models", "model"):
+        from . import models
+        if rest and (who != core.HUMAN or not is_human()): raise ValueError("only Kleber can change the models")
+        return models.command(rest)
     if cmd == "avatar":
         from . import profiles
         return profiles.apply(rest, who)

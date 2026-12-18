@@ -20,6 +20,7 @@ export const S = $state({
   palette: false,
   heavy: null,                      // {slots, running, waiting, note}: the machine's heavy jobs
   heavyOpen: false,
+  modelsOpen: false,
   envs: null,                       // project of the open "Secrets and envs" panel
   phone: false,                     // the "Connect a phone" panel
   view: "chat",                     // phone drill-down: list | chat | activity
@@ -379,6 +380,7 @@ export function upload(file, channel, onProgress = () => {}) {
 }
 
 export function openHeavy() { S.heavyOpen = true; S.palette = false; S.drawer = false; }
+export function openModels() { S.modelsOpen = true; S.palette = false; S.drawer = false; }
 export function openEnvs(project) { S.envs = project; S.palette = false; }
 export function openPhone() { S.phone = true; S.palette = false; }
 
