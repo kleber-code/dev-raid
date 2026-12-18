@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Send waits for the microphone:** Send (or Enter) while you dictate stops the mic, waits for the last words and sends one
+  complete message; Esc cancels. Short last words are kept, and changing channel never mixes drafts. Update the server.
 - **Pictures in the live view:** when an agent opens an image, the live view shows it (tap for full size) instead of the word
   "[image]". Update the server.
 - **Tables in the chat:** tables, titles, bold and code that agents write are drawn as such in the channel and the live view;

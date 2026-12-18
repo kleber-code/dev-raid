@@ -2,9 +2,10 @@
   // The message box (always at the bottom): Enter sends to /api/chat, Shift+Enter is a new line. "/" and "@" suggest
   // commands and leaders. Files (attach, paste or drop) are uploaded and sent as "[image] <path>" / "[file] <path>"
   // lines, so agents can open them and the chat shows them. The mic dictates live: the text builds in the box while you talk (server transcription).
-  import { untrack } from "svelte";
+  // Send during a dictation waits for the last words.
+  import { onDestroy, untrack } from "svelte";
   import { S, isProject, superOf, label, chat, upload, toast, cancelReply } from "./store.svelte.js";
-  import { segmenter, wavB64 } from "./dictation.js";
+  import { dictation, wavB64 } from "./dictation.js";
   import { post } from "./api.js";
   import { sizeText, withNames } from "./files.js";
   import Icon from "./Icon.svelte";
@@ -47,7 +48,7 @@
     ta.style.height = Math.min(ta.scrollHeight, 220) + "px";
   }
   $effect(() => { S.draft; queueMicrotask(grow); });
-  $effect(() => { S.attaching = atts.length > 0 || sending || listening; });
+  $effect(() => { S.attaching = atts.length > 0 || sending || listening || busy; });
   $effect(() => {
     if (!S.focusComposer || !ta) return;
     untrack(() => { ta.focus(); ta.setSelectionRange(S.draft.length, S.draft.length); });
@@ -61,8 +62,9 @@
     : S.channel === "_general" ? "Message the team room" : narrow ? "A note, or /redeploy @x" : "A note on #deploy, or /redeploy @alias");
 
   async function send(force = false) {      // force (Ctrl/Cmd+Enter): typed into a busy leader now
-    if (sending) return;
+    if (sending || queued) return;
     if (atts.some(a => a.busy)) { toast("wait for the file to upload", "error"); return; }
+    if (listening || busy) return sendWhenHeard(force);      // the last words are still on their way: wait for them
     const lines = atts.filter(a => a.line).map(a => a.line);
     const text = [S.draft.trim(), ...lines].filter(Boolean).join("\n");
     if (!text) return;
@@ -79,6 +81,7 @@
   }
 
   function onKey(e) {
+    if (e.key === "Escape" && queued) { queued = null; e.preventDefault(); return; }   // not sent; the text stays here
     if (e.key === "Escape" && S.replyTo && !suggestions.length) { cancelReply(); e.preventDefault(); return; }
     if (suggestions.length) {
       if (e.key === "ArrowDown") { sel = (sel + 1) % suggestions.length; e.preventDefault(); return; }
@@ -123,71 +126,91 @@
   // The mic is read as raw audio (16 kHz mono). At every pause (or every 12 s) that piece is sent to /api/transcribe at
   // once and its text goes into the message box, in order. A piece that fails is retried; silence is never sent. The
   // whole recording is kept, so a failed piece never costs the message: "retry" transcribes everything again.
+  // Send while recording (or while the last words are being written) stops the mic and waits: the message goes out once,
+  // complete. If a piece could not be transcribed it does not go out; the text stays in the box.
   const SR = !!(navigator.mediaDevices && (window.AudioContext || window.webkitAudioContext));
+  const TAIL_MS = 300;                   // the mic stays open this long after "stop": people tap on their last word
   let listening = $state(false), busy = $state(false), secs = $state(0), live = $state(""), failedAudio = $state(null);
+  let queued = $state(null);             // a message waiting for its last words: {force, channel, lines, reply, left}
   let lang = $state(localStorage.getItem("devraid.lang") || "pt-BR");
-  let ctx = null, stream = null, proc = null, srcNode = null, timer = null, seg = null, texts = [], pending = 0, base = "";
+  let mic = null, dict = null, base = "", opening = false;      // mic: what is open right now, to close it
 
-  function showText() {                                       // what was heard so far, in order, right in the message box
-    const heard = texts.filter(t => t && t !== "\u0000").join(" ").replace(/\s+/g, " ").trim();
-    S.draft = (base ? base.replace(/\s*$/, " ") : "") + heard;
-    live = texts.some(t => t === undefined) ? "…" : "";
-  }
-  async function transcribePiece(chunks, idx) {
-    pending++; texts[idx] = undefined; showText();
-    const audio = wavB64(chunks);
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const r = await post("transcribe", { audio, lang, fast: true });
-        texts[idx] = (r.text || "").trim() || "\u0000"; break;
-      } catch (e) {
-        if (attempt === 2) { texts[idx] = "\u0000"; failedAudio = seg.all(); toast("a piece was not transcribed — tap ↻ to retry the whole recording", "error"); }
-        else await new Promise(res => setTimeout(res, 800 * (attempt + 1)));
-      }
-    }
-    pending--; showText();
-    if (!listening && !pending) finish();
-  }
+  const joined = heard => (base && heard ? base.replace(/\s*$/, " ") : base) + heard;
   async function toggleMic() {
     if (listening) return stopMic();
-    if (busy) return;
+    if (busy || opening) return;
+    const channel = S.channel; let stream; opening = true;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true, autoGainControl: true } }); }
     catch (e) {
       const why = { NotAllowedError: "permission denied — allow the microphone for this site", NotFoundError: "no microphone found",
                     NotReadableError: "the microphone is busy in another app" }[e.name] || (e.message || e.name);
       toast("mic: " + why, "error"); return;
-    }
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === "suspended") await ctx.resume();
-    seg = segmenter((chunks, idx) => transcribePiece(chunks, idx)); texts = []; pending = 0; failedAudio = null;
-    srcNode = ctx.createMediaStreamSource(stream);
-    proc = ctx.createScriptProcessor(4096, 1, 1); proc.onaudioprocess = e => seg.feed(e.inputBuffer.getChannelData(0), ctx.sampleRate);
+    } finally { opening = false; }
+    if (channel !== S.channel) { stream.getTracks().forEach(t => t.stop()); return; }
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === "suspended") ctx.resume();
+    base = S.draft; failedAudio = null; queued = null; secs = 0; live = "";
+    const speech = lang;
+    const d = dict = dictation(async chunks => (await post("transcribe", { audio: wavB64(chunks), lang: speech, fast: true })).text, {
+      onText: (heard, waiting) => { if (S.channel === channel) S.draft = joined(heard); live = waiting ? "…" : ""; },
+      onDone: (heard, failed) => finish(d, heard, failed),
+    });
+    const rate = ctx.sampleRate;
+    const srcNode = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = e => d.feed(e.inputBuffer.getChannelData(0), rate);
     srcNode.connect(proc); proc.connect(ctx.destination);
-    base = S.draft; listening = true; secs = 0;
-    timer = setInterval(() => { secs++; if (secs >= 600) stopMic(); }, 1000);
+    listening = true;
+    mic = { ctx, stream, srcNode, proc, timer: setInterval(() => { secs++; if (secs >= 600) stopMic(); }, 1000) };
+  }
+  function closeMic(m) {
+    clearInterval(m.timer);
+    try { m.proc.disconnect(); m.srcNode.disconnect(); } catch { /* already gone */ }
+    m.stream.getTracks().forEach(t => t.stop()); m.ctx.close().catch(() => {});
   }
   function stopMic() {
     if (!listening) return;
-    clearInterval(timer);
-    try { proc.disconnect(); srcNode.disconnect(); } catch { /* already gone */ }
-    stream?.getTracks().forEach(t => t.stop()); ctx?.close();
-    seg.end(); listening = false;
-    if (pending) busy = true; else finish();
+    listening = false; busy = true;
+    const m = mic, d = dict; clearInterval(m.timer);
+    setTimeout(() => { closeMic(m); d.end(); }, TAIL_MS);
   }
-  function finish() {
-    busy = false; showText(); live = "";
-    if (!texts.some(t => t && t !== "\u0000") && !failedAudio) toast(secs < 1 ? "hold on a bit longer" : "no speech heard", "error");
+  function sendWhenHeard(force) {
+    queued = { force, channel: S.channel, lines: atts.filter(a => a.line).map(a => a.line), reply: S.replyTo?.id || "", left: false };
+    stopMic();
+  }
+  async function finish(d, heard, failed) {
+    const q = queued; queued = null; busy = false; live = "";
+    if (failed) {
+      if (q?.left) { toast(`the message to ${label(q.channel)} was not sent: a part was not transcribed`, "error"); return; }
+      failedAudio = d.all();
+      toast((q ? "not sent: " : "") + "a piece was not transcribed — tap ↻ to retry the whole recording", "error");
+    } else if (q) {
+      if (!q.left) { if (!S.draft.trim() && !atts.length) toast("no speech heard", "error"); return send(q.force); }
+      const text = [joined(heard).trim(), ...q.lines].filter(Boolean).join("\n");   // another channel is open by now
+      if (text) await chat(text, q.channel, "", q.force, q.reply);
+      return;
+    } else if (!heard) toast(secs < 1 ? "hold on a bit longer" : "no speech heard", "error");
     ta?.focus();
   }
+  // another channel: a recording that was not sent is dropped with its draft; one that was sent still goes to its channel
+  $effect(() => { S.channel; untrack(() => {
+    failedAudio = null;
+    if (queued) { queued.left = true; return; }
+    if (!(listening || busy)) return;
+    dict?.cancel();
+    if (listening) closeMic(mic);
+    listening = busy = false; live = "";
+  }); });
+  // another page: the mic never stays open behind it; what was said still lands in the draft (or goes out, if sent)
+  onDestroy(() => { if (queued) queued.left = true; else stopMic(); });
   async function retryAll() {                                 // the whole recording again, in one piece
-    if (!failedAudio) return;
-    busy = true;
-    try {
-      const r = await post("transcribe", { audio: wavB64(failedAudio), lang });
-      const t = (r.text || "").trim();
-      if (t) { S.draft = (base ? base.replace(/\s*$/, " ") : "") + t; failedAudio = null; } else toast("still nothing heard", "error");
-    } catch (e) { toast("transcription: " + e.message, "error"); }
-    busy = false; ta?.focus();
+    if (!failedAudio || busy) return;
+    const audio = failedAudio, channel = S.channel; busy = true;
+    let t = "";
+    try { t = ((await post("transcribe", { audio: wavB64(audio), lang })).text || "").trim(); }
+    catch { /* finish() says it */ }
+    if (S.channel !== channel && !queued) return;
+    if (t) { failedAudio = null; if (S.channel === channel) S.draft = joined(t); }
+    finish({ all: () => audio }, t, !t);
   }
   function toggleLang() { lang = lang === "pt-BR" ? "en-US" : "pt-BR"; localStorage.setItem("devraid.lang", lang); }
 </script>
@@ -223,7 +246,7 @@
     </div>
   {/if}
   <div class="composer-row">
-    <textarea bind:this={ta} bind:value={S.draft} rows="2" {placeholder} aria-label="Message"
+    <textarea bind:this={ta} bind:value={S.draft} rows="2" {placeholder} readonly={listening || busy} aria-label="Message"
       onkeydown={onKey} onpaste={onPaste} enterkeyhint="send"></textarea>
     <span class="composer-gap"></span>
     <button type="button" class="icon-btn" title="Attach files (or paste, or drop them here)" aria-label="Attach files" onclick={() => fileIn.click()}><Icon name="clip" /></button>
@@ -237,7 +260,7 @@
         title={busy ? "Finishing the transcription…" : listening ? `Recording ${secs}s — tap to stop` : "Dictate (the text appears while you talk)"}
         aria-label="Dictate" aria-pressed={listening} onclick={toggleMic}>{#if listening}<span class="rec-secs">{secs}s{live}</span>{:else if busy}…{:else}<Icon name="mic" />{/if}</button>
     {/if}
-    <button type="submit" class="send-btn" disabled={sending || (!S.draft.trim() && !atts.some(a => a.line))} aria-label="Send" title="Enter sends · Ctrl+Enter sends now, even if the leader is busy"><Icon name="send" /></button>
+    <button type="submit" class="send-btn" class:waiting={!!queued} disabled={sending || !!queued || (!listening && !busy && !S.draft.trim() && !atts.some(a => a.line))} aria-label="Send" title={queued ? "Sending when the last words are written (Esc cancels)" : listening ? "Stop and send the complete text" : "Enter sends · Ctrl+Enter sends now, even if the leader is busy"}>{#if queued}…{:else}<Icon name="send" />{/if}</button>
   </div>
   {#if S.channel === "_general"}<p class="composer-hint">No @ = Luna only · @name = that agent · @all = everyone</p>{/if}
 </form>

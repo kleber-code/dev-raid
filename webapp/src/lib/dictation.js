@@ -1,7 +1,7 @@
 // Live dictation, the part that does not need a browser: raw mic audio in, pieces of speech out (cut at pauses), as
 // 16 kHz mono WAV in base64 for /api/transcribe. Composer.svelte feeds it; tests feed it a real recording.
 export const RATE = 16000;
-export const CFG = { silence: 0.7, maxPiece: 12, minPiece: 0.6, speechRms: 0.012 };
+export const CFG = { silence: 0.7, maxPiece: 12, minPiece: 0.6, minLast: 0.2, speechRms: 0.012 };
 
 export function downsample(buf, from) {
   if (from === RATE) return Float32Array.from(buf);
@@ -32,8 +32,8 @@ export function wavB64(chunks) {
 // one. all() is the whole recording (for "retry"). Pieces that are only silence are never emitted.
 export function segmenter(onPiece, cfg = CFG) {
   let piece = [], len = 0, speech = false, quiet = 0, all = [], seq = 0;
-  const cut = () => {
-    if (speech && len / RATE >= cfg.minPiece) onPiece(piece, seq++);
+  const cut = (min = cfg.minPiece) => {
+    if (speech && len / RATE >= min) onPiece(piece, seq++);
     piece = []; len = 0; speech = false; quiet = 0;
   };
   return {
@@ -45,8 +45,33 @@ export function segmenter(onPiece, cfg = CFG) {
       if (rms > cfg.speechRms) { speech = true; quiet = 0; } else quiet += pcm.length / RATE;
       if ((speech && quiet >= cfg.silence) || len / RATE >= cfg.maxPiece) cut();
     },
-    end: cut,
+    end: () => cut(cfg.minLast),                              // a short last word ("sim", "ok") still counts
     all: () => all.slice(),
     count: () => seq,
+  };
+}
+
+// One dictation, from the first word to the complete text. transcribe(chunks) -> text. onText(heard, waiting) after every
+// piece, in spoken order. onDone(heard, failed) exactly once, only after end() and after the last piece came back: this
+// is the moment a waiting message may go out. cancel(): nothing is reported any more.
+export function dictation(transcribe, { onText, onDone, wait = ms => new Promise(r => setTimeout(r, ms)) }) {
+  const texts = []; let pending = 0, ended = false, over = false, failed = false;
+  const heard = () => texts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  const check = () => { if (ended && !pending && !over) { over = true; onDone(heard(), failed); } };
+  async function piece(chunks, idx) {
+    pending++; texts[idx] = ""; if (!over) onText(heard(), true);
+    for (let attempt = 0; attempt < 3 && !over; attempt++) {
+      try { texts[idx] = ((await transcribe(chunks)) || "").trim(); break; }
+      catch { if (attempt === 2) failed = true; else await wait(800 * (attempt + 1)); }
+    }
+    pending--;
+    if (!over) onText(heard(), pending > 0);
+    check();
+  }
+  const seg = segmenter(piece);
+  return {
+    feed: seg.feed, all: seg.all,
+    end() { if (!ended) { seg.end(); ended = true; check(); } },
+    cancel() { over = true; },
   };
 }
