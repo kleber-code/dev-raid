@@ -62,7 +62,7 @@ def _log(event, **kw): core.log_event({"event": event, **kw})
 # ---------------------------------------------------------------- the cheap one-shot model
 # light first and never a paid API key (Kleber: the Gemini key is Luna's alone): OpenCode's free model, then agy, then Claude
 HANDOVER_LINES = 40
-CHEAP_DEFAULT = ["opencode:opencode/deepseek-v4.1-flash-free", "agy:gemini-4-neon-low", "claude:haiku"]
+CHEAP_DEFAULT = ["opencode:opencode/deepseek-v4.1-flash-free", "agy:gemini-4-hydrogen-low", "claude:haiku"]
 
 def cheap_chain():
     c = cfg().get("cheap")
@@ -385,9 +385,9 @@ def run_memory_review(project):
 # ---------------------------------------------------------------- 4. auto-resume after usage limits
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]          # Python's weekday() order
-LIMIT_PHRASE = re.compile(r"(limit\s+reached|hit\s+your\s+(?:\w+\s+)?limit|out\s+of\s+(?:extra\s+)?usage|limit\s+will\s+reset|usage\s+limit)", re.I)
+LIMIT_PHRASE = re.compile(r"(limit\s+reached|individual\s+quota\s+reached|quota\s+limit|hit\s+your\s+(?:\w+\s+)?limit|out\s+of\s+(?:extra\s+)?usage|limit\s+will\s+reset|usage\s+limit)", re.I)
 RESET_RE = re.compile(
-    r"\bresets?\s+(?:in\s+(?P<rel>(?:\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m)\b\s*(?:and\s+)?)+)|(?:at\s+)?"
+    r"\bresets?\s+(?:in\s+(?P<rel>(?:\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])\s*(?:and\s+)?)+)|(?:tomorrow\s+)?(?:at\s+)?"
     r"(?:(?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(?P<dom>\d{1,2})(?:\s*,\s*|\s+at\s+)|"
     r"(?P<dow>sun|mon|tue|wed|thu|fri|sat)[a-z]*\s+)?(?P<h>\d{1,2})(?::(?P<mi>\d{2}))?\s*(?P<ap>am|pm)?\b)"
     r"(?:\s*\((?P<tz>[^()\n]{1,64})\))?", re.I)

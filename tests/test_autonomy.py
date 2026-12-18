@@ -223,6 +223,11 @@ class Autonomy(unittest.TestCase):
         ts, _ = autonomy.parse_reset("You've hit your limit · resets at 09:30", now)        # already past today: tomorrow
         self.assertGreater(ts, now); self.assertLess(ts - now, 86400)
         self.assertEqual(autonomy.parse_reset("Usage limit reached, resets in 2h 30m", now)[0], now + 9000)
+        self.assertEqual(autonomy.parse_reset("Individual quota reached. Please upgrade your subscription to increase your\n  limits. "
+                                              "Resets in 4h46m28s.", now)[0], now + 4 * 3600 + 46 * 60)
+        agy = "⚠ You've reached your Google AI Pro quota limit. Resets tomorrow at 2:04 AM.\nUpgrade to AI Ultra:\nhttps://x\nError ID: 1\n>\n? for shortcuts"
+        self.assertTrue(crew.SCREEN_LIMIT_RE.search(agy))
+        ts, _ = autonomy.parse_reset(agy, now); self.assertEqual(time.localtime(ts)[3:5], (2, 4)); self.assertTrue(now < ts <= now + 86400)
         self.assertEqual(autonomy.parse_reset("Claude AI usage limit reached|%d" % (now + 600), now)[0], now + 600)
         ts, _ = autonomy.parse_reset("You've hit your weekly limit · resets Mon 12:00am", now)
         self.assertEqual(datetime.fromtimestamp(ts).weekday(), 0); self.assertLess(ts - now, 8 * 86400)
