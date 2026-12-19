@@ -876,6 +876,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/prs":
                 from . import prs
                 return self._send(200, prs.fetch())
+            if path == "/api/usage":
+                return self._send(200, core.usage_view())
             if path == "/api/models":
                 from . import models
                 return self._send(200, models.view())

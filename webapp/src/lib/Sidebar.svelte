@@ -4,6 +4,10 @@
   import { heavyLine } from "./eta.js";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
+  import { resetText, level, windows, tokens } from "./usage.js";
+
+  const wins = $derived(windows(S.usage));
+  let setOpen = $state(false);
 
   const pending = $derived(S.requests.length + S.superRequests.length + S.privileges.length);
   function sub(p) {
@@ -55,7 +59,42 @@
     {#if S.loaded}<p class="side-empty">No projects yet.</p>{:else}<p class="side-empty">Loading…</p>{/if}
   {/each}
 
-  <div class="chan-section">Ops</div>
+  <div class="chan-section">Super agents</div>
+  {#each S.supers as x (x.channel)}
+    <button class="chan" class:sel={S.page === "chat" && S.channel === x.channel} onclick={() => select(x.channel)} title={x.what}>
+      <span class="chan-ico"><span class="dot {x.session === 'blocked' ? 'waiting' : x.session === 'running' ? 'working' : x.online ? 'idle' : 'none'}"></span></span>
+      <span class="chan-main">
+        <span class="chan-name">#{x.target}</span>
+        <span class="chan-sub">{x.what} · {x.online ? "online" : "offline"}{x.session === "running" ? " · running" : x.session === "pending" ? " · waiting for you" : x.session === "blocked" ? " · blocked" : ""}</span>
+      </span>
+      {#if x.session === "pending"}<span class="pill warn">approve?</span>{/if}
+    </button>
+  {/each}
+
+  <div class="chan-section">Usage</div>
+  <div class="usage" aria-label="Plan usage">
+    {#each wins as w (w.key)}
+      <div class="u-row" title={resetText(w.reset)}>
+        <span class="u-name">{w.name}</span><span class="u-pct {level(w.pct)}">{w.pct}%</span>
+        <span class="u-bar"><span class="u-fill {level(w.pct)}" style="width:{Math.min(100, w.pct)}%"></span></span>
+        <span class="u-reset">{resetText(w.reset) || "no reset time yet"}</span>
+      </div>
+    {:else}
+      <p class="side-empty">{S.usage ? "No plan data yet." : "Loading…"}</p>
+    {/each}
+    {#if S.usage?.top?.length}
+      <div class="u-top"><span class="u-name">Agents, last 24 h · {tokens(S.usage.tokens24h)}</span>
+        {#each S.usage.top as t (t.project)}<span class="u-line"><span>#{t.project}</span><span>{tokens(t.tokens)}</span></span>{/each}
+      </div>
+    {/if}
+  </div>
+
+  <button class="chan chan-set" aria-expanded={setOpen} onclick={() => (setOpen = !setOpen)}>
+    <span class="chan-ico"><Icon name="chip" size={18} /></span>
+    <span class="chan-main"><span class="chan-name">Settings</span><span class="chan-sub">models · heavy jobs · phone · deploys</span></span>
+    <span class="caret" class:open={setOpen}>›</span>
+  </button>
+  {#if setOpen}<div class="set-group">  
   <button class="chan" class:sel={S.page === "chat" && S.channel === DEPLOY} onclick={() => select(DEPLOY)}>
     <span class="chan-ico"><span class="dot deploy"></span></span>
     <span class="chan-main"><span class="chan-name">#deploy</span><span class="chan-sub">every deploy of every app</span></span>
@@ -74,17 +113,7 @@
     <span class="chan-main"><span class="chan-name">Connect a phone</span><span class="chan-sub">pair the launcher</span></span>
   </button>
 
-  <div class="chan-section">Super agents</div>
-  {#each S.supers as x (x.channel)}
-    <button class="chan" class:sel={S.page === "chat" && S.channel === x.channel} onclick={() => select(x.channel)} title={x.what}>
-      <span class="chan-ico"><span class="dot {x.session === 'blocked' ? 'waiting' : x.session === 'running' ? 'working' : x.online ? 'idle' : 'none'}"></span></span>
-      <span class="chan-main">
-        <span class="chan-name">#{x.target}</span>
-        <span class="chan-sub">{x.what} · {x.online ? "online" : "offline"}{x.session === "running" ? " · running" : x.session === "pending" ? " · waiting for you" : x.session === "blocked" ? " · blocked" : ""}</span>
-      </span>
-      {#if x.session === "pending"}<span class="pill warn">approve?</span>{/if}
-    </button>
-  {/each}
+</div>{/if}
 </nav>
 
 <div class="side-foot">

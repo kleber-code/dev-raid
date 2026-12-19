@@ -20,6 +20,7 @@ export const S = $state({
   palette: false,
   heavy: null,                      // {slots, running, waiting, note}: the machine's heavy jobs
   heavyOpen: false,
+  usage: null,                      // {claude, codex, top, tokens24h}: plan use and reset times
   modelsOpen: false,
   envs: null,                       // project of the open "Secrets and envs" panel
   phone: false,                     // the "Connect a phone" panel
@@ -277,17 +278,20 @@ async function refreshTask() {
 
 // polls: the open conversation every ~1.5 s, the list and the activity every ~3 s; slower while the tab is hidden
 let tick = 0;
+export function refreshUsage() { return get("usage").then(u => { S.usage = u; }).catch(() => {}); }
+
 export function startPolling() {
   const loop = async () => {
     const hidden = document.visibilityState === "hidden";
     await Promise.all([S.page === "kanban" && !hidden && tick % 2 === 0 ? refreshKanban().then(refreshTask) : null,
       refreshFeed(), tick % 2 === 0 ? refreshOverview() : null, tick % 2 === 1 ? refreshActivity() : null,
       tick % 3 === 0 ? pollNotifications() : null]);
+    if (!hidden && tick % 40 === 5) refreshUsage();                      // ~1 min
     if (!hidden && tick % (S.page === "prs" ? 7 : 40) === 3) refreshPrs();   // ~10 s on the page, ~1 min elsewhere
     tick++;
     setTimeout(loop, hidden ? 12000 : 1500);
   };
-  refreshPrs();
+  refreshPrs(); refreshUsage();
   refreshOverview().then(() => { refreshActivity(); loop(); });
   const liveLoop = async () => {                     // the live view: every ~1 s while visible, paused while hidden
     if (document.visibilityState !== "hidden") await refreshLive();

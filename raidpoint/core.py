@@ -1786,6 +1786,25 @@ def plan_status():
     return d
 
 
+_USAGE_VIEW = {"t": 0, "val": None}
+
+def usage_view(max_age=60):
+    """for the web sidebar: plan percentages with reset times (Claude, Codex) and tokens per project in 24h (cached)"""
+    now = time.time()
+    if _USAGE_VIEW["val"] is None or now - _USAGE_VIEW["t"] > max_age:
+        try: u = usage_summary()
+        except Exception: u = {}
+        top = sorted((u.get("24h") or {}).get("by_project", {}).items(), key=lambda x: -x[1])[:5]
+        _USAGE_VIEW["val"] = {"top": [{"project": k, "tokens": v} for k, v in top],
+                              "tokens24h": (u.get("24h") or {}).get("new", 0)}
+        _USAGE_VIEW["t"] = now
+    p = plan_status() or {}
+    c = codex_plan()
+    return {**_USAGE_VIEW["val"],
+            "claude": {"five_hour": p.get("five_hour"), "seven_day": p.get("seven_day"), "age_s": p.get("age_s")} if p else None,
+            "codex": {"primary": c.get("primary"), "secondary": c.get("secondary"), "age_s": c.get("age_s")} if c else None}
+
+
 _CODEX = {"key": None, "val": None}
 
 def codex_plan(max_files=12):
